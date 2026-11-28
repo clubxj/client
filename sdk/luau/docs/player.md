@@ -12,6 +12,7 @@ Definition:
 ```luau
 Player.STILL_MS = 400
 Player.WALK_TIMEOUT = 20000
+Player.PARKED_MS = 1800
 Player.IDLE_MS = 300
 Player.HIT_KINDS = { [16] = true, [12] = true, [43] = true }
 Player.COMBAT_MS = 6000
@@ -19,6 +20,7 @@ Player.INTERACTING = 0
 ```
 - `STILL_MS`: ms on one tile to count as stopped (`wait_still`).
 - `WALK_TIMEOUT`: default timeout of the `wait_*` functions.
+- `PARKED_MS`: ms the server leaves you in place, with a destination still set, before `wait_walk` counts the walk as over.
 - `IDLE_MS`: ms without moving or animating to count as idle (`wait_idle`).
 - `HIT_KINDS`: hitsplat kinds that count as a hit: 16 damage, 12 block, 43 max hit (not yet seen live).
 - `COMBAT_MS`: how long a landed hit keeps a fight going.
@@ -487,7 +489,7 @@ Definition:
 ```luau
 function Player.wait_walk(timeout_ms: number?): boolean
 ```
-Call right after a click: returns `true` at once if there is no destination, otherwise waits for it to clear and then `wait_still`. `false` after `timeout_ms` (default `WALK_TIMEOUT`). While Script debugging is on it keeps `Walker.show_route` current during the walk and clears it when it returns, finished or timed out, so no route is left on screen.
+Call right after a click: returns `true` at once if there is no destination, otherwise waits for it to clear and then `wait_still`. A destination can outlive the walk: clicking an object from a distance, or while an animation plays, flags the object's own tile, and standing beside it never clears the flag. So once the server hasn't moved you for `PARKED_MS`, the walk counts as over too. `false` after `timeout_ms` (default `WALK_TIMEOUT`). While Script debugging is on it keeps `Walker.show_route` current during the walk and clears it when it returns, finished or timed out, so no route is left on screen.
 
 Example:
 ```luau

@@ -999,6 +999,7 @@ function Clickbox.approach(
 			straight = walk.straight,
 			prefer_house = walk.prefer_house,
 			before_click = walk.before_click,
+			after_click = walk.after_click,
 			accept = walk.accept or function(entry: Host.MenuEntry): boolean
 				for _, option in ipairs(options) do
 					if Minimenu.matches(entry, option, target) then

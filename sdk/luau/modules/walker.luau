@@ -76,6 +76,11 @@ function Walker.route(to: Tile, from: Tile?): Host.SceneRoute?
 	return scene_route(start, to)
 end
 
+local function click_step(to: Tile, here: Tile): { Tile }
+	local route = scene_route({ x = here.x, y = here.y }, { x = to.x, y = to.y })
+	return if route then route.tiles else {}
+end
+
 local clicked_tile: Tile? = nil
 
 function Walker.last_click(): Tile?
@@ -437,6 +442,14 @@ local function click_projected(
 		if clicked == nil then
 			return false, used
 		end
+		local entry = clicked.entry
+		if not (is_walk_here(entry) or (accept and accept(entry))) then
+			Log.log(
+				"Walker",
+				`the click on {tile.x},{tile.y} picked {entry.option} {(string.gsub(entry.target, "<[^>]+>", ""))}, not Walk here`
+			)
+			return false, used
+		end
 	end
 	clicked_tile = tile
 	if DebugDraw.on() then
@@ -743,12 +756,14 @@ local function fidget(zoom: number?)
 	elseif roll == 3 then
 		local current = Camera.zoom()
 		if current and zoom then
+			local range = lazy("@volcren/antiban").zoom
+			local min, max = math.max(Camera.ZOOM_MIN, range.min), math.min(Camera.ZOOM_MAX, range.max)
 			local change = (Random.weighted_index(Walker.FIDGET_ZOOM_NOTCHES) or 1)
 				* Camera.ZOOM_STEP
 				* (if Random.chance(0.5) then 1 else -1)
-			local target = math.clamp(zoom + change, Camera.ZOOM_MIN, Camera.ZOOM_MAX)
+			local target = math.clamp(zoom + change, min, max)
 			if math.abs(target - current) < Camera.ZOOM_STEP / 2 then
-				target = math.clamp(zoom - change, Camera.ZOOM_MIN, Camera.ZOOM_MAX)
+				target = math.clamp(zoom - change, min, max)
 			end
 			if math.abs(target - current) >= Camera.ZOOM_STEP / 2 then
 				debug(`tiny zoom change: {current} -> {target}`)
@@ -819,7 +834,8 @@ export type WalkOptions = {
 	on_step: ((Tile) -> boolean?)?,
 	straight: boolean?,
 	randomize: boolean?,
-	before_click: ((target: Tile, here: Tile) -> boolean?)?,
+	before_click: ((target: Tile, here: Tile, step: { Tile }) -> boolean?)?,
+	after_click: ((target: Tile, here: Tile, step: { Tile }) -> ())?,
 	accept: ((entry: Host.MenuEntry) -> boolean)?,
 	plane: number?,
 	doors: boolean?,
@@ -1108,7 +1124,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	end
 
 	local function use(here: NavTile, a: NavAction, loc: Host.Loc, seen: boolean): boolean
-		if opts.before_click and opts.before_click({ x = loc.x, y = loc.y }, here) == false then
+		if opts.before_click and opts.before_click({ x = loc.x, y = loc.y }, here, {}) == false then
 			return false
 		end
 		local began = time()
@@ -1406,7 +1422,8 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 				end
 				if shown then
 					local target = p.tiles[shown :: number]
-					if opts.before_click and opts.before_click({ x = target.x, y = target.y }, here) == false then
+					local step = if opts.before_click or opts.after_click then click_step(target, here) else {}
+					if opts.before_click and opts.before_click({ x = target.x, y = target.y }, here, step) == false then
 						Log.log("Walker", "stopped")
 						return false
 					end
@@ -1446,6 +1463,14 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 						end
 						clicked_at, clicked_ms, clicked_tile_at = here, time(), p.tiles[clicked :: number]
 						table.insert(steps, p.tiles[clicked :: number])
+						if opts.after_click then
+							local landed = p.tiles[clicked :: number]
+							opts.after_click(
+								{ x = landed.x, y = landed.y },
+								here,
+								if clicked == shown then step else click_step(landed, here)
+							)
+						end
 						steered_at = time()
 						fidget_chance = Walker.FIDGET_CHANCE
 						fidget_at = time() + Random.int(Walker.FIDGET_DELAY_MIN_MS, Walker.FIDGET_DELAY_MAX_MS)

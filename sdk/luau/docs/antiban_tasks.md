@@ -206,7 +206,7 @@ Definition:
 function Tasks.adjust_zoom()
 ```
 
-Sets the zoom to a new random level in the antiban zoom range, more than 15 away from the current one. Does nothing if the range spans 15 or less.
+Sets the zoom to a new random level in the antiban zoom range, more than 15 away from the current one, or does nothing when no level in the range is that far.
 
 Example:
 

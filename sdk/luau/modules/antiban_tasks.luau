@@ -274,11 +274,6 @@ end
 
 function Tasks.adjust_zoom()
 	local zmin, zmax = Antiban.zoom.min, Antiban.zoom.max
-	if math.abs(zmax - zmin) <= 15 then
-		Log.log("Antiban", "adjust_zoom: the zoom range is too narrow for this task")
-		return
-	end
-
 	local current = Camera.zoom()
 	if current == nil then
 		Log.log("Antiban", "the zoom isn't readable")

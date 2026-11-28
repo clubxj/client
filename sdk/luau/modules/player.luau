@@ -132,6 +132,7 @@ end
 
 Player.STILL_MS = 400
 Player.WALK_TIMEOUT = 20000
+Player.PARKED_MS = 1800
 
 local function fine(): (number?, number?)
 	local s = game_state()
@@ -394,6 +395,7 @@ function Player.wait_walk(timeout_ms: number?): boolean
 	local timeout = timeout_ms or Player.WALK_TIMEOUT
 	local started = time()
 	local walked = false
+	local quiet_since = started
 	while true do
 		local s = game_state()
 		local to = s.destination
@@ -401,6 +403,12 @@ function Player.wait_walk(timeout_ms: number?): boolean
 			break
 		end
 		walked = true
+		local movement = Host.movement()
+		if movement == nil or movement.moving then
+			quiet_since = time()
+		elseif time() - quiet_since >= Player.PARKED_MS then
+			break
+		end
 		if Host.script_debugging() then
 			(require :: any)("@volcren/walker").show_route()
 		end

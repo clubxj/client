@@ -132,7 +132,7 @@ Definition:
 ```luau
 function Walker.click_tile(tile: Tile): boolean
 ```
-Clicks a tile so you walk there. It turns the camera to show the tile (`Camera.face`) and zooms out in up to two steps if it's still hidden, then tracks a spot inside one of the tile's triangles ([Track](track.md)) and clicks once "Walk here" is offered. A mouse already on the tile stays in its triangle, so a pre-hover is clicked where it is; when something covers that spot, it tries the other triangle before the right-click menu. If the walk's destination (checked for `Walker.CLICK_CHECK_MS`, 700) is another tile because something covers it, it clicks the other triangle, then the minimap. `false` when the tile can't be clicked on screen; `true` once a walk was clicked, even if it still goes elsewhere.
+Clicks a tile so you walk there. It turns the camera to show the tile (`Camera.face`) and zooms out in up to two steps if it's still hidden, then tracks a spot inside one of the tile's triangles ([Track](track.md)) and clicks once "Walk here" is offered. A mouse already on the tile stays in its triangle, so a pre-hover is clicked where it is; when something covers that spot, it tries the other triangle before the right-click menu. If the walk's destination (checked for `Walker.CLICK_CHECK_MS`, 700) is another tile because something covers it, it clicks the other triangle, then the minimap. `false` when the tile can't be clicked on screen, or when the game acted on another option (the tile slid under an object between the check and the click); `true` once a walk was clicked, even if it still goes elsewhere.
 
 Example:
 ```luau
@@ -252,7 +252,7 @@ How it walks (all tunable via the `Walker.*` constants in the source):
 - **Planning.** `Host.nav_plan` over the loaded scene's planes and the cache beyond; replans after a door or climb, a scene load, more than `OFF_PATH` tiles off the plan, and every `REPLAN_MS`.
 - **Clicking.** The farthest plan tile on screen (`SCREEN_PADDING` inside the view, within `SCREEN_REACH`, inside the loaded scene by `SCENE_MARGIN`), else the minimap (also at `MINIMAP_CHANCE`). The next click goes in with `CLICK_AHEAD_MIN_MS`..`CLICK_AHEAD_MAX_MS` of walking left, timed from the server tile, aiming where the tile will be when the mouse arrives.
 - **Camera.** Faces the camera target: the average of the next `STEER_TILES` plan tiles from the tile you stand on (stopping at `SCREEN_REACH`, the plane or the scene's edge), give or take `STEER_NOISE_DEGREES`, once the camera is more than `STEER_MIN_DEGREES` off it; before setting off, after clicks and every `STEER_CHECK_MS`, and at any angle when no tile could be clicked. It is judged from where you stand, not from the click: judging the route past the click by its furthest visible tile swung the camera to whichever side the next bend fell. Raises a pitch lower than `LOW_PITCH` below max.
-- **Fidgets.** While waiting for the flag, random small yaw, pitch, zoom or mouse moves (`FIDGET_*`), with a chance that drops each roll.
+- **Fidgets.** While waiting for the flag, random small yaw, pitch, zoom or mouse moves (`FIDGET_*`), with a chance that drops each roll. Zoom fidgets stay inside the script's `Antiban.set_zoom_range`.
 - **Doors and climbs.** Clicked once within `ACTION_RANGE` and on screen. A door is done when the plan no longer goes through it; a "seems to be stuck" door (`DOOR_STUCK`) is planned round. A climb is done when the plane changes (a shortcut: near its landing tile). Pauses `CLIMB_PAUSE_MIN_MS`..`CLIMB_PAUSE_MAX_MS` after a plane change, `SHORTCUT_PAUSE_MS` after a same-plane obstacle. One idle for `ACTION_IDLE_MS` is retried `ACTION_ATTEMPTS` times, then avoided.
 - **Wrong plane.** If the walk ends off the goal's plane, `climb_toward` and walk again, up to `CLIMB_TRIES`.
 - **Debug drawing.** While `Host.script_debugging()` is on, besides `show_route` it draws the `walker camera` layer: the camera target's tile labelled "Camera target" (`CAMERA_TARGET_COLOR`) with a line to it from your tile (`CAMERA_LINE_COLOR`), and every tile this walk clicked labelled "Step N" in click order (`STEP_COLOR`). The target is worked out on every step, so the line follows you between turns. The layer is cleared when the walk returns.
@@ -263,7 +263,8 @@ How it walks (all tunable via the `Walker.*` constants in the source):
 - `on_step(tile)`: called about every 50 ms, also on the walk to a transport's start; `false` stops.
 - `straight`: click the straight line on your plane and let the server path.
 - `randomize`: per-walk noise on tile costs, sometimes clicking short (`SHORTER_CHANCE`, `SHORTER_MAX`) (default true).
-- `before_click(target, here)`: `false` stops.
+- `before_click(target, here, step)`: called before each click; `false` stops. `step` is the route the game walks for a click on `target` (`Walker.route`, you first), so `#step - 1` is how many tiles the step covers round any bends; empty before a door, climb or shortcut.
+- `after_click(target, here, step)`: called once a walk click lands, with the tile actually clicked (a fallback can pick a nearer one than `before_click` saw) and its `step`.
 - `accept(entry)`: another menu entry a tile click may take besides "Walk here".
 - `plane`: the goal's plane (default yours at the start).
 - `doors`, `climbs`, `shortcuts`: allow each (default true). Shortcuts are those your Agility level allows outside the Wilderness that save `Transports.SHORTCUT_MIN_SAVING_TILES`; needed gear in the inventory is equipped and left on.
