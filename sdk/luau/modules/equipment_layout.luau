@@ -163,7 +163,12 @@ local function slot_matches(slot: Slot, worn: ItemSlot?): boolean
 	elseif slot.mode == "empty" then
 		return worn == nil
 	end
-	if worn == nil or not LayoutItems.counts_as(slot, worn.id, nil) then
+	if worn == nil then
+		return false
+	end
+	local matcher = Item.matcher(wanted(slot))
+	local name = if Item.needs_names(matcher) then Item.name(worn.id) else nil
+	if not Item.matches(matcher, worn.id, name) then
 		return false
 	end
 	return not slot.stackable or worn.quantity >= (slot.min or 0)

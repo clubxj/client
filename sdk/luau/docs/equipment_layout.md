@@ -6,7 +6,7 @@ Equipment layouts from a form's `equipment` field: checked against the worn item
 local EquipmentLayout = require("@volcren/equipment_layout")
 ```
 
-The user builds layouts per script on the loader's Equipment tab, read from the worn items; the form's `equipment` field picks one (see `Host.settings` in [Host](host.md)). Each worn slot is listed once as `mode = "item"` (by `ids`), `"empty"` or `"any"`. Some items have a different held id than worn id (graceful: 13624 worn, 13623 held), so the inventory and bank are searched by ids or name. Dose/charge items count by accepted `doses` and are withdrawn in that order ([LayoutItem](layout_item.md)). A worn stack (ammo) wants at least `min` and is topped up to `max`; one over `max` stays, since only all of it can be removed.
+The user builds layouts per script on the loader's Equipment tab, read from the worn items; the form's `equipment` field picks one (see `Host.settings` in [Host](host.md)). Each worn slot is listed once as `mode = "item"` (by `ids`), `"empty"` or `"any"`. Some items have a different held id than worn id (graceful: 13624 worn, 13623 held), so worn items, the inventory and the bank are matched by ids or name. Dose/charge items count by accepted `doses` and are withdrawn in that order ([LayoutItem](layout_item.md)). A worn stack (ammo) wants at least `min` and is topped up to `max`; one over `max` stays, since only all of it can be removed.
 
 A field's `required` items, each with a `slot`, replace that slot in every layout, padlocked (`locked = true`).
 
