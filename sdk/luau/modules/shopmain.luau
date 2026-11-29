@@ -32,7 +32,8 @@ local TRANSFER_TIMEOUT_MS = 2400
 local SCROLL_NOTCH = 79
 local SCROLL_TRIES = 12
 local MIN_SHOWN = 0.5
-local OPTION_NAMES = table.freeze({ "Trade", "Talk-to" })
+local TRADE_OPTION = "Trade"
+local TALK_OPTION = "Talk-to"
 
 export type Slot = {
 	slot: number,
@@ -46,7 +47,7 @@ local Shopmain = {
 	ITEMS_CHILD = ITEMS_CHILD,
 	INVENTORY_GROUP = INVENTORY_GROUP,
 	QUANTITIES = table.freeze({ 50, 10, 5, 1 }),
-	OPTION = "Trade",
+	OPTION = TRADE_OPTION,
 }
 
 local function owned_by(group: number, child: number, offset: number): (number) -> (MenuEntry) -> boolean
@@ -108,7 +109,9 @@ function Shopmain.open(npc: Npc): (boolean, string?)
 	if Shopmain.is_open() then
 		return true, nil
 	end
-	if not Npcs.interact(npc, OPTION_NAMES) then
+	local offered = Npcs.options(npc.id) or {}
+	local option = if table.find(offered, TRADE_OPTION) then TRADE_OPTION else TALK_OPTION
+	if not Npcs.interact(npc, option) then
 		return false, `couldn't trade with {npc.name}`
 	end
 	if not Shopmain.wait_open() then
