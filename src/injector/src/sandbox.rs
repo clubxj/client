@@ -3014,7 +3014,6 @@ local Journal = require('@volcren/journal')
 local Player = require('@volcren/player')
 Player.position = function() return { x = 1, y = 1, plane = 0 } end
 Magic.spell = function(name) return name end
-Magic.can_cast = function() return true end
 Journal.is_quest_complete = function() return true end
 local function row(kind, name, origin, destination, more)
     local t = { kind = kind, name = name, origin = origin, destination = destination, duration = 4, skills = {}, quests = {}, varbits = {}, varps = {}, items = '', consumable = false, menu = '' }
@@ -3854,7 +3853,9 @@ local Bankmain = require('@volcren/bankmain')
 local Runepouch = require('@volcren/runepouch')
 local open = false
 Bankmain.is_open = function() return open end
-Runepouch.held = function() return false end
+local pouch = false
+Runepouch.held = function() return pouch end
+Runepouch.runes = function() return { { id = 556, quantity = 2 } } end
 Magic.can_cast = function() return false end
 stage.rows = { row('teleportation_spells', 'Far Teleport', nil, tile(3805, 3000), { items = 'AIR_RUNE=3&&LAW_RUNE=1' }) }
 local items, why = T.withdrawals(home, far)
@@ -3867,7 +3868,13 @@ assert(#items == 2, 'air and law')
 local by = {}
 for _, item in items do by[item.id] = item.quantity end
 assert(by[556] == 2 and by[563] == 1, 'only what is short')
-assert(T.choose(home, far) == nil, 'the spellbook still judges a walk')
+assert(T.choose(home, far) == nil, 'a walk counts only the runes held')
+stage.inventory = { { id = 556, quantity = 1, slot = 0 }, { id = 563, quantity = 1, slot = 1 } }
+pouch = true
+assert(T.choose(home, far) ~= nil, 'runes in the pouch count and a stale icon does not')
+assert(#(T.withdrawals(home, far) :: any) == 0, 'the pouch covers the air')
+pouch = false
+stage.inventory = { { id = 556, quantity = 1, slot = 0 } }
 stage.worn = { { id = 1381, quantity = 1, slot = 3 } }
 items = T.withdrawals(home, far) :: any
 assert(#items == 1 and items[1].id == 563 and items[1].quantity == 1, 'the worn staff covers the air')

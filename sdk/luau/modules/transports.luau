@@ -227,10 +227,8 @@ type Check = {
 	goal_in_ferox: boolean?,
 	vars: { [number]: number | boolean },
 	quests: { [string]: boolean },
-	castable: { [string]: boolean },
 	held: { [number]: number }?,
 	worn: { [number]: boolean }?,
-	assumed: boolean,
 	carpets_free: boolean?,
 }
 
@@ -241,8 +239,6 @@ local function new_check(from: Tile?, into_wild: boolean?): Check
 		into_wild = into_wild == true,
 		vars = {},
 		quests = {},
-		castable = {},
-		assumed = false,
 	}
 end
 
@@ -371,7 +367,7 @@ local function parse_items(cell: string): { { ItemToken } }
 	return alternatives
 end
 
-local function held_counts(): { [number]: number }
+local function held_counts(): ({ [number]: number }, boolean)
 	local counts: { [number]: number } = {}
 	for _, container in { Transports.INVENTORY, Transports.WORN } do
 		for _, item in ipairs(Host.item_container(container) or {}) do
@@ -380,7 +376,15 @@ local function held_counts(): { [number]: number }
 			end
 		end
 	end
-	return counts
+	local Runepouch = lib("@volcren/runepouch")
+	if not Runepouch.held() then
+		return counts, true
+	end
+	local runes: { { id: number, quantity: number } }? = Runepouch.runes()
+	for _, rune in ipairs(runes or {}) do
+		counts[rune.id] = (counts[rune.id] or 0) + rune.quantity
+	end
+	return counts, runes ~= nil
 end
 
 local function worn_now(): { [number]: boolean }
@@ -870,19 +874,9 @@ local FAMILIES: { Family } = {
 			if not safe(t, c) or not holds(t, c) or not Transports.skills_met(t, c.levels) then
 				return false
 			end
-			if c.assumed then
-				return lib("@volcren/magic").spell(route.spell) ~= nil
-					and items_ok(t, c)
-					and Transports.quests_done(t, c.quests)
-			end
-			local known = c.castable[route.spell]
-			if known == nil then
-				local Magic = lib("@volcren/magic")
-				local spell = Magic.spell(route.spell)
-				known = spell ~= nil and Magic.can_cast(spell)
-				c.castable[route.spell] = known
-			end
-			return known and Transports.quests_done(t, c.quests)
+			return lib("@volcren/magic").spell(route.spell) ~= nil
+				and items_ok(t, c)
+				and Transports.quests_done(t, c.quests)
 		end,
 	},
 	{
@@ -1790,7 +1784,6 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 	local check = new_check(from, into_wild)
 	if opts.held ~= nil then
 		check.held = opts.held
-		check.assumed = true
 	end
 	check.goal_in_ferox = #goals == 1 and Ferox.contains(goals[1].x, goals[1].y)
 	local off = turned_off()
@@ -2176,16 +2169,9 @@ function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ W
 			bank[item.id] = (bank[item.id] or 0) + item.quantity
 		end
 	end
-	local have = held_counts()
-	local Runepouch = lib("@volcren/runepouch")
-	if Runepouch.held() then
-		local runes: { { id: number, quantity: number } }? = Runepouch.runes()
-		if runes == nil then
-			return nil, "the rune pouch can't be read"
-		end
-		for _, rune in ipairs(runes) do
-			have[rune.id] = (have[rune.id] or 0) + rune.quantity
-		end
+	local have, pouch_read = held_counts()
+	if not pouch_read then
+		return nil, "the rune pouch can't be read"
 	end
 	local taken: { Withdrawal } = {}
 	if not Transports.ENABLED then
@@ -3327,7 +3313,7 @@ function Transports.buy_for_climb(from: Host.NavTile, to: Host.NavTile, option: 
 		return fail(Transports.PASS_ITEM, `couldn't {Transports.PASS_OPTION} from {seller.name}`)
 	end
 	local deadline = time() + Transports.PASS_TIMEOUT_MS
-	while not holds_pass(held_counts()) do
+	while not holds_pass((held_counts())) do
 		if time() >= deadline then
 			return fail(Transports.PASS_ITEM, "didn't get one")
 		end
@@ -3384,7 +3370,7 @@ function Transports.canoe(choice: Choice): (boolean, boolean?)
 	end
 	Log.log("Transports", `canoe to {t.name}: {why or "failed"}`)
 	if why == Canoe.NO_AXE then
-		no_canoe_axe = axes_held(held_counts())
+		no_canoe_axe = axes_held((held_counts()))
 		return false, true
 	end
 	return false, why == Canoe.CANT_REACH

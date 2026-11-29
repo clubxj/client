@@ -72,7 +72,7 @@ Walks are costed by straight-line distance, except the walk straight from `from`
 
 Nil when walking is possible and no transport saves `MIN_SAVING_TICKS`, when none is usable, or when the goal can't be reached at all. A goal that looks cut off but is within `CONFIRM_WALK_TILES` is asked of the planner first (`Host.nav_plan`): landmasses don't see every way through, and a goal the planner reaches is walked.
 
-Usable means the row's varbit tests hold, its skills, quests and items are met (items count in the inventory or worn), and for a spell the game says it can be cast (`Magic.can_cast`, whose icons are only as fresh as the last time the spellbook was shown). A transport that failed in the last `RETRY_AFTER_MS` is out.
+Usable means the row's varbit tests hold and its skills, quests and items are met (items count in the inventory, worn or, for runes, in the rune pouch), and a spell is on the current spellbook. Spells are judged by that row rather than by the spellbook's icon (`Magic.can_cast`), which the game only redraws while the tab is shown, so runes just taken from the bank count at once. A transport that failed in the last `RETRY_AFTER_MS` is out.
 
 **Preferring the house.** With `options.prefer_house`, once the house can be reached (a usable way in, or already inside), any trip that lands within `PREFER_HOUSE_NEAR` (20) tiles, same plane, of where a usable house teleport (Nexus, box, mounted piece, house fairy ring or spirit tree) lands is left out, so the way goes through the house even when it is slower. Walking links and the groups in `NOT_REPLACED_BY_HOUSE` (passages, gates, levers, the house itself) are never left out, nor is anything when there is no way in.
 
@@ -195,7 +195,7 @@ Definition:
 ```luau
 function Transports.items_met(t: Transport, counts: { [number]: number }?, worn: { [number]: boolean }?): boolean
 ```
-Whether the items a transport needs are held, in the inventory or worn. The `items` column is any-of groups (`|`) of all-of items (`&`), `&` binding tighter; each item is `NAME=amount` or `id=amount`, a name being a group from the data's item-variations (`COINS`, `AXE`, ...) of which any id counts. A rune group's ids include the combination runes that count as it, and its staves and offhands (an air staff, a tome of fire) meet it in any amount when worn. `counts` is the amounts by item id and `worn` the ids worn, each read now unless given. A token that can't be counted (an unlock such as `UNLOCK_XERICS_HONOUR`, an equipment slot such as `HEADSLOT`) makes its group not met, and is logged once. Spells are judged by the spellbook's icon instead, which also covers the rune pouch, except when `options.held` is given (`Transports.withdrawals`).
+Whether the items a transport needs are held, in the inventory or worn. The `items` column is any-of groups (`|`) of all-of items (`&`), `&` binding tighter; each item is `NAME=amount` or `id=amount`, a name being a group from the data's item-variations (`COINS`, `AXE`, ...) of which any id counts. A rune group's ids include the combination runes that count as it, and its staves and offhands (an air staff, a tome of fire) meet it in any amount when worn. `counts` is the amounts by item id (read now: the inventory, worn and the rune pouch's runes) and `worn` the ids worn (read now), unless given. A token that can't be counted (an unlock such as `UNLOCK_XERICS_HONOUR`, an equipment slot such as `HEADSLOT`) makes its group not met, and is logged once.
 
 Example:
 ```luau
@@ -606,7 +606,7 @@ function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ W
 ```
 What to take out of the open bank so that a walk from `from` to `goal` can use the best way there, as `{ id, quantity }` in the order first needed; empty when what is held already does, or walking is best. Nil and why when the bank isn't open or can't be read.
 
-It plans like `Walker.walk`, hop by hop up to `Walker.TRANSPORT_HOPS` with `Walker.PREFER_HOUSE` unless `options` says otherwise, calling `Transports.choose` with `options.held` set to everything in the inventory, worn, in the rune pouch and in the bank. With `held` given, a spell is judged by its rune row (`Transports.items_met`) on the current spellbook rather than by its icon, since the icon only knows the runes held.
+It plans like `Walker.walk`, hop by hop up to `Walker.TRANSPORT_HOPS` with `Walker.PREFER_HOUSE` unless `options` says otherwise, calling `Transports.choose` with `options.held` set to everything in the inventory, worn, in the rune pouch and in the bank.
 
 Each hop takes what it is short of from the bank: a teleport item or piece of jewellery, a spell's runes (plain before combination), a fare, the item an `item_on` passage uses, a fairy ring's Dramen or Lunar staff while `Fairyring.needs_staff`, a balloon's log, and an axe for a canoe once a station has said it keeps none. Of the pieces a row allows, the bank's with the most charges is taken (by the `(n)` in its name; none counts as unlimited). A spell's runes, a balloon's log and a consumable item are used up before the next hop is planned, except a piece left with charges.
 
