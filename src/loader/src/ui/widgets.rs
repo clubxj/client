@@ -12,7 +12,17 @@ use super::theme;
 type OnSelect = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn text_width(window: &Window, text: &str, size: Pixels, bold: bool) -> Pixels {
-    let mut font = font(theme::current_ui_family());
+    shaped_width(window, text, theme::current_ui_family(), size, bold)
+}
+
+fn shaped_width(
+    window: &Window,
+    text: &str,
+    family: SharedString,
+    size: Pixels,
+    bold: bool,
+) -> Pixels {
+    let mut font = font(family);
     font.fallbacks = Some(theme::fallbacks());
     if bold {
         font.weight = FontWeight::BOLD;
@@ -47,11 +57,15 @@ pub fn tooltip(
 
 const ICON_GAP: Pixels = px(6.0);
 
+pub fn icon(glyph: &'static str) -> Div {
+    div().font_family(theme::MONO).child(glyph)
+}
+
 pub fn icon_button_width(window: &Window, buttons: &[(&str, &str)]) -> Pixels {
     buttons
         .iter()
         .map(|(icon, label)| {
-            text_width(window, icon, theme::BODY, false)
+            shaped_width(window, icon, theme::MONO.into(), theme::BODY, false)
                 + ICON_GAP
                 + text_width(window, label, theme::BODY, false)
         })
@@ -102,7 +116,7 @@ pub fn icon_button(
         .w(width)
         .justify_center()
         .gap(ICON_GAP)
-        .child(icon)
+        .child(self::icon(icon))
         .child(label.into())
         .when(enabled, |this| this.on_click(on_click))
 }
@@ -177,7 +191,7 @@ pub fn slide_button(
     button_frame(id, enabled, selected)
         .overflow_hidden()
         .on_hover(on_hover)
-        .child(icon)
+        .child(self::icon(icon))
         .child(
             div()
                 .w(shown)
@@ -202,6 +216,12 @@ pub fn button_group(vertical: bool) -> Div {
         .bg(theme::BORDER)
 }
 
+const TAB_PADDING: Pixels = px(10.0);
+
+pub fn tab_value_width(window: &Window, label: &str) -> Pixels {
+    text_width(window, label, theme::BODY, false) + TAB_PADDING * 2.0
+}
+
 pub fn tab_value(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -212,7 +232,7 @@ pub fn tab_value(
         .id(id)
         .relative()
         .flex_none()
-        .px(px(10.0))
+        .px(TAB_PADDING)
         .py(px(4.0))
         .text_size(theme::BODY)
         .cursor_pointer()

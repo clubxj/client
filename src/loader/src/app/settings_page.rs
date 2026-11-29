@@ -262,8 +262,16 @@ impl LoaderApp {
                     .flex()
                     .flex_col()
                     .child(settings_block("System", system))
-                    .child(div().mt(SECTION_GAP).child(settings_block("Interface", interface)))
-                    .child(div().mt(SECTION_GAP).child(settings_block("Advanced", sections)));
+                    .child(
+                        div()
+                            .mt(SECTION_GAP)
+                            .child(settings_block("Interface", interface)),
+                    )
+                    .child(
+                        div()
+                            .mt(SECTION_GAP)
+                            .child(settings_block("Advanced", sections)),
+                    );
                 (body, Vec::new())
             }
             Some(section) => {
@@ -309,7 +317,11 @@ impl LoaderApp {
                 }),
             )
         });
-        div().flex().flex_col().gap(theme::ITEM_GAP).children(buttons)
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme::ITEM_GAP)
+            .children(buttons)
     }
 
     fn render_settings_back(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {

@@ -1921,17 +1921,29 @@ mod tests {
             window.input("2", cx);
             window.press("enter", cx);
             window.press("tab", cx);
-            assert_eq!(editor.read(cx).text(), "local x = 12\n\t\nfunction f()\n\tx()\nend");
+            assert_eq!(
+                editor.read(cx).text(),
+                "local x = 12\n\t\nfunction f()\n\tx()\nend"
+            );
             window.press("shift-tab", cx);
-            assert_eq!(editor.read(cx).text(), "local x = 12\n\nfunction f()\n\tx()\nend");
+            assert_eq!(
+                editor.read(cx).text(),
+                "local x = 12\n\nfunction f()\n\tx()\nend"
+            );
             window.press("ctrl-z", cx);
-            assert_eq!(editor.read(cx).text(), "local x = 12\n\t\nfunction f()\n\tx()\nend");
+            assert_eq!(
+                editor.read(cx).text(),
+                "local x = 12\n\t\nfunction f()\n\tx()\nend"
+            );
             window.press("ctrl-z", cx);
             window.press("ctrl-z", cx);
             window.press("ctrl-z", cx);
             assert_eq!(editor.read(cx).text(), text);
             window.press("ctrl-shift-z", cx);
-            assert_eq!(editor.read(cx).text(), "local x = 12\nfunction f()\n\tx()\nend");
+            assert_eq!(
+                editor.read(cx).text(),
+                "local x = 12\nfunction f()\n\tx()\nend"
+            );
 
             editor.update(cx, |editor, cx| {
                 editor.load(text, cx);

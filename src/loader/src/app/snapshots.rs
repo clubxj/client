@@ -136,7 +136,9 @@ fn pages() {
             cx.update_window(handle, |_, window, cx| window.render_frame(cx))
                 .unwrap();
         }
-        let image = cx.capture_screenshot(handle).expect("offscreen rendering works");
+        let image = cx
+            .capture_screenshot(handle)
+            .expect("offscreen rendering works");
         let path = dir.join(format!("{name}.png"));
         image.save(&path).unwrap();
         println!("{}", path.display());

@@ -403,6 +403,7 @@ impl LoaderApp {
             .child(
                 div()
                     .id("sidebar-root")
+                    .font_family(theme::MONO)
                     .text_size(SIDEBAR_FONT_SIZE)
                     .text_color(theme::YELLOW)
                     .child("\u{f233} volcren/")
@@ -707,7 +708,7 @@ impl LoaderApp {
                             app.update = None;
                             cx.notify();
                         }))
-                        .child(ICON_CANCEL),
+                        .child(widgets::icon(ICON_CANCEL)),
                 ),
         )
     }
@@ -802,12 +803,17 @@ impl LoaderApp {
         self.repair_log_tab();
         let followed = (self.page, self.context_run());
         if followed != self.followed_tab {
-            if self.page == Page::Sessions && self.followed_tab.0 != Page::Sessions && !self.scanning {
+            if self.page == Page::Sessions
+                && self.followed_tab.0 != Page::Sessions
+                && !self.scanning
+            {
                 self.scan();
             }
             self.followed_tab = followed;
-            self.log_collapsed =
-                matches!(self.page, Page::Accounts | Page::Account(..) | Page::Settings(_) | Page::Feedback);
+            self.log_collapsed = matches!(
+                self.page,
+                Page::Accounts | Page::Account(..) | Page::Settings(_) | Page::Feedback
+            );
             self.log_tab = followed.1.map_or(LogTab::Loader, LogTab::Run);
         }
     }

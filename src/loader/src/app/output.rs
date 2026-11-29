@@ -578,7 +578,7 @@ fn line_copy_button(index: usize, text: String) -> Stateful<Div> {
         .tooltip(widgets::tooltip("Copy this line"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())))
-        .child(ICON_COPY)
+        .child(widgets::icon(ICON_COPY))
 }
 
 fn collapse_button(collapsed: bool, cx: &mut Context<LoaderApp>) -> Stateful<Div> {
@@ -600,7 +600,7 @@ fn collapse_button(collapsed: bool, cx: &mut Context<LoaderApp>) -> Stateful<Div
             app.log_collapsed = !collapsed;
             cx.notify();
         }))
-        .child(icon)
+        .child(widgets::icon(icon))
 }
 
 struct Resize {

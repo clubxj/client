@@ -103,7 +103,6 @@ impl LoaderApp {
             tools_tab = ToolsTab::Settings;
         }
         let run_id = run.id;
-        let title = run.title.clone();
         let restartable = !running && !waiting && !run.agent;
         let agent = run.agent;
         let restart_refusal = self.restart_refusal(run);
@@ -132,7 +131,22 @@ impl LoaderApp {
             ],
         );
         let buttons = 3 + usize::from(restartable);
-        let stack = (width + px(1.0)) * buttons as f32 + px(1.0) > page_width(window);
+        let group_width = (width + px(1.0)) * buttons as f32 + px(1.0);
+        let available = page_width(window);
+        let status_width = theme::BODY * 0.6
+            + theme::ITEM_GAP
+            + widgets::text_width(window, state.label(), theme::BODY, false);
+        let tab_widths: Vec<Pixels> = tabs
+            .iter()
+            .map(|(_, label)| widgets::tab_value_width(window, label))
+            .collect();
+        let tabs_width = if matches!(sub, RunPage::Settings) {
+            tab_widths.iter().fold(px(0.0), |sum, &tab| sum + tab)
+        } else {
+            px(0.0)
+        };
+        let widest_tab = tab_widths.iter().copied().fold(px(0.0), Pixels::max);
+        let stack = tabs_width + status_width + group_width + theme::ITEM_GAP * 2.0 > available;
         let first = if form_sent {
             widgets::icon_button(
                 "run-update",
@@ -228,10 +242,14 @@ impl LoaderApp {
             .child(pause)
             .child(stop)
             .children(restart);
-        let strip = tabs
-            .iter()
-            .fold(widgets::tab_strip(), |strip, &(tab, label)| {
-                strip.child(widgets::tab_value(
+        let strip_frame = if stack {
+            div().flex().flex_col().items_center()
+        } else {
+            widgets::tab_strip()
+        };
+        let strip = tabs.iter().fold(strip_frame, |strip, &(tab, label)| {
+            strip.child(
+                widgets::tab_value(
                     ("tools-tab", tab as usize),
                     label,
                     tab == tools_tab,
@@ -241,8 +259,13 @@ impl LoaderApp {
                         }
                         cx.notify();
                     }),
-                ))
-            });
+                )
+                .when(stack, |this| {
+                    this.w(widest_tab.max(width)).flex().justify_center()
+                }),
+            )
+        });
+        let settings = matches!(sub, RunPage::Settings);
         let body = match sub {
             RunPage::Overview => self.render_run_overview(run_id).into_any_element(),
             RunPage::Settings => {
@@ -251,8 +274,6 @@ impl LoaderApp {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .child(div().flex_none().child(strip))
-                    .child(divider())
                     .child(
                         div().flex_1().min_h_0().mt(px(8.0)).child(
                             div()
@@ -280,18 +301,45 @@ impl LoaderApp {
                 .id("run-feedback")
                 .into_any_element(),
         };
+        let status = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::ITEM_GAP)
+            .child(widgets::status_dot(state.color()))
+            .child(div().text_color(state.color()).child(state.label()));
+        let controls = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .when(stack, |this| this.flex_col())
+            .gap(theme::ITEM_GAP)
+            .child(status)
+            .child(group);
+        let header = if !stack {
+            div()
+                .flex()
+                .flex_none()
+                .items_end()
+                .justify_between()
+                .gap(theme::ITEM_GAP)
+                .child(div().min_w_0().when(settings, |this| this.child(strip)))
+                .child(div().pb(px(4.0)).child(controls))
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .items_center()
+                .gap(px(8.0))
+                .pb(px(8.0))
+                .when(settings, |this| this.child(strip))
+                .child(controls)
+        };
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex_none()
-                    .mt(px(4.0))
-                    .w_full()
-                    .min_w_0()
-                    .child(widgets::heading(title).truncate()),
-            )
             .children(queue.map(|progress| {
                 div()
                     .flex_none()
@@ -299,24 +347,15 @@ impl LoaderApp {
                     .text_color(theme::BLUE)
                     .child(format!("Queue {progress}"))
             }))
-            .child(div().flex().flex_none().mt(px(12.0)).child(group))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .mt(px(8.0))
-                    .gap(theme::ITEM_GAP)
-                    .child(widgets::status_dot(state.color()))
-                    .child(div().text_color(state.color()).child(state.label())),
-            )
+            .child(header.mt(px(4.0)))
+            .when(settings, |this| this.child(divider()))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .mt(px(20.0))
+                    .mt(px(if settings { 0.0 } else { 16.0 }))
                     .child(body),
             )
             .into_any_element()
