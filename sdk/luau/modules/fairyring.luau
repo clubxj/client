@@ -252,12 +252,20 @@ function Fairyring.resolve(text: string): (string?, string?)
 	return nil, `"{text}" fits {#matches} places: {table.concat(names, "; ")}`
 end
 
-function Fairyring.can_use(): (boolean, string?)
+function Fairyring.unlocked(): (boolean, string?)
 	if
 		varbit(Fairyring.USE_VARBIT) < Fairyring.USE_NEEDED
 		or varbit(Fairyring.PERMISSION_VARBIT) < Fairyring.PERMISSION_NEEDED
 	then
 		return false, 'the fairy rings need "Fairytale II - Cure a Queen" started and advanced'
+	end
+	return true, nil
+end
+
+function Fairyring.can_use(): (boolean, string?)
+	local unlocked, why = Fairyring.unlocked()
+	if not unlocked then
+		return false, why
 	end
 	if
 		not Fairyring.needs_staff()

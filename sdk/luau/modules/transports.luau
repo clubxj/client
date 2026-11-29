@@ -119,7 +119,10 @@ export type Options = {
 	shortcuts: boolean?,
 	wilderness: boolean?,
 	prefer_house: boolean?,
+	held: { [number]: number }?,
 }
+
+export type Withdrawal = { id: number, quantity: number }
 
 export type Choice = {
 	kind: string,
@@ -154,6 +157,7 @@ end
 
 local rows_by_kind: { [string]: { Transport } }? = nil
 local item_ids: { [string]: { number } } = {}
+local item_worn: { [string]: { number } } = {}
 
 local function rows_of(kind: string): { Transport }
 	if rows_by_kind == nil then
@@ -171,7 +175,15 @@ local function rows_of(kind: string): { Transport }
 			table.insert(list, t)
 		end
 		for _, group in ipairs(data.items) do
-			item_ids[string.upper(group.name)] = group.ids
+			local name = string.upper(group.name)
+			item_ids[name] = group.ids
+			local worn: { number } = {}
+			for _, list in { group.staves, group.offhands } do
+				for _, id in ipairs(list) do
+					table.insert(worn, id)
+				end
+			end
+			item_worn[name] = worn
 		end
 		rows_by_kind = grouped
 		Log.log("Transports", `{#data.transports} rows (data: {data.source})`)
@@ -211,6 +223,8 @@ type Check = {
 	quests: { [string]: boolean },
 	castable: { [string]: boolean },
 	held: { [number]: number }?,
+	worn: { [number]: boolean }?,
+	assumed: boolean,
 	carpets_free: boolean?,
 }
 
@@ -222,6 +236,7 @@ local function new_check(from: Tile?, into_wild: boolean?): Check
 		vars = {},
 		quests = {},
 		castable = {},
+		assumed = false,
 	}
 end
 
@@ -318,7 +333,7 @@ end
 
 local warned_items: { [string]: boolean } = {}
 
-type ItemToken = { text: string, ids: { number }?, quantity: number }
+type ItemToken = { text: string, ids: { number }?, worn: { number }?, quantity: number }
 
 local parsed_items: { [string]: { { ItemToken } } } = {}
 
@@ -338,6 +353,7 @@ local function parse_items(cell: string): { { ItemToken } }
 			table.insert(tokens, {
 				text = token,
 				ids = if countable then ids_of(name :: string) else nil,
+				worn = if countable then item_worn[string.upper(name :: string)] else nil,
 				quantity = tonumber(quantity) or 0,
 			})
 		end
@@ -359,6 +375,33 @@ local function held_counts(): { [number]: number }
 		end
 	end
 	return counts
+end
+
+local function worn_now(): { [number]: boolean }
+	local worn: { [number]: boolean } = {}
+	for _, item in ipairs(Host.item_container(Transports.WORN) or {}) do
+		if item.id > 0 then
+			worn[item.id] = true
+		end
+	end
+	return worn
+end
+
+local function wears(token: ItemToken, worn: { [number]: boolean }): boolean
+	for _, id in ipairs(token.worn or {}) do
+		if worn[id] then
+			return true
+		end
+	end
+	return false
+end
+
+local function count_of(have: { [number]: number }, ids: { number }): number
+	local count = 0
+	for _, id in ipairs(ids) do
+		count += have[id] or 0
+	end
+	return count
 end
 
 type Note = { text: string, varp: boolean, id: number, value: number, items: string }
@@ -413,7 +456,7 @@ local function unlocked(token: ItemToken): boolean?
 	return now ~= nil and now >= unlock.at_least
 end
 
-function Transports.items_met(t: Transport, counts: { [number]: number }?): boolean
+function Transports.items_met(t: Transport, counts: { [number]: number }?, worn: { [number]: boolean }?): boolean
 	if t.items == "" then
 		return true
 	end
@@ -422,6 +465,7 @@ function Transports.items_met(t: Transport, counts: { [number]: number }?): bool
 		return true
 	end
 	local have = counts or held_counts()
+	local wearing = worn
 	for _, tokens in ipairs(parse_items(t.items)) do
 		local all = true
 		for _, token in ipairs(tokens) do
@@ -441,11 +485,13 @@ function Transports.items_met(t: Transport, counts: { [number]: number }?): bool
 				all = false
 				break
 			end
-			local count = 0
-			for _, id in ipairs(ids) do
-				count += have[id] or 0
+			if token.worn ~= nil and #token.worn > 0 then
+				wearing = wearing or worn_now()
+				if wears(token, wearing :: { [number]: boolean }) then
+					continue
+				end
 			end
-			if count < token.quantity then
+			if count_of(have, ids) < token.quantity then
 				all = false
 				break
 			end
@@ -490,11 +536,15 @@ local function held(c: Check): { [number]: number }
 	return counts :: { [number]: number }
 end
 
+local function items_ok(t: Transport, c: Check): boolean
+	if c.worn == nil then
+		c.worn = worn_now()
+	end
+	return Transports.items_met(t, held(c), c.worn)
+end
+
 local function row_ok(t: Transport, c: Check): boolean
-	return holds(t, c)
-		and Transports.skills_met(t, c.levels)
-		and Transports.quests_done(t, c.quests)
-		and Transports.items_met(t, held(c))
+	return holds(t, c) and Transports.skills_met(t, c.levels) and Transports.quests_done(t, c.quests) and items_ok(t, c)
 end
 
 local failed: { [string]: number } = {}
@@ -709,9 +759,9 @@ local function gate_open(t: Transport, c: Check): boolean
 	local note = read_note(t.note or "")
 	if note == nil then
 		warn_note(t.note or "")
-		return (t.note or "") == "" and Transports.items_met(t, held(c))
+		return (t.note or "") == "" and items_ok(t, c)
 	end
-	return note_passed(note) or Transports.items_met({ items = note.items } :: any, held(c))
+	return note_passed(note) or items_ok({ items = note.items } :: any, c)
 end
 
 local note_named: { [string]: boolean } = {}
@@ -745,7 +795,7 @@ note_ok = function(t: Transport, c: Check): boolean
 	if note_passed(note) or some_row_names(note) then
 		return true
 	end
-	return Transports.items_met({ items = note.items } :: any, held(c))
+	return items_ok({ items = note.items } :: any, c)
 end
 
 local function safe_row(route: Route, c: Check): boolean
@@ -776,6 +826,11 @@ local FAMILIES: { Family } = {
 			local t = route.transport
 			if not safe(t, c) or not holds(t, c) or not Transports.skills_met(t, c.levels) then
 				return false
+			end
+			if c.assumed then
+				return lib("@volcren/magic").spell(route.spell) ~= nil
+					and items_ok(t, c)
+					and Transports.quests_done(t, c.quests)
 			end
 			local known = c.castable[route.spell]
 			if known == nil then
@@ -832,7 +887,7 @@ local FAMILIES: { Family } = {
 		end,
 		usable = function(route: Route, c: Check): boolean
 			local t = route.transport
-			return Transports.ITEMS and safe(t, c) and Transports.items_met(t, held(c)) and row_ok(t, c)
+			return Transports.ITEMS and safe(t, c) and row_ok(t, c)
 		end,
 	},
 	{
@@ -923,7 +978,7 @@ local FAMILIES: { Family } = {
 			if not safe(t, c) or not holds(t, c) or not Transports.quests_done(t, c.quests) then
 				return false
 			end
-			if Transports.items_met(t, held(c)) then
+			if items_ok(t, c) then
 				return true
 			end
 			if c.carpets_free == nil then
@@ -1065,11 +1120,7 @@ local FAMILIES: { Family } = {
 				if ids == nil then
 					return false
 				end
-				local have = 0
-				for _, id in ipairs(ids) do
-					have += held(c)[id] or 0
-				end
-				return have > 0 and safe(t, c) and row_ok(t, c) and note_ok(t, c)
+				return count_of(held(c), ids) > 0 and safe(t, c) and row_ok(t, c) and note_ok(t, c)
 			end
 			if route.kind == "ride" then
 				return safe(t, c) and row_ok(t, c) and note_ok(t, c)
@@ -1128,6 +1179,8 @@ type Hub = {
 	object_start: boolean?,
 	gate: (() -> (boolean, string?))?,
 	end_usable: ((m: any, label: string) -> boolean)?,
+	items: ((m: any, label: string) -> string?)?,
+	consumable: boolean?,
 	furniture: string?,
 	go: (m: any, label: string, at: Loc?) -> (boolean, string?, boolean?),
 }
@@ -1255,8 +1308,13 @@ local HUBS: { Hub } = {
 		radius = 7,
 		slack = 6,
 		label = numbered_name,
-		end_usable = function(m: any, label: string): boolean
-			return if Transports.BALLOON_STORAGE then m.has_log(label) else m.holds_log(label)
+		consumable = true,
+		items = function(m: any, label: string): string?
+			local place = m.PLACES[label]
+			if place == nil then
+				return nil
+			end
+			return if Transports.BALLOON_STORAGE and m.has_log(label) then "" else `{place.log.id}=1`
 		end,
 		go = function(m: any, label: string): (boolean, string?, boolean?)
 			local opened, why = m.open(nil, false)
@@ -1302,7 +1360,10 @@ local HUBS: { Hub } = {
 			return if name == "ZANARIS" then "zanaris" else nil
 		end,
 		gate = function(): (boolean, string?)
-			return lib("@volcren/fairyring").can_use()
+			return lib("@volcren/fairyring").unlocked()
+		end,
+		items = function(m: any): string?
+			return if m.needs_staff() then "DRAMEN_STAFF=1" else ""
 		end,
 		go = function(m: any, label: string, at: Loc?): (boolean, string?, boolean?)
 			local ok, way = pcall(m.travel, label, nil, at)
@@ -1470,6 +1531,7 @@ type Edge = {
 	hub: Hub?,
 	start: HubStart?,
 	finish: HubEnd?,
+	items: string?,
 }
 
 local gate_results: { [string]: { ok: boolean, at: number } } = {}
@@ -1532,8 +1594,12 @@ local function add_hub_edges(
 			continue
 		end
 		local ends: { HubEnd } = {}
+		local needs: { [HubEnd]: string } = {}
 		for _, finish in ipairs(data.ends) do
-			local usable = holds(finish.row, c)
+			local need = if hub.items then hub.items(lib(hub.module), finish.label) else ""
+			local usable = need ~= nil
+				and items_ok({ items = need } :: any, c)
+				and holds(finish.row, c)
 				and Transports.skills_met(finish.row, c.levels)
 				and Transports.quests_done(finish.row, c.quests)
 				and (hub.end_usable == nil or hub.end_usable(lib(hub.module), finish.label))
@@ -1548,6 +1614,7 @@ local function add_hub_edges(
 			end
 			if usable then
 				table.insert(ends, finish)
+				needs[finish] = need :: string
 			end
 		end
 		for _, start in ipairs(starts) do
@@ -1566,6 +1633,7 @@ local function add_hub_edges(
 						hub = hub,
 						start = start,
 						finish = finish,
+						items = needs[finish],
 					})
 				end
 			end
@@ -1677,6 +1745,10 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 	local plane = from.plane or 0
 	local into_wild = if opts.wilderness ~= nil then opts.wilderness else Transports.WILDERNESS
 	local check = new_check(from, into_wild)
+	if opts.held ~= nil then
+		check.held = opts.held
+		check.assumed = true
+	end
 	check.goal_in_ferox = #goals == 1 and Ferox.contains(goals[1].x, goals[1].y)
 	local off = turned_off()
 
@@ -1918,6 +1990,8 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		label = finish.label,
 		menu = start.menu,
 		duration = finish.duration,
+		items = first.items or "",
+		consumable = hub.consumable == true,
 	}
 	return {
 		kind = hub.kind,
@@ -1928,6 +2002,194 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		ticks = dist[2],
 		saved = saved,
 	}
+end
+
+local function owed(choice: Choice): { { { ItemToken } } }
+	local t = choice.transport
+	local lists: { { { ItemToken } } } = {}
+	if choice.kind == "item_on" then
+		local item = string.match(t.menu, "^Use (.-) %-> ") or ""
+		table.insert(lists, { { { text = item, ids = ids_of(item), quantity = 1 } } })
+	end
+	local items = t.items or ""
+	local note = if (t.note or "") ~= "" then read_note(t.note :: string) else nil
+	local passed = note ~= nil and note_passed(note)
+	if choice.kind == "canoe" then
+		return if no_canoe_axe ~= nil then { parse_items("AXE=1") } else {}
+	end
+	if choice.kind == "link" then
+		if note == nil then
+			table.insert(lists, parse_items(items))
+		elseif not passed then
+			table.insert(lists, parse_items(note.items))
+		end
+		return lists
+	end
+	if t.kind == "magic_carpets" and lib("@volcren/diaries").tier("desert", "hard") == true then
+		return lists
+	end
+	if items ~= "" and not (passed and note ~= nil and note.items == items) then
+		table.insert(lists, parse_items(items))
+	end
+	if note ~= nil and not passed and not some_row_names(note) then
+		table.insert(lists, parse_items(note.items))
+	end
+	return lists
+end
+
+local charges_of: { [number]: number } = {}
+
+local function charges(id: number): number
+	local kept = charges_of[id]
+	if kept ~= nil then
+		return kept
+	end
+	local name = lib("@volcren/item").name(id)
+	if name == nil then
+		return 0
+	end
+	local count = tonumber(string.match(name, "%((%d+)%)%s*$")) or 0
+	charges_of[id] = count
+	return count
+end
+
+local function fewest_charges(takes: { [number]: number }): number
+	local fewest = math.huge
+	for id in takes do
+		local count = charges(id)
+		fewest = math.min(fewest, if count == 0 then math.huge else count)
+	end
+	return fewest
+end
+
+local function settle_tokens(
+	alternatives: { { ItemToken } },
+	have: { [number]: number },
+	bank: { [number]: number },
+	worn: { [number]: boolean }
+): ({ ItemToken }?, { [number]: number })
+	local best: { ItemToken }? = nil
+	local best_takes: { [number]: number } = {}
+	local best_charges = -1
+	for _, from_bank in { false, true } do
+		for _, tokens in ipairs(alternatives) do
+			local takes: { [number]: number } = {}
+			local all = true
+			for _, token in ipairs(tokens) do
+				local ids = token.ids
+				if ids == nil then
+					all = unlocked(token) == true
+				elseif not wears(token, worn) then
+					local short = token.quantity - count_of(have, ids)
+					for _, id in ipairs(if from_bank then ids else {}) do
+						local n = math.min(short, (bank[id] or 0) - (takes[id] or 0))
+						if n > 0 then
+							takes[id] = (takes[id] or 0) + n
+							short -= n
+						end
+					end
+					all = short <= 0
+				end
+				if not all then
+					break
+				end
+			end
+			if all and not from_bank then
+				return tokens, takes
+			end
+			if all and fewest_charges(takes) > best_charges then
+				best, best_takes, best_charges = tokens, takes, fewest_charges(takes)
+			end
+		end
+	end
+	return best, best_takes
+end
+
+local function use_up(tokens: { ItemToken }, have: { [number]: number }, worn: { [number]: boolean })
+	for _, token in ipairs(tokens) do
+		local left = token.quantity
+		for _, id in ipairs(if wears(token, worn) then {} else token.ids or {}) do
+			if charges(id) > 1 then
+				continue
+			end
+			local n = math.min(left, have[id] or 0)
+			have[id] = (have[id] or 0) - n
+			left -= n
+		end
+	end
+end
+
+function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ Withdrawal }?, string?)
+	if not lib("@volcren/bankmain").is_open() then
+		return nil, "the bank isn't open"
+	end
+	local slots: { Host.ItemSlot }? = Host.item_container(lib("@volcren/bankmain").CONTAINER)
+	if slots == nil then
+		return nil, "the bank can't be read"
+	end
+	local bank: { [number]: number } = {}
+	for _, item in ipairs(slots) do
+		if item.id > 0 and item.quantity > 0 then
+			bank[item.id] = (bank[item.id] or 0) + item.quantity
+		end
+	end
+	local have = held_counts()
+	local Runepouch = lib("@volcren/runepouch")
+	if Runepouch.held() then
+		local runes: { { id: number, quantity: number } }? = Runepouch.runes()
+		if runes == nil then
+			return nil, "the rune pouch can't be read"
+		end
+		for _, rune in ipairs(runes) do
+			have[rune.id] = (have[rune.id] or 0) + rune.quantity
+		end
+	end
+	local taken: { Withdrawal } = {}
+	if not Transports.ENABLED then
+		return taken, nil
+	end
+	local worn = worn_now()
+	local Walker = lib("@volcren/walker")
+	local opts: Options = table.clone(options or {} :: Options)
+	if opts.prefer_house == nil then
+		opts.prefer_house = Walker.PREFER_HOUSE
+	end
+	local slot_of: { [number]: number } = {}
+	local at: Tile = from
+	for _ = 1, Walker.TRANSPORT_HOPS do
+		local pool = table.clone(have)
+		for id, n in bank do
+			pool[id] = (pool[id] or 0) + n
+		end
+		opts.held = pool
+		local choice = Transports.choose(at, goal, opts)
+		if choice == nil then
+			break
+		end
+		for _, alternatives in owed(choice) do
+			local tokens, takes = settle_tokens(alternatives, have, bank, worn)
+			for id, n in takes do
+				have[id] = (have[id] or 0) + n
+				bank[id] -= n
+				local slot = slot_of[id]
+				if slot == nil then
+					table.insert(taken, { id = id, quantity = n })
+					slot_of[id] = #taken
+				else
+					taken[slot].quantity += n
+				end
+			end
+			if tokens ~= nil and (choice.kind == "spell" or choice.transport.consumable) then
+				use_up(tokens, have, worn)
+			end
+		end
+		local to = choice.transport.destination
+		if to == nil then
+			break
+		end
+		at = to
+	end
+	return taken, nil
 end
 
 function Transports.settle()

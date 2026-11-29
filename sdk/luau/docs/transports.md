@@ -84,6 +84,8 @@ Usable means the row's varbit tests hold, its skills, quests and items are met (
 
 **Doors that ask for something.** A row of one tile with "Open" and a requirement (a guild's door, a locked gate) goes one way, and a guild's often only asks on the way in. When the player doesn't meet it, the planner won't step through that way, though it can still walk out the other way. On the world map these doors split the landmasses, so a goal behind one has no way on foot until the row is allowed. The other one-tile rows (`Pick-lock`, `Slash Web`, `Jump-over`) are links, as stiles are.
 
+**Planning with other items.** `options.held` replaces what is held, by item id, for the plan: see `Transports.withdrawals`.
+
 **Types the user turned off.** Anything of a type turned off for the logged-in account (the Transportation tab of its page under the loader's `accounts/`) is never chosen, whatever the script asks. See `Transports.is_enabled`.
 
 **Requirements in a comment.** A comment above a block of rows can state a requirement, like `varbit:4566=0?COINS=200`: the items are owed while the variable is at most the value, and free once it's past it. Varbit 4566 is the Karamja elite diary, so its carts stop charging when that's done, even with no coins held. Rows that name the items themselves are the ones it applies to, and the free rows beside them (Karamja's log crossing) aren't bound. When no row in the block names them (Port Phasmatys's barriers, the Waterfall rows), the comment binds every row. A form that can't be read leaves its rows out, logged once.
@@ -191,9 +193,9 @@ print(Transports.skills_met({ skills = { { name = "Magic", level = 25 } } } :: a
 
 Definition:
 ```luau
-function Transports.items_met(t: Transport, counts: { [number]: number }?): boolean
+function Transports.items_met(t: Transport, counts: { [number]: number }?, worn: { [number]: boolean }?): boolean
 ```
-Whether the items a transport needs are held, in the inventory or worn. The `items` column is any-of groups (`|`) of all-of items (`&`), `&` binding tighter; each item is `NAME=amount` or `id=amount`, a name being a group from the data's item-variations (`COINS`, `AXE`, ...) of which any id counts. `counts` is the amounts by item id, read now unless given. A token that can't be counted (an unlock such as `UNLOCK_XERICS_HONOUR`, an equipment slot such as `HEADSLOT`) makes its group not met, and is logged once. Spells don't use this: the game's own check covers their runes.
+Whether the items a transport needs are held, in the inventory or worn. The `items` column is any-of groups (`|`) of all-of items (`&`), `&` binding tighter; each item is `NAME=amount` or `id=amount`, a name being a group from the data's item-variations (`COINS`, `AXE`, ...) of which any id counts. A rune group's ids include the combination runes that count as it, and its staves and offhands (an air staff, a tome of fire) meet it in any amount when worn. `counts` is the amounts by item id and `worn` the ids worn, each read now unless given. A token that can't be counted (an unlock such as `UNLOCK_XERICS_HONOUR`, an equipment slot such as `HEADSLOT`) makes its group not met, and is logged once. Spells are judged by the spellbook's icon instead, which also covers the rune pouch, except when `options.held` is given (`Transports.withdrawals`).
 
 Example:
 ```luau
@@ -592,4 +594,32 @@ Example:
 local Transports = require("@volcren/transports")
 
 -- Transports.disembark({ x = 2760, y = 3238, plane = 0 })
+```
+
+## Transports.withdrawals
+
+Definition:
+```luau
+function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ Withdrawal }?, string?)
+```
+What to take out of the open bank so that a walk from `from` to `goal` can use the best way there, as `{ id, quantity }` in the order first needed; empty when what is held already does, or walking is best. Nil and why when the bank isn't open or can't be read.
+
+It plans like `Walker.walk`, hop by hop up to `Walker.TRANSPORT_HOPS` with `Walker.PREFER_HOUSE` unless `options` says otherwise, calling `Transports.choose` with `options.held` set to everything in the inventory, worn, in the rune pouch and in the bank. With `held` given, a spell is judged by its rune row (`Transports.items_met`) on the current spellbook rather than by its icon, since the icon only knows the runes held.
+
+Each hop takes what it is short of from the bank: a teleport item or piece of jewellery, a spell's runes (plain before combination), a fare, the item an `item_on` passage uses, a fairy ring's Dramen or Lunar staff while `Fairyring.needs_staff`, a balloon's log, and an axe for a canoe once a station has said it keeps none. Of the pieces a row allows, the bank's with the most charges is taken (by the `(n)` in its name; none counts as unlimited). A spell's runes, a balloon's log and a consumable item are used up before the next hop is planned, except a piece left with charges.
+
+Worn items are never suggested: a staff in the bank doesn't stand in for runes. Doors and shortcuts on the walk itself count only what is held.
+
+Example:
+```luau
+local Bankmain = require("@volcren/bankmain")
+local Transports = require("@volcren/transports")
+local Walker = require("@volcren/walker")
+
+local goal = { x = 3213, y = 3424, plane = 0 }
+local items, why = Transports.withdrawals(Walker.here() :: any, goal)
+for _, item in items or {} do
+	Bankmain.withdraw(item.id, item.quantity)
+end
+print(why or `{#(items or {})} to withdraw`)
 ```

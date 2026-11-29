@@ -3012,12 +3012,14 @@ local function row(kind, name, origin, destination, more)
     return t
 end
 local function tile(x, y, plane) return { x = x, y = y, plane = plane or 0 } end
-local stage = { rows = {}, inventory = {}, worn = {}, plan_reaches = false, plan_tiles = {}, nav_plans = 0 }
-Host.transports = function() return { source = 'test', version = 1, transports = stage.rows, items = { { name = 'ROPE', ids = { 954 } }, { name = 'CROSSBOW', ids = { 837 } }, { name = 'MITH_GRAPPLE', ids = { 9419 } }, { name = 'AXE', ids = { 1351 } }, { name = 'COINS', ids = { 995 } } } } end
+local stage = { rows = {}, inventory = {}, worn = {}, bank = {}, plan_reaches = false, plan_tiles = {}, nav_plans = 0 }
+local function group(name, ids, staves) return { name = name, ids = ids, staves = staves or {}, offhands = {} } end
+stage.items = { group('ROPE', { 954 }), group('CROSSBOW', { 837 }), group('MITH_GRAPPLE', { 9419 }), group('AXE', { 1351 }), group('COINS', { 995 }), group('AIR_RUNE', { 556, 4695 }, { 1381 }), group('LAW_RUNE', { 563 }) }
+Host.transports = function() return { source = 'test', version = 1, transports = stage.rows, items = stage.items } end
 Host.game_state = function() return { game_state = 30, skills = { { name = 'Magic', level = 60, real_level = 60 }, { name = 'Agility', level = 55, real_level = 50 } } } end
 Host.varbit = function() return 0 end
 Host.varp = function() return 0 end
-Host.item_container = function(id) return if id == T.INVENTORY then stage.inventory elseif id == T.WORN then stage.worn else {} end
+Host.item_container = function(id) return if id == T.INVENTORY then stage.inventory elseif id == T.WORN then stage.worn elseif id == 95 then stage.bank else {} end
 Host.landmasses = function(points)
     local out = {}
     for i, p in ipairs(points) do out[i] = if p.x >= 5000 then 2 else 1 end
@@ -3618,7 +3620,8 @@ Host.locs = function(plane) return if plane == 0 then scene else {} end
 local House = require('@volcren/house')
 local inside = tile(1858, 7051)
 local Fairyring = require('@volcren/fairyring')
-Fairyring.can_use = function() return true end
+Fairyring.unlocked = function() return true end
+Fairyring.needs_staff = function() return false end
 stage.rows = {
     row('teleportation_items', 'Teleport to House tablet: Inside the house', nil, inside, { items = '8013=1', consumable = true }),
     row('fairy_rings', '', inside, nil, { menu = 'Configure Fairy ring 29228' }),
@@ -3816,6 +3819,97 @@ assert(T.choose(home, far) == nil, 'not held')
 stage.worn = { { id = 2552, quantity = 1, slot = 12 } }
 local c = T.choose(home, far)
 assert(c and c.kind == 'item' and c.spell == 'Ring' and c.option == 'Far', 'a worn ring counts')
+"#,
+        );
+    }
+
+    #[test]
+    fn a_worn_staff_and_combination_runes_count_for_a_rune_row() {
+        chooser_test(
+            r#"
+stage.rows = { row('teleportation_spells', 'Far Teleport', nil, tile(3805, 3000)) }
+local runes = { items = 'AIR_RUNE=3&&LAW_RUNE=1' }
+assert(not T.items_met(runes, { [563] = 1 }, {}), 'no air')
+assert(T.items_met(runes, { [563] = 1 }, { [1381] = true }), 'a worn air staff is any number of air runes')
+assert(T.items_met(runes, { [556] = 1, [4695] = 2, [563] = 1 }, {}), 'mist runes count as air')
+"#,
+        );
+    }
+
+    #[test]
+    fn withdrawals_take_what_the_best_way_is_short_of_from_the_bank() {
+        chooser_test(
+            r#"
+local Bankmain = require('@volcren/bankmain')
+local Runepouch = require('@volcren/runepouch')
+local open = false
+Bankmain.is_open = function() return open end
+Runepouch.held = function() return false end
+Magic.can_cast = function() return false end
+stage.rows = { row('teleportation_spells', 'Far Teleport', nil, tile(3805, 3000), { items = 'AIR_RUNE=3&&LAW_RUNE=1' }) }
+local items, why = T.withdrawals(home, far)
+assert(items == nil and why == "the bank isn't open")
+open = true
+stage.inventory = { { id = 556, quantity = 1, slot = 0 } }
+stage.bank = { { id = 556, quantity = 10, slot = 0 }, { id = 563, quantity = 5, slot = 1 } }
+items = T.withdrawals(home, far) :: any
+assert(#items == 2, 'air and law')
+local by = {}
+for _, item in items do by[item.id] = item.quantity end
+assert(by[556] == 2 and by[563] == 1, 'only what is short')
+assert(T.choose(home, far) == nil, 'the spellbook still judges a walk')
+stage.worn = { { id = 1381, quantity = 1, slot = 3 } }
+items = T.withdrawals(home, far) :: any
+assert(#items == 1 and items[1].id == 563 and items[1].quantity == 1, 'the worn staff covers the air')
+stage.bank = {}
+assert(#(T.withdrawals(home, far) :: any) == 0, 'nothing in the bank helps')
+"#,
+        );
+    }
+
+    #[test]
+    fn withdrawals_take_a_fairy_ring_staff() {
+        chooser_test(
+            r#"
+local Bankmain = require('@volcren/bankmain')
+local Runepouch = require('@volcren/runepouch')
+local Fairyring = require('@volcren/fairyring')
+Bankmain.is_open = function() return true end
+Runepouch.held = function() return false end
+Fairyring.unlocked = function() return true end
+Fairyring.needs_staff = function() return true end
+table.insert(stage.items, group('DRAMEN_STAFF', { 772 }))
+stage.rows = {
+    row('fairy_rings', '', tile(3010, 3000), nil, { menu = 'Configure Fairy ring 29495' }),
+    row('fairy_rings', 'A I Q', nil, far),
+}
+stage.bank = { { id = 772, quantity = 1, slot = 0 } }
+assert(T.choose(home, far) == nil, 'no staff held: no ring')
+local items = T.withdrawals(home, far) :: any
+assert(#items == 1 and items[1].id == 772 and items[1].quantity == 1, 'the staff from the bank')
+"#,
+        );
+    }
+
+    #[test]
+    fn withdrawals_take_the_jewellery_with_the_most_charges() {
+        chooser_test(
+            r#"
+local Bankmain = require('@volcren/bankmain')
+local Runepouch = require('@volcren/runepouch')
+local Item = require('@volcren/item')
+Bankmain.is_open = function() return true end
+Runepouch.held = function() return false end
+local names = { [3853] = 'Games necklace(8)', [3867] = 'Games necklace(1)' }
+Item.name = function(id) return names[id] end
+stage.rows = {
+    row('teleportation_items', 'Games necklace: Far', nil, tile(3805, 3000), { items = '3867=1||3853=1', consumable = true }),
+}
+stage.bank = { { id = 3867, quantity = 1, slot = 0 }, { id = 3853, quantity = 1, slot = 1 } }
+items = T.withdrawals(home, far) :: any
+assert(#items == 1 and items[1].id == 3853, 'the necklace with the most charges')
+stage.inventory = { { id = 3853, quantity = 1, slot = 0 } }
+assert(#(T.withdrawals(home, far) :: any) == 0, 'one held is enough')
 "#,
         );
     }

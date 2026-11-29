@@ -87,7 +87,7 @@ export type Transport = {
 	note: string?,
 }
 
-export type TransportItemName = { name: string, ids: { number } }
+export type TransportItemName = { name: string, ids: { number }, staves: { number }, offhands: { number } }
 
 export type TransportsData = {
 	version: number,

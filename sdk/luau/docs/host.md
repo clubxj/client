@@ -1784,7 +1784,7 @@ Definition:
 ```luau
 Host.transports: () -> TransportsData
 ```
-The loader's parsed Shortest Path transport data (BSD-2-Clause, github.com/Skretzo/shortest-path). Copies thousands of rows, so read once. `source` is the commit (`, part bundled` if a file was damaged), `bundled` or `none`; `version` bumps on new data. Each `Transport` has `kind`, `origin?`, `destination?`, `name`, `duration` (ticks), `wilderness?` (max level), `skills`, `quests`, `varbits`, `varps` (`{ id, op, value }`), `items`, `consumable`. Read via `Transports`.
+The loader's parsed Shortest Path transport data (BSD-2-Clause, github.com/Skretzo/shortest-path). Copies thousands of rows, so read once. `source` is the commit (`, part bundled` if a file was damaged), `bundled` or `none`; `version` bumps on new data. Each `Transport` has `kind`, `origin?`, `destination?`, `name`, `duration` (ticks), `wilderness?` (max level), `skills`, `quests`, `varbits`, `varps` (`{ id, op, value }`), `items`, `consumable`. `items` beside them are the item-variations groups, `{ name, ids, staves, offhands }`: the worn staves and offhands stand in for a rune group in any amount. Read via `Transports`.
 
 Example:
 ```luau

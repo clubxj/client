@@ -80,6 +80,10 @@ pub struct Transport {
 pub struct ItemName {
     pub name: String,
     pub ids: Vec<u32>,
+    #[serde(default)]
+    pub staves: Vec<u32>,
+    #[serde(default)]
+    pub offhands: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -383,29 +387,33 @@ pub fn parse_item_variations(text: &str) -> Result<Vec<ItemName>, String> {
         .split('\t')
         .map(str::trim)
         .collect();
-    let (Some(name), Some(ids)) = (
-        columns.iter().position(|c| c.eq_ignore_ascii_case("name")),
-        columns.iter().position(|c| c.eq_ignore_ascii_case("ids")),
-    ) else {
+    let column = |name: &str| columns.iter().position(|c| c.eq_ignore_ascii_case(name));
+    let (Some(name), Some(ids)) = (column("name"), column("ids")) else {
         return Err("item-variations: no name and ids columns".into());
     };
+    let (staves, offhands) = (column("staves"), column("offhands"));
     let mut found = Vec::new();
     for line in lines {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
         let cells: Vec<&str> = line.split('\t').collect();
-        let id_list: Vec<u32> = cells
-            .get(ids)
-            .map_or("", |c| c.trim())
-            .split(',')
-            .filter_map(|id| id.trim().parse().ok())
-            .collect();
+        let id_list = |column: Option<usize>| -> Vec<u32> {
+            column
+                .and_then(|c| cells.get(c))
+                .map_or("", |c| c.trim())
+                .split(',')
+                .filter_map(|id| id.trim().parse().ok())
+                .collect()
+        };
         let name = cells.get(name).map_or("", |c| c.trim());
-        if !name.is_empty() && !id_list.is_empty() {
+        let ids = id_list(Some(ids));
+        if !name.is_empty() && !ids.is_empty() {
             found.push(ItemName {
                 name: name.to_owned(),
-                ids: id_list,
+                ids,
+                staves: id_list(staves),
+                offhands: id_list(offhands),
             });
         }
     }
@@ -562,9 +570,12 @@ mod tests {
 
     #[test]
     fn item_groups_and_the_click_column_parse() {
-        let items = parse_item_variations("#name\tids\tstaves\toffhands\nCOINS\t995\t\t\nAXE\t1351,1349\t\t\n\t5\t\t\nBAD\t\t\t\n").unwrap();
-        assert_eq!(items.len(), 2);
+        let items = parse_item_variations("#name\tids\tstaves\toffhands\nCOINS\t995\t\t\nAXE\t1351,1349\t\t\n\t5\t\t\nBAD\t\t\t\nFIRE_RUNE\t554,4697\t1387, 1393\t20714\n").unwrap();
+        assert_eq!(items.len(), 3);
         assert_eq!(items[1].ids, [1351, 1349]);
+        assert!(items[1].staves.is_empty() && items[1].offhands.is_empty());
+        assert_eq!(items[2].staves, [1387, 1393]);
+        assert_eq!(items[2].offhands, [20714]);
         assert!(parse_item_variations("nonsense").is_err());
         let text = "# Origin\tDestination\tmenuOption menuTarget objectID\tItems\tDisplay info\n1455 2968 0\t2760 3238 0\tCharter Trader Crewmember 1330\tCOINS=2500\t1: Brimhaven\n";
         let (rows, skipped) = parse_file("charter_ships", text).unwrap();
@@ -636,8 +647,10 @@ mod tests {
             source: "bundled".into(),
             transports,
             items: vec![ItemName {
-                name: "COINS".into(),
-                ids: vec![995],
+                name: "FIRE_RUNE".into(),
+                ids: vec![554],
+                staves: vec![1387],
+                offhands: vec![20714],
             }],
             climbs: Vec::new(),
         };

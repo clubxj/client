@@ -690,3 +690,18 @@ assert(Fairyring.open())
 assert(Fairyring.Log.select("zoo"), "the log has no zoo")
 assert(Fairyring.Dial.confirm(), "couldn't confirm")
 ```
+
+## Fairyring.unlocked
+
+Definition:
+```luau
+function Fairyring.unlocked(): (boolean, string?)
+```
+Whether the quest part of the [requirements](#requirements) is met, and the reason if not, leaving out the staff. `Transports` plans with this and counts the staff as an item it needs, so a staff in the bank can be withdrawn for a ring (`Transports.withdrawals`).
+
+Example:
+```luau
+local Fairyring = require("@volcren/fairyring")
+
+print(Fairyring.unlocked())
+```
