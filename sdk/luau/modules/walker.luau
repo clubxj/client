@@ -1134,6 +1134,10 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 		if a.kind == "climb" and not wear_for_climb(way[a.at], way[math.min(a.at + 1, #way)], a.loc.option) then
 			return false
 		end
+		local buy_for_climb = lazy("@volcren/transports").buy_for_climb
+		if a.kind == "climb" and not buy_for_climb(way[a.at], way[math.min(a.at + 1, #way)], a.loc.option) then
+			return false
+		end
 		if not Objects.interact(loc, a.loc.option, false, not seen) then
 			debug(`{a.loc.option} on {loc_key(a.loc)} not clicked ({math.floor(time() - began)} ms)`)
 			return false

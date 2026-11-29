@@ -230,6 +230,8 @@ The stairs, ladders, ropes and cave mouths (`climb_gated`), the links across obs
 
 A shortcut is judged on the real (unboosted) levels, because a boost can run out on the way, and is left out when it starts or ends in the Wilderness. `shortcuts = false` (default `Transports.SHORTCUTS`) leaves all of them out. The shortcuts are the data's `agility_shortcuts`, the hops of at most 70 tiles, with the underground laid over the surface.
 
+A Shantay pass gate into the desert (`Transports.PASS_GATES`) is kept when the elite Desert Diary is done, a pass is held, or one can be bought there: at least `PASS_COINS` coins and `PASS_FREE_SLOTS` free inventory slots, or exactly `PASS_COINS` coins, whose slot the pass takes. Holding the coins alone isn't enough without a slot.
+
 Example:
 ```luau
 local Transports = require("@volcren/transports")
@@ -622,4 +624,21 @@ for _, item in items or {} do
 	Bankmain.withdraw(item.id, item.quantity)
 end
 print(why or `{#(items or {})} to withdraw`)
+```
+
+## Transports.buy_for_climb
+
+Definition:
+```luau
+function Transports.buy_for_climb(from: Host.NavTile, to: Host.NavTile, option: string): boolean
+```
+Buys the Shantay pass that the gate between two tiles by this menu option asks for, with `Buy-pass` (`Transports.PASS_OPTION`) on the nearest NPC that offers it within the gate's range in `Transports.PASS_GATES`: Shantay at the Al Kharid gate, a Shantay Guard at the Ruins of Unkah gates. `Walker.walk` calls it just before clicking a climb, after `wear_for_climb`. True when no pass is needed: the way doesn't ask for one, the elite Desert Diary is done, or a pass is held.
+
+A pass costs `PASS_COINS` coins and is used up going into the desert; the way out asks for nothing. It needs a free slot unless the coins are exactly `PASS_COINS`. Waits up to `PASS_TIMEOUT_MS` for the pass to show up in the inventory.
+
+Example:
+```luau
+local Transports = require("@volcren/transports")
+
+print(Transports.buy_for_climb({ x = 3304, y = 3117, plane = 0 }, { x = 3304, y = 3115, plane = 0 }, "Go-through"))
 ```
