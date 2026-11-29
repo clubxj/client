@@ -52,6 +52,12 @@ Transports.UNLOCK_REFUSALS = {
 Transports.WORN_GROUPS = { "CROSSBOW", "MITH_GRAPPLE", "CLIMBING_BOOTS" }
 Transports.WEAR_OPTIONS = { "Wield", "Wear", "Equip" }
 Transports.WEAR_TIMEOUT_MS = 2500
+Transports.PASS_ITEM = "SHANTAY_PASS"
+Transports.PASS_GATES = { [4031] = 12, [41863] = 8 } :: { [number]: number }
+Transports.PASS_COINS = 5
+Transports.PASS_FREE_SLOTS = 1
+Transports.PASS_OPTION = "Buy-pass"
+Transports.PASS_TIMEOUT_MS = 10000
 Transports.HOUSE_SLACK_TICKS = 6
 Transports.CANOE_SLACK_TICKS = 20
 Transports.ATTEMPTS = 3
@@ -607,6 +613,42 @@ local function needs_worn(t: Transport): boolean
 	return false
 end
 
+local function pass_gate(t: Transport): number?
+	return tonumber(string.match(t.menu, "(%d+)%s*$"))
+end
+
+local function needs_pass(t: Transport): boolean
+	return string.find(t.items, Transports.PASS_ITEM, 1, true) ~= nil
+end
+
+local function holds_pass(have: { [number]: number }): boolean
+	return count_of(have, ids_of(Transports.PASS_ITEM) or {}) > 0
+end
+
+local function desert_elite(): boolean
+	return lib("@volcren/diaries").tier("desert", "elite") == true
+end
+
+local function can_buy_pass(t: Transport, c: Check): boolean
+	if Transports.PASS_GATES[pass_gate(t) or 0] == nil then
+		return false
+	end
+	local coins = count_of(held(c), ids_of("COINS") or {})
+	return coins >= Transports.PASS_COINS
+		and (
+			coins == Transports.PASS_COINS
+			or (lib("@volcren/inventory").free_slots() or 0) >= Transports.PASS_FREE_SLOTS
+		)
+end
+
+local function pass_ok(t: Transport, c: Check): boolean
+	return desert_elite() or holds_pass(held(c)) or can_buy_pass(t, c)
+end
+
+local function pass_row_ok(t: Transport, c: Check): boolean
+	return holds(t, c) and Transports.skills_met(t, c.levels) and Transports.quests_done(t, c.quests) and pass_ok(t, c)
+end
+
 local function gated(shortcuts: boolean?): Gated
 	local on = (if shortcuts ~= nil then shortcuts else Transports.SHORTCUTS) and not turned_off().shortcuts
 	local kept = gated_rows[on]
@@ -626,7 +668,8 @@ local function gated(shortcuts: boolean?): Gated
 	end
 	for _, kind in { "climb_gated", "link_gated" } do
 		for _, t in ipairs(rows_of(kind)) do
-			if row_ok(t, c) and note_ok(t, c) then
+			local ok = if needs_pass(t) then pass_row_ok(t, c) else row_ok(t, c)
+			if ok and note_ok(t, c) then
 				allow(t)
 			end
 		end
@@ -3240,6 +3283,55 @@ function Transports.wear_for_climb(from: Host.NavTile, to: Host.NavTile, option:
 				end
 			end
 		end
+	end
+	return true
+end
+
+function Transports.buy_for_climb(from: Host.NavTile, to: Host.NavTile, option: string): boolean
+	local t: Transport? = nil
+	for _, row in ipairs(gated().by_ends[`{from.x},{from.y},{from.plane}>{to.x},{to.y},{to.plane}`] or {}) do
+		if string.sub(row.menu, 1, #option + 1) == `{option} ` then
+			t = row
+		end
+	end
+	if t == nil or not needs_pass(t) then
+		return true
+	end
+	local c = new_check()
+	if desert_elite() or holds_pass(held(c)) then
+		return true
+	end
+	if not can_buy_pass(t, c) then
+		return fail(Transports.PASS_ITEM, `needs {Transports.PASS_COINS} coins and a free slot`)
+	end
+	local o = t.origin :: Host.TransportTile
+	local range = Transports.PASS_GATES[pass_gate(t) :: number]
+	local Npcs = lib("@volcren/npcs")
+	local seller: Host.Npc? = nil
+	local npcs: { Host.Npc } = Npcs.find() or {}
+	for _, npc in ipairs(npcs) do
+		local near = Npcs.distance(npc, o)
+		if
+			near <= range
+			and (seller == nil or near < Npcs.distance(seller, o))
+			and table.find(Npcs.options(npc.id) or {}, Transports.PASS_OPTION) ~= nil
+		then
+			seller = npc
+		end
+	end
+	if seller == nil then
+		return fail(Transports.PASS_ITEM, `no one near the {o.x}, {o.y} gate offers {Transports.PASS_OPTION}`)
+	end
+	Log.log("Transports", `buying a pass from {seller.name}`)
+	if not Npcs.interact(seller, Transports.PASS_OPTION) then
+		return fail(Transports.PASS_ITEM, `couldn't {Transports.PASS_OPTION} from {seller.name}`)
+	end
+	local deadline = time() + Transports.PASS_TIMEOUT_MS
+	while not holds_pass(held_counts()) do
+		if time() >= deadline then
+			return fail(Transports.PASS_ITEM, "didn't get one")
+		end
+		sleep(50)
 	end
 	return true
 end
