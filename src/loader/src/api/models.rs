@@ -261,7 +261,9 @@ pub struct RecentSession {
     #[serde(default)]
     pub score: Option<u8>,
     #[serde(default)]
-    pub reports: u32,
+    pub scorable: bool,
+    #[serde(default)]
+    pub reported: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

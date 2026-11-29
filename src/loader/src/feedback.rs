@@ -417,20 +417,28 @@ impl Page {
     }
 
     pub fn reported(&mut self, session_id: &str, result: Result<(), String>) {
+        let session = self
+            .sessions
+            .iter_mut()
+            .find(|s| s.session_id == session_id);
+        let replaced = session.as_ref().is_some_and(|s| s.reported);
+        if result.is_ok()
+            && let Some(session) = session
+        {
+            session.reported = true;
+        }
         let draft = self.draft(session_id);
         draft.sending = false;
         match result {
             Ok(()) => {
                 draft.description.clear();
                 draft.open = false;
-                draft.message = Some(Ok("Report sent. Thank you!".to_owned()));
-                if let Some(session) = self
-                    .sessions
-                    .iter_mut()
-                    .find(|s| s.session_id == session_id)
-                {
-                    session.reports += 1;
+                draft.message = Some(Ok(if replaced {
+                    "Report updated. Thank you!"
+                } else {
+                    "Report sent. Thank you!"
                 }
+                .to_owned()));
             }
             Err(error) => draft.message = Some(Err(error)),
         }
@@ -442,15 +450,13 @@ impl Page {
         click: Click,
         include_system: &mut bool,
     ) -> Option<Action> {
-        let saved_score = self
-            .sessions
-            .iter()
-            .find(|s| s.session_id == session_id)
-            .and_then(|s| s.score);
+        let session = self.sessions.iter().find(|s| s.session_id == session_id);
+        let saved_score = session.and_then(|s| s.score);
+        let scorable = session.is_some_and(|s| s.scorable);
         let draft = self.draft(session_id);
         match click {
             Click::Score(score) => {
-                if draft.pending_score.is_some() || saved_score == Some(score) {
+                if !scorable || draft.pending_score.is_some() || saved_score == Some(score) {
                     return None;
                 }
                 draft.pending_score = Some(score);
@@ -612,7 +618,7 @@ pub fn session_ui(
     on_click: OnClick,
 ) -> Stateful<Div> {
     let current = draft.pending_score.or(session.score);
-    let scoring = draft.pending_score.is_none();
+    let scoring = session.scorable && draft.pending_score.is_none();
     let scores = (1..=10u8).map(|score| {
         let on_click = on_click.clone();
         widgets::button(("score", usize::from(score)), score.to_string(), scoring, move |_, window, cx| {
@@ -627,10 +633,6 @@ pub fn session_ui(
             ))
         })
     });
-    let reports = match session.reports {
-        0 => String::new(),
-        n => format!(" ({n} sent on this run)"),
-    };
     let toggle = on_click.clone();
     let header = div()
         .id("report-toggle")
@@ -649,7 +651,11 @@ pub fn session_ui(
                 .text_color(theme::FG_DARK)
                 .child(if draft.open { "\u{f0d7}" } else { "\u{f0da}" }),
         )
-        .child(format!("Report a bug{reports}"));
+        .child(if session.reported {
+            "Update your bug report"
+        } else {
+            "Report a bug"
+        });
     let body = draft.open.then(|| {
         let (include, send) = (on_click.clone(), on_click.clone());
         div()
@@ -657,6 +663,11 @@ pub fn session_ui(
             .flex()
             .flex_col()
             .gap(theme::LINE_GAP)
+            .when(session.reported, |this| {
+                this.child(widgets::warning(
+                    "You already reported this run. Sending again replaces that report: describe the whole problem, not only what's new.",
+                ))
+            })
             .child(widgets::weak(
                 "The report goes to the script's author with this run's log and game state. Account names are removed from both; don't put them in the description either.",
             ))
@@ -701,8 +712,14 @@ pub fn session_ui(
                 .gap_y(theme::LINE_GAP)
                 .child("Your score:")
                 .children(scores)
-                .when(session.score.is_some() && scoring, |this| {
-                    this.child(widgets::weak("(scores apply to the script, not the run)"))
+                .map(|this| match (session.scorable, session.score) {
+                    (false, _) => this.child(widgets::weak(
+                        "(a run can score the script once it has gone an hour)",
+                    )),
+                    (true, Some(_)) if scoring => this.child(widgets::weak(
+                        "(one score per script: scoring again replaces it)",
+                    )),
+                    _ => this,
                 }),
         )
         .child(header)
@@ -739,7 +756,8 @@ mod tests {
             started_at: "2026-11-04T21:10:33.123+00:00".into(),
             ended_at: None,
             score,
-            reports: 0,
+            scorable: true,
+            reported: false,
         }
     }
 
@@ -881,16 +899,37 @@ mod tests {
     }
 
     #[test]
-    fn a_sent_report_clears_the_draft_and_counts() {
+    fn a_sent_report_clears_the_draft_and_marks_the_run() {
         let mut page = Page::default();
         page.finish(Ok(vec![session("a", "x", None)]), Instant::now());
         let draft = page.draft("a");
         draft.description = "bug".into();
         draft.sending = true;
         page.reported("a", Ok(()));
-        assert_eq!(page.sessions[0].reports, 1);
+        assert!(page.sessions[0].reported);
         assert_eq!(page.draft("a").description, "");
         assert!(!page.draft("a").sending);
+        assert_eq!(
+            page.draft("a").message,
+            Some(Ok("Report sent. Thank you!".into()))
+        );
+        page.draft("a").sending = true;
+        page.reported("a", Ok(()));
+        assert_eq!(
+            page.draft("a").message,
+            Some(Ok("Report updated. Thank you!".into()))
+        );
+    }
+
+    #[test]
+    fn a_run_under_an_hour_cannot_score() {
+        let mut page = Page::default();
+        let mut short = session("a", "x", None);
+        short.scorable = false;
+        page.finish(Ok(vec![short]), Instant::now());
+        let mut include = false;
+        assert!(page.click("a", Click::Score(10), &mut include).is_none());
+        assert!(page.draft("a").pending_score.is_none());
     }
 
     #[test]

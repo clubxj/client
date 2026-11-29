@@ -176,7 +176,8 @@ fn session(
     id: &str,
     title: &str,
     score: Option<u8>,
-    reports: u32,
+    scorable: bool,
+    reported: bool,
 ) -> crate::api::models::RecentSession {
     crate::api::models::RecentSession {
         session_id: id.into(),
@@ -187,7 +188,8 @@ fn session(
         started_at: "2026-11-21T09:12:40.000+00:00".into(),
         ended_at: Some("2026-11-21T10:02:11.000+00:00".into()),
         score,
-        reports,
+        scorable,
+        reported,
     }
 }
 
@@ -196,9 +198,9 @@ fn fake_sessions(app: &mut LoaderApp) {
     app.page = Page::Feedback;
     app.feedback.finish(
         Ok(vec![
-            session("a", "Firemaking", Some(8), 0),
-            session("b", "Farming", None, 0),
-            session("c", "Fishing", None, 2),
+            session("a", "Firemaking", Some(8), true, false),
+            session("b", "Farming", None, true, false),
+            session("c", "Fishing", None, false, true),
         ]),
         Instant::now(),
     );
