@@ -1,5 +1,7 @@
 --!strict
+local Bankmain = require("@volcren/bankmain")
 local Host = require("@volcren/host")
+local Item = require("@volcren/item")
 local Transports = require("@volcren/transports")
 local Walker = require("@volcren/walker")
 
@@ -65,3 +67,17 @@ else
 	end
 end
 print(`About {estimate or Transports.walk_ticks(at, goal)} ticks in all.`)
+if not Bankmain.is_open() then
+	return
+end
+local items, unplanned = Transports.withdrawals(here, goal)
+if items == nil then
+	print(`Couldn't plan with the bank: {unplanned}.`)
+elseif #items == 0 then
+	print("Nothing in the bank makes the trip quicker.")
+else
+	print("With the bank open, withdraw for a quicker way:")
+	for _, item in items do
+		print(`   {Item.name(item.id) or "item"} ({item.id}) x{item.quantity}`)
+	end
+end

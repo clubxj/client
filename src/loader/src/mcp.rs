@@ -29,7 +29,7 @@ const INSTRUCTIONS: &str = "VOLCREN automates a popular MMORPG's game client thr
 Workflow:
 1. clients lists the game clients. load_agent injects the agent into one that isn't loaded or is outdated.
 2. game_state reads the game. Ask only for the sections you need (include), and narrow NPCs, objects and items with name and radius.
-3. For a single action, use the built-in actions: they act at once, with no script to write. interact picks an option on an NPC, object, ground item or inventory item; use_item_on uses an inventory item on one; talk talks to an NPC and returns the dialogue, so use it at once for a random event NPC interacting with the player (they leave within about a minute); open_bank opens the nearest bank; travel walks or teleports to a tile, and travel_plan shows how it would get there without moving.
+3. For a single action, use the built-in actions: they act at once, with no script to write. interact picks an option on an NPC, object, ground item or inventory item; use_item_on uses an inventory item on one; talk talks to an NPC and returns the dialogue, so use it at once for a random event NPC interacting with the player (they leave within about a minute); open_bank opens the nearest bank; travel walks or teleports to a tile, and travel_plan shows how it would get there without moving, and with the bank open what to withdraw for a quicker way.
 4. For anything longer, write a script. Before using an SDK module, find it with sdk_docs (search, then read the page). Don't guess function names or signatures.
 5. check_luau a script before running it.
 6. run_luau runs it on one client and returns its output. A run that outlasts the wait keeps going: read it with run_output (match filters its lines) and end it with stop_run. One script or action runs per client at a time.
@@ -307,7 +307,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "travel_plan",
-            "Shows how travel would reach a tile without moving: each transport with where it leaves and lands and what it needs, then the walk with its doors and climbs, and the estimated ticks.",
+            "Shows how travel would reach a tile without moving: each transport with where it leaves and lands and what it needs, then the walk with its doors and climbs, and the estimated ticks. With the bank open, also what to withdraw for a quicker way.",
             json!({
                 "pid": pid,
                 "x": { "type": "integer" },
