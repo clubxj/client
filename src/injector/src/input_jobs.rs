@@ -35,6 +35,7 @@ impl Jobs {
                 Ok(())
             }
             Job::Input(input) => {
+                crate::form::hold_while_paused();
                 if pace.cancelled() {
                     return Ok(());
                 }

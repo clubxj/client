@@ -1708,7 +1708,7 @@ Definition:
 ```luau
 Host.time: () -> number
 ```
-Monotonic milliseconds since the script started.
+Monotonic milliseconds since the script started, not counting time the loader held it paused.
 
 Example:
 ```luau

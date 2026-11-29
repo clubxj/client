@@ -136,10 +136,6 @@ impl Process {
         lock(&self.child)
     }
 
-    fn id(&self) -> u32 {
-        self.child().id()
-    }
-
     fn status(&self) -> Option<ExitStatus> {
         self.child().try_wait().ok().flatten()
     }
@@ -213,6 +209,7 @@ pub struct Script {
     stderr: Arc<Mutex<Vec<String>>>,
     finished: bool,
     paused: bool,
+    pausable: Arc<AtomicBool>,
     stop_requested: Option<Instant>,
     stop_ignored_reported: bool,
 }
@@ -325,6 +322,8 @@ impl Script {
         let (tx, output) = channel();
         let wake = host.wake.clone();
         let stats = process.stats.clone();
+        let pausable = Arc::new(AtomicBool::new(false));
+        let announced = pausable.clone();
         let (host, requests) = (host.clone(), stdin.clone());
         thread::spawn(move || {
             let mut stdout = BufReader::new(stdout);
@@ -343,6 +342,10 @@ impl Script {
                     .and_then(injector::form::parse_stats)
                 {
                     lock(&stats).add(experience, gold, &custom);
+                    continue;
+                }
+                if line == injector::form::PAUSABLE_PREFIX {
+                    announced.store(true, Ordering::SeqCst);
                     continue;
                 }
                 if let Some(payload) = line.strip_prefix(injector::http::REQUEST_PREFIX) {
@@ -384,6 +387,7 @@ impl Script {
             stderr,
             finished: false,
             paused: false,
+            pausable,
             stop_requested: None,
             stop_ignored_reported: false,
         })
@@ -437,6 +441,7 @@ impl Script {
             stderr: Arc::default(),
             finished,
             paused,
+            pausable: Arc::new(AtomicBool::new(true)),
             stop_requested: stopping.then(Instant::now),
             stop_ignored_reported: false,
         }
@@ -450,12 +455,16 @@ impl Script {
         self.paused
     }
 
-    pub fn set_paused(&mut self, paused: bool) {
+    pub fn set_paused(&mut self, paused: bool) -> Result<(), String> {
         if self.finished || self.paused == paused {
-            return;
+            return Ok(());
         }
+        if !self.pausable.load(Ordering::SeqCst) {
+            return Err("This script's release can't be paused. Stop it instead.".into());
+        }
+        self.reply(&injector::form::pause_line(paused), "pause")?;
         self.paused = paused;
-        suspend_process(self.process.id(), paused);
+        Ok(())
     }
 
     pub fn stop(&mut self) {
@@ -463,9 +472,6 @@ impl Script {
             return;
         }
         self.stop_requested.get_or_insert_with(Instant::now);
-        if self.paused {
-            suspend_process(self.process.id(), false);
-        }
         self.process.stop();
     }
 
@@ -544,18 +550,6 @@ impl Script {
     }
 }
 
-#[cfg(unix)]
-fn suspend_process(pid: u32, suspend: bool) {
-    let signal = if suspend {
-        libc::SIGSTOP
-    } else {
-        libc::SIGCONT
-    };
-    unsafe {
-        libc::kill(pid as libc::pid_t, signal);
-    }
-}
-
 #[cfg(test)]
 impl Script {
     pub fn idle(paused: bool) -> Self {
@@ -574,6 +568,7 @@ impl Script {
             stderr: Arc::new(Mutex::new(Vec::new())),
             finished: false,
             paused,
+            pausable: Arc::new(AtomicBool::new(true)),
             stop_requested: None,
             stop_ignored_reported: false,
         }
@@ -583,9 +578,6 @@ impl Script {
         self.finished = true;
     }
 }
-
-#[cfg(not(unix))]
-fn suspend_process(_pid: u32, _suspend: bool) {}
 
 #[cfg(test)]
 mod tests {
@@ -913,18 +905,41 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    fn printed_times(script: &mut Script) -> Vec<f64> {
+        script
+            .poll()
+            .into_iter()
+            .filter_map(|event| match event {
+                ScriptEvent::Output(line) => line.parse().ok(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn next_time(script: &mut Script) -> f64 {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            if let Some(time) = printed_times(script).last() {
+                return *time;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the script printed nothing");
+    }
+
     #[test]
-    fn pause_suspends_even_a_jit_compiled_busy_loop() {
-        let mut script = start("local x = 0 while true do x = x + 1 end sleep(1)");
-        thread::sleep(Duration::from_millis(200));
-        script.set_paused(true);
-        assert!(script.is_running());
-        thread::sleep(Duration::from_millis(200));
-        assert!(
-            script.is_running(),
-            "a paused process shouldn't exit on its own"
-        );
+    fn pause_holds_a_jit_compiled_busy_loop_and_freezes_its_clock() {
+        let mut script =
+            start("local x = 0 while true do x += 1 if x % 1000000 == 0 then print(time()) end end");
+        let first = next_time(&mut script);
+        script.set_paused(true).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let last = printed_times(&mut script).last().copied().unwrap_or(first);
+        thread::sleep(Duration::from_millis(600));
+        assert!(printed_times(&mut script).is_empty(), "ran while paused");
+        script.set_paused(false).unwrap();
+        let next = next_time(&mut script);
+        assert!(next - last < 300.0, "clock ran while paused: {last} -> {next}");
         script.stop();
         let (_, end) = wait(&mut script, Duration::from_secs(3));
         assert_eq!(end.map(|(_, stopped)| stopped), Some(true));

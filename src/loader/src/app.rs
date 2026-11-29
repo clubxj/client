@@ -3776,14 +3776,17 @@ impl LoaderApp {
             return;
         };
         let paused = run.is_paused();
-        if let Some(script) = run.script.as_mut() {
-            script.set_paused(!paused);
+        let Some(script) = run.script.as_mut() else {
+            return;
+        };
+        match script.set_paused(!paused) {
+            Ok(()) => run.info(if paused {
+                "Script resumed."
+            } else {
+                "Script paused."
+            }),
+            Err(error) => run.error(error),
         }
-        run.info(if paused {
-            "Script resumed."
-        } else {
-            "Script paused."
-        });
     }
 
     fn open_script(&mut self) {

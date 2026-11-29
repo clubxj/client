@@ -1278,6 +1278,10 @@ pub fn run_with_modules(
         StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::BIT,
         LuaOptions::default(),
     )?;
+    lua.set_interrupt(|_| {
+        crate::form::hold_while_paused();
+        Ok(mlua::VmState::Continue)
+    });
     let print: Print = Rc::new(RefCell::new(print));
     let s = Sandbox {
         lua: &lua,
@@ -1447,7 +1451,13 @@ pub fn run_with_modules(
     let started = std::time::Instant::now();
     s.set(
         "time",
-        lua.create_function(move |_, (): ()| Ok(started.elapsed().as_secs_f64() * 1000.0))?,
+        lua.create_function(move |_, (): ()| {
+            Ok(started
+                .elapsed()
+                .saturating_sub(crate::form::paused_for())
+                .as_secs_f64()
+                * 1000.0)
+        })?,
     )?;
     s.set(
         "clock",

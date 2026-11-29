@@ -13,6 +13,8 @@ pub const RESUME_PREFIX: &str = "\u{1e}RESUME ";
 pub const UPDATE_PREFIX: &str = "\u{1e}UPDATE ";
 pub const STATS_PREFIX: &str = "\u{1e}STATS ";
 pub const DEBUG_PREFIX: &str = "\u{1e}DEBUG ";
+pub const PAUSE_PREFIX: &str = "\u{1e}PAUSE ";
+pub const PAUSABLE_PREFIX: &str = "\u{1e}PAUSABLE";
 
 pub const BREAKS_PREFIX: &str = "\u{1e}BREAKS ";
 
@@ -148,7 +150,7 @@ pub fn debug_line(on: bool) -> String {
     format!("{DEBUG_PREFIX}{}", u8::from(on))
 }
 
-pub fn parse_debug(payload: &str) -> Option<bool> {
+pub fn parse_flag(payload: &str) -> Option<bool> {
     match payload.trim() {
         "1" => Some(true),
         "0" => Some(false),
@@ -170,6 +172,57 @@ pub fn request_finish() {
 
 pub fn finish_requested() -> bool {
     FINISH.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn pause_line(on: bool) -> String {
+    format!("{PAUSE_PREFIX}{}", u8::from(on))
+}
+
+#[derive(Default)]
+struct Pause {
+    since: Option<std::time::Instant>,
+    total: std::time::Duration,
+}
+
+static PAUSE: std::sync::Mutex<Pause> = std::sync::Mutex::new(Pause {
+    since: None,
+    total: std::time::Duration::ZERO,
+});
+static PAUSE_ENDED: std::sync::Condvar = std::sync::Condvar::new();
+static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn pause_state() -> std::sync::MutexGuard<'static, Pause> {
+    PAUSE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub fn set_paused(on: bool) {
+    let mut pause = pause_state();
+    match (on, pause.since) {
+        (true, None) => pause.since = Some(std::time::Instant::now()),
+        (false, Some(since)) => {
+            pause.total += since.elapsed();
+            pause.since = None;
+            PAUSE_ENDED.notify_all();
+        }
+        _ => {}
+    }
+    PAUSED.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn hold_while_paused() {
+    if !PAUSED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    drop(
+        PAUSE_ENDED
+            .wait_while(pause_state(), |pause| pause.since.is_some())
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+}
+
+pub fn paused_for() -> std::time::Duration {
+    let pause = pause_state();
+    pause.total + pause.since.map_or(std::time::Duration::ZERO, |since| since.elapsed())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

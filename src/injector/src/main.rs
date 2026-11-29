@@ -557,7 +557,7 @@ fn apply_setting(line: &str) -> bool {
             injector::account::set(accounts);
         }
     } else if let Some(payload) = line.strip_prefix(form::DEBUG_PREFIX) {
-        if let Some(on) = form::parse_debug(payload) {
+        if let Some(on) = form::parse_flag(payload) {
             form::set_debugging(on);
             let _ = injector::debug_shapes::debugging_changed();
         }
@@ -704,6 +704,12 @@ fn run_script(args: &[&str]) -> ExitCode {
                         form::request_finish();
                         continue;
                     }
+                    if let Some(payload) = line.strip_prefix(form::PAUSE_PREFIX) {
+                        if let Some(on) = form::parse_flag(payload) {
+                            form::set_paused(on);
+                        }
+                        continue;
+                    }
                     if let Some(payload) = line.strip_prefix(antiban::SKIP_PREFIX) {
                         if let Some(skip) = antiban::parse_skip(payload) {
                             antiban::push_skip(skip);
@@ -718,6 +724,11 @@ fn run_script(args: &[&str]) -> ExitCode {
                 }
             });
             let replies = Arc::new(Mutex::new(replies));
+            {
+                let mut out = std::io::stdout().lock();
+                let _ = write!(out, "{}{}", form::PAUSABLE_PREFIX, form::ENTRY_END);
+                let _ = out.flush();
+            }
             if loader_has_pins {
                 let pin_replies = replies.clone();
                 injector::bank_pin::set_lookup(Box::new(move |hash| {
