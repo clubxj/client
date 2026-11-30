@@ -140,13 +140,10 @@ impl LoaderApp {
             .iter()
             .map(|(_, label)| widgets::tab_value_width(window, label))
             .collect();
-        let tabs_width = if matches!(sub, RunPage::Settings) {
-            tab_widths.iter().fold(px(0.0), |sum, &tab| sum + tab)
-        } else {
-            px(0.0)
-        };
+        let tabs_width = tab_widths.iter().fold(px(0.0), |sum, &tab| sum + tab);
         let widest_tab = tab_widths.iter().copied().fold(px(0.0), Pixels::max);
-        let stack = tabs_width + status_width + group_width + theme::ITEM_GAP * 2.0 > available;
+        let centered = tabs_width + status_width + group_width + theme::ITEM_GAP * 2.0 > available;
+        let stack = tabs_width.max(group_width) > available;
         let first = if form_sent {
             widgets::icon_button(
                 "run-update",
@@ -312,11 +309,11 @@ impl LoaderApp {
             .flex()
             .flex_none()
             .items_center()
-            .when(stack, |this| this.flex_col())
+            .when(centered, |this| this.flex_col())
             .gap(theme::ITEM_GAP)
             .child(status)
             .child(group);
-        let header = if !stack {
+        let header = if !centered {
             div()
                 .flex()
                 .flex_none()
