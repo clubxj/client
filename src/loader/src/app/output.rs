@@ -561,7 +561,7 @@ fn line_copy_button(index: usize, text: String) -> Stateful<Div> {
         .id(("log-copy-line", index))
         .absolute()
         .top(px(1.0))
-        .right_0()
+        .right(Scrollbar::width())
         .w(height * 1.6)
         .h(height)
         .flex()
