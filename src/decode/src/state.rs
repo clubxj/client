@@ -243,6 +243,7 @@ pub fn game_state(memory: &impl Memory, layout: &Layout) -> GameState {
     };
     let state = game_state_in(memory, layout, client);
     let logged_in = state == Some(states::LOGGED_IN);
+    let in_game = matches!(state, Some(states::LOGGED_IN | states::LOADING));
     let on_login_screen = matches!(
         state,
         Some(states::LOGIN_SCREEN | states::LOGIN_SCREEN_AUTHENTICATOR)
@@ -274,7 +275,7 @@ pub fn game_state(memory: &impl Memory, layout: &Layout) -> GameState {
         player_name: name_object.and_then(|object| name(memory, object)),
         account_name: name_object.and_then(|object| name(memory, object + NAME_CLEAN)),
         game_state: state,
-        skills: (logged_in && layout.has(part::SKILLS))
+        skills: (in_game && layout.has(part::SKILLS))
             .then(|| skills(memory, layout, client))
             .flatten(),
         tick_count: layout
@@ -671,6 +672,17 @@ mod tests {
             name_request(&m, &l, "Test Player").is_err(),
             "needs the account logged in"
         );
+    }
+
+    #[test]
+    fn keeps_skills_while_the_map_loads() {
+        let mut m = logged_in();
+        let in_game = game_state(&m, &layout()).skills;
+        m.put_i32(CLIENT + layout().game_state as u64, states::LOADING);
+        let loading = game_state(&m, &layout());
+        assert_eq!(loading.game_state, Some(states::LOADING));
+        assert!(in_game.is_some());
+        assert_eq!(loading.skills, in_game);
     }
 
     #[test]
