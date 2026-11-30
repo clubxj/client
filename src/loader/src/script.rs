@@ -47,7 +47,7 @@ impl Host {
             return Some((injector::form::pin_reply_line(&answer), "PIN request"));
         }
         let hash = line.strip_prefix(injector::form::LAMP_REQUEST_PREFIX)?;
-        let answer = read(&self.accounts).lamp_skill_for(hash.trim());
+        let answer = read(&self.accounts).lamp_skill_for(hash.trim()).map(Some);
         Some((injector::form::lamp_reply_line(&answer), "lamp request"))
     }
 }

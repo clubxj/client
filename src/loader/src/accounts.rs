@@ -31,7 +31,8 @@ const MARGIN: Pixels = px(16.0);
 const INPUT_WIDTH: Pixels = px(300.0);
 const MIN_TEXT_WIDTH: Pixels = px(90.0);
 const ACCOUNT_REQUIRED: &str = "Enter the account name.";
-const PIN_INVALID: &str = "The bank pin is exactly 4 digits.";
+const PIN_INVALID: &str = "The bank pin is exactly 4 digits, or empty if the account has none.";
+const DEFAULT_LAMP_SKILL: &str = "Herblore";
 const LAMP_SKILLS: [&str; 24] = [
     "Agility",
     "Attack",
@@ -70,6 +71,16 @@ pub struct Entry {
     pub transports_off: Vec<String>,
     #[serde(default)]
     pub house: Vec<String>,
+}
+
+impl Entry {
+    fn lamp_skill(&self) -> &str {
+        if self.lamp_skill.is_empty() {
+            DEFAULT_LAMP_SKILL
+        } else {
+            &self.lamp_skill
+        }
+    }
 }
 
 pub(crate) fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
@@ -266,16 +277,17 @@ impl Accounts {
         Ok(self
             .saved()?
             .iter()
-            .find(|entry| entry.hash == hash)
+            .find(|entry| entry.hash == hash && !entry.pin.is_empty())
             .map(|entry| entry.pin.clone()))
     }
 
-    pub fn lamp_skill_for(&self, hash: &str) -> Result<Option<String>, String> {
+    pub fn lamp_skill_for(&self, hash: &str) -> Result<String, String> {
         Ok(self
             .saved()?
             .iter()
-            .find(|entry| entry.hash == hash && !entry.lamp_skill.is_empty())
-            .map(|entry| entry.lamp_skill.clone()))
+            .find(|entry| entry.hash == hash)
+            .map_or(DEFAULT_LAMP_SKILL, Entry::lamp_skill)
+            .to_owned())
     }
 
     pub fn version(&self) -> u64 {
@@ -360,7 +372,7 @@ impl Accounts {
         if account.is_empty() {
             return Err(ACCOUNT_REQUIRED.into());
         }
-        if parse_pin(&draft.pin).is_none() {
+        if !pin_valid(&draft.pin) {
             return Err(PIN_INVALID.into());
         }
         let entry = Entry {
@@ -385,7 +397,7 @@ impl Accounts {
         match edit.field {
             Field::Name if text.is_empty() => return Err("The name can't be empty.".into()),
             Field::Name => entry.name = text.to_owned(),
-            Field::Pin if parse_pin(text).is_none() => return Err(PIN_INVALID.into()),
+            Field::Pin if !pin_valid(text) => return Err(PIN_INVALID.into()),
             Field::Pin => entry.pin = text.to_owned(),
         }
         Ok(())
@@ -459,10 +471,8 @@ impl Accounts {
         }
     }
 
-    fn set_lamp_skill(&mut self, index: usize, skill: String) {
-        if let Some(entry) = self.working.get_mut(index) {
-            entry.lamp_skill = skill;
-        }
+    fn set_lamp_skill(&mut self, index: usize, skill: &str) {
+        self.change_saved(index, |entry| entry.lamp_skill = skill.to_owned());
     }
 
     fn close_dialog(&mut self, save: bool) {
@@ -499,6 +509,10 @@ fn toggle(list: &mut Vec<String>, name: &str, present: bool) {
 
 fn read(accounts: &RwLock<Accounts>) -> RwLockReadGuard<'_, Accounts> {
     accounts.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn pin_valid(text: &str) -> bool {
+    text.is_empty() || parse_pin(text).is_some()
 }
 
 fn pin_allowed(text: &str, _: &mut App) -> bool {
@@ -546,10 +560,10 @@ impl Ui {
             };
         let name = input("e.g. Ironman (it's just for you)", false, window, cx);
         let account = input("In-game name (not stored)", false, window, cx);
-        let pin = input("4 digits", true, window, cx);
+        let pin = input("4 digits, or empty", true, window, cx);
         pin.update(cx, |pin, cx| pin.set_masked(true, window, cx));
         let edit_name = input("name", false, window, cx);
-        let edit_pin = input("4 digits", true, window, cx);
+        let edit_pin = input("4 digits, or empty", true, window, cx);
         let mut subscriptions = Vec::new();
         let draft_fields: [(&Entity<InputState>, DraftField); 3] = [
             (&name, |draft| &mut draft.name),
@@ -792,7 +806,11 @@ fn list<V: 'static>(
                 ),
                 Column::Pin => (
                     "pin",
-                    "*".repeat(entry.pin.len()),
+                    if entry.pin.is_empty() {
+                        "None".to_owned()
+                    } else {
+                        "*".repeat(entry.pin.len())
+                    },
                     "Click to show and change the pin".to_owned(),
                 ),
             };
@@ -831,17 +849,13 @@ fn list<V: 'static>(
         });
         let app = cx.entity().downgrade();
         let skills = if enabled {
-            std::iter::once(("None", String::new()))
-                .chain(
-                    LAMP_SKILLS
-                        .into_iter()
-                        .map(|skill| (skill, skill.to_owned())),
-                )
-                .map(|(label, skill)| {
+            LAMP_SKILLS
+                .into_iter()
+                .map(|skill| {
                     let (accounts, app) = (accounts.clone(), app.clone());
-                    let selected = skill == entry.lamp_skill;
-                    widgets::Choice::new(label, selected, move |_, cx| {
-                        crate::script::write(&accounts).set_lamp_skill(index, skill.clone());
+                    let selected = skill == entry.lamp_skill();
+                    widgets::Choice::new(skill, selected, move |_, cx| {
+                        crate::script::write(&accounts).set_lamp_skill(index, skill);
                         app.update(cx, |_, cx| cx.notify()).ok();
                     })
                 })
@@ -849,17 +863,13 @@ fn list<V: 'static>(
         } else {
             Vec::new()
         };
-        let shown = if entry.lamp_skill.is_empty() {
-            "None".to_owned()
-        } else {
-            entry.lamp_skill.clone()
-        };
+        let shown = entry.lamp_skill().to_owned();
         let lamp = text_column().child(
             div()
                 .id("lamp-skill")
                 .child(widgets::combo(("lamp-skill", index), shown, skills))
                 .tooltip(widgets::tooltip(
-                    "What a random event's lamp is spent on. None keeps the lamp.",
+                    "What a random event's lamp is spent on.",
                 )),
         );
         let open = {
@@ -1136,7 +1146,7 @@ mod tests {
     }
 
     #[test]
-    fn the_lamp_skill_comes_from_what_is_saved() {
+    fn the_lamp_skill_comes_from_what_is_saved_and_defaults_to_herblore() {
         let entry = |hash: &str, skill: &str| Entry {
             name: "main".into(),
             hash: hash.into(),
@@ -1149,8 +1159,37 @@ mod tests {
             working: vec![entry("set", "Mining")],
             ..Accounts::default()
         };
-        assert_eq!(accounts.lamp_skill_for("set"), Ok(Some("Slayer".into())));
-        assert_eq!(accounts.lamp_skill_for("unset"), Ok(None));
-        assert_eq!(accounts.lamp_skill_for("nobody"), Ok(None));
+        assert_eq!(accounts.lamp_skill_for("set"), Ok("Slayer".into()));
+        assert_eq!(accounts.lamp_skill_for("unset"), Ok("Herblore".into()));
+        assert_eq!(accounts.lamp_skill_for("nobody"), Ok("Herblore".into()));
+        assert!(Accounts::locked("no keyring").lamp_skill_for("set").is_err());
+    }
+
+    #[test]
+    fn the_pin_is_four_digits_or_empty_and_empty_means_none() {
+        assert!(pin_valid("1234"));
+        assert!(pin_valid(""));
+        assert!(!pin_valid("123"));
+        assert!(!pin_valid("12a4"));
+        let entry = |hash: &str, pin: &str| Entry {
+            hash: hash.into(),
+            pin: pin.into(),
+            ..Entry::default()
+        };
+        let mut accounts = Accounts {
+            entries: vec![entry("set", "1234"), entry("unset", "")],
+            working: vec![entry("set", "1234")],
+            ..Accounts::default()
+        };
+        assert_eq!(accounts.pin_for("set"), Ok(Some("1234".into())));
+        assert_eq!(accounts.pin_for("unset"), Ok(None));
+        let edit = |text: &str| Editing {
+            index: 0,
+            field: Field::Pin,
+            text: text.into(),
+        };
+        assert_eq!(accounts.apply(&edit("")), Ok(()));
+        assert_eq!(accounts.working[0].pin, "");
+        assert_eq!(accounts.apply(&edit("123")), Err(PIN_INVALID.into()));
     }
 }

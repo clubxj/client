@@ -118,7 +118,7 @@ Definition:
 function Randoms.lamp_skill(): Stats.SkillName?
 ```
 
-The skill set for lamps on the loader's Accounts page. Nil (and logged) when unset, unknown, or the loader can't say.
+The skill set for lamps on the loader's Accounts page, Herblore when the account has none set. Nil (and logged) when unknown, or the loader can't say.
 
 Example:
 
@@ -134,7 +134,7 @@ Definition:
 function Randoms.use_lamps(): boolean
 ```
 
-Waits up to `LAMP_WAIT_MS` for a lamp (any of `Lamp.NAMES`), then spends every one held on `lamp_skill`, waiting for each to leave the inventory. Returns true when none is left; false when no skill is set or one failed `LAMP_ATTEMPTS` times in a row.
+Waits up to `LAMP_WAIT_MS` for a lamp (any of `Lamp.NAMES`), then spends every one held on `lamp_skill`, waiting for each to leave the inventory. Returns true when none is left; false when the loader gives no skill or one failed `LAMP_ATTEMPTS` times in a row.
 
 Example:
 

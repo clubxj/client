@@ -1570,7 +1570,7 @@ Definition:
 ```luau
 Host.lamp_skill: () -> (string?, string?)
 ```
-The lamp skill set in the loader for the logged-in account (looked up by name hash, so no other account is reachable). Nil when unset, logged out or no loader; nil and a reason when there is no client or the loader fails. Use `Randoms.lamp_skill`.
+The lamp skill set in the loader for the logged-in account (looked up by name hash, so no other account is reachable). The loader answers Herblore for an account with none set. Nil when logged out or no loader; nil and a reason when there is no client or the loader fails. Use `Randoms.lamp_skill`.
 
 Example:
 ```luau
