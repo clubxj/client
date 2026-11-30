@@ -695,7 +695,7 @@ fn run_script(args: &[&str]) -> ExitCode {
                 loop {
                     line.clear();
                     if !matches!(input.read_line(&mut line), Ok(read) if read > 0) {
-                        break;
+                        std::process::exit(1);
                     }
                     if apply_setting(&line) {
                         continue;
