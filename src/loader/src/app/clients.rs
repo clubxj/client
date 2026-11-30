@@ -2,6 +2,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::{Disableable, Sizable};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{Entity, Focusable, Hsla, Subscription};
 
 use super::*;
@@ -582,13 +583,10 @@ impl LoaderApp {
         ui.sync(self, window, cx);
         let usable = self.target_of(pid).is_some_and(|t| t.client.is_64bit);
         let page = div()
-            .flex_1()
-            .min_h_0()
-            .relative()
             .flex()
             .flex_col()
             .gap(theme::LINE_GAP)
-            .child(crate::logo::background())
+            .pr(px(12.0))
             .child(widgets::heading(format!("Client {pid}")))
             .child(self.render_client_facts(pid));
         let page = if usable {
@@ -613,7 +611,19 @@ impl LoaderApp {
         };
         let page = page.child(self.render_client_children(pid, cx));
         self.clients_ui = Some(ui);
-        page.into_any_element()
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(crate::logo::background())
+            .child(
+                div()
+                    .id("client-page")
+                    .size_full()
+                    .overflow_y_scrollbar()
+                    .child(page),
+            )
+            .into_any_element()
     }
 }
 
