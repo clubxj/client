@@ -1213,7 +1213,7 @@ local function deposit_slot(slot: number, amount: number, use_quantity_buttons: 
 		if not Bankmain.set_quantity(amount) then
 			return false
 		end
-		return inventory.click_slot(slot)
+		return inventory.interact_slot(slot, (deposit_option(amount)))
 	end
 	local option, typed = deposit_option(amount)
 	if not inventory.interact_slot(slot, option) then

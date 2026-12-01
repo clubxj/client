@@ -995,7 +995,7 @@ Definition:
 function Bankmain.deposit(item: Item | { Item }, amount: number?, use_quantity_buttons: boolean?): boolean
 ```
 
-TODO...
+Puts an item from the inventory into the bank. `amount` 0 or less (the default), or as many as are held, deposits them all. By default it selects the quantity button for the amount, then picks the matching `Deposit-` option, which is a left click on most items. Some items left-click something else in the bank (a rune pouch's is `Configure`, and a click inside its panel can load a load-out that changes the spellbook), so the option is always picked by name. With `use_quantity_buttons` false it uses the item's menu instead (`Deposit-X` types the amount). Returns `true` once fewer are held.
 
 Example:
 
