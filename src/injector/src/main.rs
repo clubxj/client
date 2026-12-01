@@ -476,6 +476,9 @@ fn run() -> ExitCode {
     if let ["run", rest @ ..] = args.as_slice() {
         return run_script(rest);
     }
+    if let ["check", rest @ ..] = args.as_slice() {
+        return check_files(rest);
+    }
 
     if args.is_empty() {
         eprintln!(
@@ -510,6 +513,7 @@ fn run() -> ExitCode {
             "       injector overlay <pid> rect <x1> <y1> <x2> <y2> <r> <g> <b> <a> [world|ui] | overlay <pid> clear"
         );
         eprintln!("       injector serve | run [--script <path>] [--sdk <dir>] [pid]");
+        eprintln!("       injector check [--sdk <dir>] <file.luau>...");
         return ExitCode::from(2);
     }
     println!("{}", dispatch(&args));
@@ -528,8 +532,41 @@ fn main() -> ExitCode {
     {
         return run_script(rest);
     }
-    eprintln!("injector only runs on Windows or under Wine (except `run` with no pid).");
+    if let ["check", rest @ ..] = args.as_slice() {
+        return check_files(rest);
+    }
+    eprintln!("injector only runs on Windows or under Wine (except `check` and `run` with no pid).");
     ExitCode::FAILURE
+}
+
+fn check_files(args: &[&str]) -> ExitCode {
+    let (sdk_dir, names) = match args {
+        ["--sdk", dir, rest @ ..] => (Some(PathBuf::from(dir)), rest),
+        _ => (None, args),
+    };
+    if names.is_empty() || names.iter().any(|name| name.starts_with("--")) {
+        eprintln!("Usage: injector check [--sdk <dir>] <file.luau>...");
+        return ExitCode::from(2);
+    }
+    let mut files = Vec::with_capacity(names.len());
+    for name in names {
+        match std::fs::read_to_string(name) {
+            Ok(source) => files.push(((*name).to_owned(), source)),
+            Err(error) => {
+                eprintln!("Couldn't read {name}: {error}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let problems = injector::check::check(&files, sdk_dir.as_deref());
+    for problem in &problems {
+        println!("{problem}");
+    }
+    if problems.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn unreadable(what: &str) -> ExitCode {

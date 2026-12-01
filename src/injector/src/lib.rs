@@ -26,6 +26,7 @@ pub mod bank_pin;
 mod bank_pin_overlay;
 pub mod biometrics;
 pub mod cache;
+pub mod check;
 pub mod collision;
 pub mod config;
 pub mod debug_shapes;

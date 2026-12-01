@@ -83,6 +83,10 @@ Usage: `injector run [--script <path>] [--sdk <dir>] [pid]`. Lines are `\u{1e}`-
 - `./x`, `../x`: relative to the requiring file; tries `x.luau`, `x.lua`, `x/init.luau`, from `MODULES` memory first, then disk. Cached by normalized path. Only the script file and files it reached this way have a folder, so SDK modules and hand runs without `--script` can't require relative paths.
 - Anything else is an error: there are no bare names or other aliases.
 
+## `check`
+
+`injector check [--sdk <dir>] <file.luau>...` (`check.rs`) is how the API decides whether a revision can run on this release: it compiles each file with the injector's own Luau compiler and resolves every literal `require` with the functions `require` uses at run time (`require_target`, `module_candidates`, `sdk_source`), against the given files only. `luau-analyze` alone isn't enough, because its alias resolution goes through the filesystem and accepts paths the runtime refuses, such as `@volcren//anvil`. It runs on Linux, so the release publishes a Linux build (`checker` in the manifests, [releases.md](releases.md)). It prints `file(line,col): CompileError|RequireError: message` lines, the `luau-analyze` format the API parses, and exits 1 when there are any. Requires built at run time can't be checked.
+
 ## Cross-repo contracts
 
 - **The SDK ships inside the injector**, so a script always runs against the SDK built with the globals it calls; there is no version pairing to keep. A global and its `host.luau` wrapper change in the same commit.
@@ -93,4 +97,4 @@ Usage: `injector run [--script <path>] [--sdk <dir>] [pid]`. Lines are `\u{1e}`-
 
 ## CLI
 
-The full command list is the match in `src/injector/src/main.rs` (plus `Input::from_args`, `Overlay::from_args`). Every command prints JSON `Result<T, String>` except `run`. `serve` is the JSON-lines server the loader uses as its Wine backend.
+The full command list is the match in `src/injector/src/main.rs` (plus `Input::from_args`, `Overlay::from_args`). Every command prints JSON `Result<T, String>` except `run` and `check`. `serve` is the JSON-lines server the loader uses as its Wine backend.

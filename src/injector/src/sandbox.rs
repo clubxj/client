@@ -1176,16 +1176,29 @@ include!(concat!(env!("OUT_DIR"), "/sdk_modules.rs"));
 
 const SDK_ALIAS: &str = "@volcren/";
 
-fn sdk_module_name(path: &str) -> Option<&str> {
-    path.strip_prefix(SDK_ALIAS).filter(|name| {
+pub(crate) enum Require<'a> {
+    Sdk(&'a str),
+    Relative,
+}
+
+pub(crate) fn require_target(path: &str) -> Result<Require<'_>, String> {
+    if let Some(name) = path.strip_prefix(SDK_ALIAS).filter(|name| {
         !name.is_empty()
             && name
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-    })
+    }) {
+        return Ok(Require::Sdk(name));
+    }
+    if path.starts_with("./") || path.starts_with("../") {
+        return Ok(Require::Relative);
+    }
+    Err(format!(
+        "cannot require '{path}': paths start with '{SDK_ALIAS}', './' or '../'"
+    ))
 }
 
-fn sdk_source(name: &str, sdk_dir: Option<&Path>) -> Result<String, String> {
+pub(crate) fn sdk_source(name: &str, sdk_dir: Option<&Path>) -> Result<String, String> {
     match sdk_dir {
         Some(dir) => {
             let file = dir.join("modules").join(format!("{name}.luau"));
@@ -1229,7 +1242,7 @@ fn local_time_of_day() -> f64 {
         + f64::from(since_epoch.subsec_millis()) / 1000.0
 }
 
-fn normalize(path: &Path) -> PathBuf {
+pub(crate) fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -1245,23 +1258,32 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-fn find_module(
-    dir: &Path,
-    path: &str,
-    memory: &HashMap<PathBuf, String>,
-) -> Result<PathBuf, Vec<PathBuf>> {
+pub(crate) fn module_candidates(dir: &Path, path: &str) -> [PathBuf; 3] {
     let base = normalize(&dir.join(path));
     let with = |suffix: &str| {
         let mut file = base.clone().into_os_string();
         file.push(suffix);
         PathBuf::from(file)
     };
-    let candidates = [with(".luau"), with(".lua"), base.join("init.luau")];
+    [with(".luau"), with(".lua"), base.join("init.luau")]
+}
+
+pub(crate) fn module_not_found(path: &str, tried: &[PathBuf]) -> String {
+    let tried: Vec<String> = tried.iter().map(|p| p.display().to_string()).collect();
+    format!("module '{path}' not found, tried: {}", tried.join(", "))
+}
+
+fn find_module(
+    dir: &Path,
+    path: &str,
+    memory: &HashMap<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    let candidates = module_candidates(dir, path);
     candidates
         .iter()
         .find(|c| memory.contains_key(*c) || c.is_file())
         .cloned()
-        .ok_or_else(|| candidates.into())
+        .ok_or_else(|| module_not_found(path, &candidates))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1316,7 +1338,7 @@ pub fn run_with_modules(
         "require",
         lua.create_function(move |lua, path: String| {
             let runtime = mlua::Error::RuntimeError;
-            if let Some(module) = sdk_module_name(&path) {
+            if let Require::Sdk(module) = require_target(&path).map_err(runtime)? {
                 let cached: mlua::Value = loaded.get(path.as_str())?;
                 if !cached.is_nil() {
                     return Ok(cached);
@@ -1325,11 +1347,6 @@ pub fn run_with_modules(
                 let value: mlua::Value = lua.load(source).set_name(format!("={path}")).eval()?;
                 loaded.set(path, value.clone())?;
                 return Ok(value);
-            }
-            if !(path.starts_with("./") || path.starts_with("../")) {
-                return Err(runtime(format!(
-                    "cannot require '{path}': paths start with '{SDK_ALIAS}', './' or '../'"
-                )));
             }
             let from = lua
                 .inspect_stack(1, |d| d.source().source.map(|s| s.into_owned()))
@@ -1341,13 +1358,7 @@ pub fn run_with_modules(
                         "cannot require '{path}': only a script file and its own files can require relative paths"
                     ))
                 })?;
-            let file = find_module(&dir, &path, &memory).map_err(|tried| {
-                let tried: Vec<String> = tried.iter().map(|p| p.display().to_string()).collect();
-                runtime(format!(
-                    "module '{path}' not found, tried: {}",
-                    tried.join(", ")
-                ))
-            })?;
+            let file = find_module(&dir, &path, &memory).map_err(runtime)?;
             let key = file.display().to_string();
             let cached: mlua::Value = loaded.get(key.as_str())?;
             if !cached.is_nil() {

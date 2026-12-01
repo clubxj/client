@@ -31,9 +31,10 @@ jobs:
                           target/x86_64-pc-windows-gnu/release/injector.exe
                     - name: linux
                       target: ""
-                      build: cargo build --release -p loader
+                      build: cargo build --release -p loader -p injector
                       artifact_path: |
                           target/release/loader
+                          target/release/injector
 
         steps:
             - uses: actions/checkout@v4
@@ -367,6 +368,11 @@ jobs:
                   name: volcren-windows-release
                   path: windows
 
+            - uses: actions/download-artifact@v4
+              with:
+                  name: volcren-linux-release
+                  path: linux
+
             - name: Install rsign
               run: cargo install rsign2 --version 0.6.7 --locked
 
@@ -379,15 +385,18 @@ jobs:
                   win="volcren-windows-$VERSION.msi"
                   lin="volcren-linux-$VERSION.tar.gz"
                   sdk="sdk-$VERSION.zip"
+                  cp linux/injector out/injector-linux
                   mkdir manifest
                   jq -n --arg version "$VERSION" --argjson build "$BUILD" --argjson api "${API_VERSION:-1}" \
                       --arg win "$win" --arg winsum "$(sha256sum "out/$win" | cut -d' ' -f1)" \
                       --arg lin "$lin" --arg linsum "$(sha256sum "out/$lin" | cut -d' ' -f1)" \
                       --arg sdk "$sdk" --arg sdksum "$(sha256sum "out/$sdk" | cut -d' ' -f1)" \
+                      --arg checksum "$(sha256sum out/injector-linux | cut -d' ' -f1)" \
                       '{version: $version, build: $build, api_version: $api, files: {
                           windows: {name: $win, path: "\($version)/\($win)", sha256: $winsum},
                           linux: {name: $lin, path: "\($version)/\($lin)", sha256: $linsum}},
-                        sdk: {name: $sdk, path: "\($version)/\($sdk)", sha256: $sdksum}}' > manifest/latest.json
+                        sdk: {name: $sdk, path: "\($version)/\($sdk)", sha256: $sdksum},
+                        checker: {name: "injector-linux", path: "\($version)/injector-linux", sha256: $checksum}}' > manifest/latest.json
                   cat manifest/latest.json
 
                   key="$RUNNER_TEMP/update.key"
@@ -418,6 +427,7 @@ jobs:
                       out/sdk-*.zip
                       out/injector.exe
                       out/injector.exe.minisig
+                      out/injector-linux
                       out/SHA256SUMS
                   if-no-files-found: error
 
@@ -492,6 +502,7 @@ jobs:
                   upload "out/sdk-$VERSION.zip" "$VERSION/sdk-$VERSION.zip" application/zip
                   upload out/injector.exe "$VERSION/injector.exe" application/vnd.microsoft.portable-executable
                   upload out/injector.exe.minisig "$VERSION/injector.exe.minisig" text/plain
+                  upload out/injector-linux "$VERSION/injector-linux" application/octet-stream
                   upload manifest/latest.signed.json latest.signed.json application/json max-age=60
                   upload manifest/latest.json latest.json application/json max-age=60
 
