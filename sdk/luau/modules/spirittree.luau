@@ -16,13 +16,20 @@ local Widgets = require("@volcren/widgets")
 
 local Spirittree = {}
 
-Spirittree.GROUP = 947
-Spirittree.TITLE = 3
-Spirittree.TITLE_INDEX = 3
+export type List = {
+	group: number,
+	title: number,
+	title_index: number,
+	list: number,
+	close: number,
+	close_index: number?,
+}
+
+Spirittree.LISTS = {
+	{ group = 187, title = 0, title_index = 1, list = 3, close = 4 },
+	{ group = 947, title = 3, title_index = 3, list = 9, close = 3, close_index = 4 },
+} :: { List }
 Spirittree.TITLE_TEXT = "Spirit Tree Locations"
-Spirittree.LIST = 9
-Spirittree.CLOSE = 3
-Spirittree.CLOSE_INDEX = 4
 Spirittree.LOCKED_COLOUR = "5f5f5f"
 Spirittree.CANCEL = "Cancel"
 Spirittree.OBJECT = "Spirit tree"
@@ -92,16 +99,21 @@ export type Destination = {
 	row: Widget,
 }
 
-function Spirittree.is_open(): boolean
-	if not Toplevel.is_open(Spirittree.GROUP) then
-		return false
-	end
-	for _, child in ipairs(widget_children(Spirittree.GROUP, Spirittree.TITLE) or {}) do
-		if child.index == Spirittree.TITLE_INDEX then
-			return child.text == Spirittree.TITLE_TEXT
+local function open_list(): List?
+	for _, list in ipairs(Spirittree.LISTS) do
+		if Toplevel.is_open(list.group) then
+			for _, child in ipairs(widget_children(list.group, list.title) or {}) do
+				if child.index == list.title_index and child.text == Spirittree.TITLE_TEXT then
+					return list
+				end
+			end
 		end
 	end
-	return false
+	return nil
+end
+
+function Spirittree.is_open(): boolean
+	return open_list() ~= nil
 end
 
 function Spirittree.wait_open(timeout_ms: number?): boolean
@@ -116,10 +128,11 @@ local function split(text: string): (string?, string?, boolean)
 end
 
 function Spirittree.destinations(): { Destination }?
-	if not Spirittree.is_open() then
+	local list = open_list()
+	if list == nil then
 		return nil
 	end
-	local rows = widget_children(Spirittree.GROUP, Spirittree.LIST)
+	local rows = widget_children(list.group, list.list)
 	if rows == nil then
 		return nil
 	end
@@ -224,11 +237,16 @@ function Spirittree.select(place: Place, key_probability: number?): string?
 end
 
 function Spirittree.close_button(): Widget?
-	if not Spirittree.is_open() then
+	local list = open_list()
+	if list == nil then
 		return nil
 	end
-	for _, child in ipairs(widget_children(Spirittree.GROUP, Spirittree.CLOSE) or {}) do
-		if child.index == Spirittree.CLOSE_INDEX and not child.hidden then
+	if list.close_index == nil then
+		local button = Host.widget(list.group, list.close)
+		return if button ~= nil and not button.hidden then button else nil
+	end
+	for _, child in ipairs(widget_children(list.group, list.close) or {}) do
+		if child.index == list.close_index and not child.hidden then
 			return child
 		end
 	end
@@ -236,11 +254,12 @@ function Spirittree.close_button(): Widget?
 end
 
 function Spirittree.close(key_probability: number?): boolean
-	if not Spirittree.is_open() then
+	local list = open_list()
+	if list == nil then
 		return true
 	end
 	return Toplevel.close(
-		Spirittree.GROUP,
+		list.group,
 		Spirittree.close_button,
 		if key_probability ~= nil and key_probability > 0 then key_probability else nil
 	)
