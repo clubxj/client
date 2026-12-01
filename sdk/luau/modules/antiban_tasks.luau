@@ -18,6 +18,7 @@ local Random = require("@volcren/random")
 local Randoms = require("@volcren/randoms")
 local SidePanels = require("@volcren/side_panels")
 local Stats = require("@volcren/stats")
+local Toplevel = require("@volcren/toplevel")
 
 local Point = Geometry.Point
 local Box = Geometry.Box
@@ -52,6 +53,14 @@ local function open_tab(async: boolean?, tab: number, shown: number?)
 	elseif tab ~= shown then
 		SidePanels.open_async(tab, nil, true)
 	end
+end
+
+local function interface_open(): boolean
+	if Toplevel.has_interface() then
+		Log.log("Antiban", "an interface is open, leaving the side tabs alone")
+		return true
+	end
+	return false
 end
 
 local function open_chat_tab(async: boolean?, tab: ChatTabs.Tab, shown: ChatTabs.Tab | "none" | nil)
@@ -497,10 +506,16 @@ local function random_tab(async: boolean?): number
 end
 
 function Tasks.random_tab(async: boolean?)
+	if interface_open() then
+		return
+	end
 	random_tab(async)
 end
 
 function Tasks.toggle_tab(async: boolean?)
+	if interface_open() then
+		return
+	end
 	local current = SidePanels.current()
 	if current == nil then
 		Log.log("Antiban", "the side panel isn't readable")
@@ -515,6 +530,9 @@ end
 function Tasks.hover_skills(async: boolean?)
 	if #Tasks.skills == 0 then
 		Log.log("Antiban", "hover_skills: no skills declared")
+		return
+	end
+	if interface_open() then
 		return
 	end
 	local skill = pick(Tasks.skills)

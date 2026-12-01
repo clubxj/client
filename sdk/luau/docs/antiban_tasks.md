@@ -305,7 +305,7 @@ Definition:
 function Tasks.hover_skills(async: boolean?)
 ```
 
-Hovers a random skill from `Tasks.skills` in the stats tab for 1 to 8 s, then half the time reopens the previous tab. Does nothing without skills.
+Hovers a random skill from `Tasks.skills` in the stats tab for 1 to 8 s, then half the time reopens the previous tab. Does nothing without skills or while an interface is open.
 
 Example:
 
@@ -354,7 +354,7 @@ Definition:
 function Tasks.random_tab(async: boolean?)
 ```
 
-Opens a random side tab (80% from combat to magic, else the lower row), half the time two with a pause between.
+Opens a random side tab (80% from combat to magic, else the lower row), half the time two with a pause between. Does nothing while an interface such as the bank is open, since a tab bound to Esc would close it.
 
 Example:
 
@@ -370,7 +370,7 @@ Definition:
 function Tasks.toggle_tab(async: boolean?)
 ```
 
-Opens a random side tab, waits 0.5 to 6 s, then reopens the original tab.
+Opens a random side tab, waits 0.5 to 6 s, then reopens the original tab. Does nothing while an interface is open.
 
 Example:
 
