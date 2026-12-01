@@ -254,6 +254,7 @@ pub struct Start<'a> {
     pub target: &'a Target,
     pub settings: &'a Settings,
     pub launch: &'a Launch,
+    pub history: bool,
 }
 
 impl Runs {
@@ -290,7 +291,7 @@ impl Runs {
                 lines: VecDeque::new(),
                 status: Status::Running,
             }),
-            record: Mutex::new(Record::create(id, pid, start.title)),
+            record: Mutex::new(Record::create(id, pid, start.title, start.history)),
             changed: Condvar::new(),
         });
         {

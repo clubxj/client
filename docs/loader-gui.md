@@ -104,6 +104,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - `loader mcp` appends each run to `<data>/agent-runs/<unix>-<process>-<run>.jsonl` (`agent_runs::Entry`: start, output lines, end). The window polls the folder every second and shows each record as a run under its client with `Run::agent` set: its log, state and trackers work as for its own runs, but the window can't pause, stop or restart it, since only the agent's process owns the script.
 - A record without an end is live while its client's lock is held (`script::client_held`, a shared-lock probe); when the lock is free, the run is marked ended. A record whose client isn't detected yet is read again on the next poll.
 - On start the window skips records that ended before it opened. Records are deleted after 24 h without writes.
+- A record whose start has `history: false` (`run_luau`'s `history`) is shown only while live: the window drops the run once it ends, so an agent's many short snippets don't fill the client's history. The record file stays, since `run_output` points to it.
 
 ## UI mechanisms
 

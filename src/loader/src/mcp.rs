@@ -247,6 +247,7 @@ fn tools() -> Vec<Value> {
                 "path": path,
                 "settings": { "type": "object", "description": "Values for the settings in a manifest.json beside `path`. Missing ones take the manifest's defaults." },
                 "debug": { "type": "boolean", "description": "Turn script debugging on or off for this run: SDK debug logging and debug drawings. Defaults to the loader's setting." },
+                "history": { "type": "boolean", "default": true, "description": "false: the loader window shows the run only while it runs and leaves it out of the client's history. Pass it only when the user asks." },
                 "wait_seconds": wait(RUN_WAIT),
             }),
             &["pid"],
@@ -524,7 +525,9 @@ fn builtin(
     let workspace = crate::workspace::prepare(&saved.settings)?;
     let path = snippet_path(&workspace, pid, source)?;
     let launch = crate::script::Launch::with(values);
-    start(context, pid, waiting, &saved, source, &path, title, &launch)
+    start(
+        context, pid, waiting, &saved, source, &path, title, &launch, true,
+    )
 }
 
 fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -595,6 +598,11 @@ fn run_luau(context: &Context, args: &Value) -> Result<String, String> {
         Some(Value::Bool(on)) => saved.settings.script_debugging = *on,
         Some(_) => return Err("debug must be true or false.".into()),
     }
+    let history = match args.get("history") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(keep)) => *keep,
+        Some(_) => return Err("history must be true or false.".into()),
+    };
     let workspace = crate::workspace::prepare(&saved.settings)?;
     let (source, path) = match (text(args, "source")?, text(args, "path")?) {
         (Some(source), None) => (source.to_owned(), snippet_path(&workspace, pid, source)?),
@@ -615,7 +623,7 @@ fn run_luau(context: &Context, args: &Value) -> Result<String, String> {
         None => "agent snippet".to_owned(),
     };
     start(
-        context, pid, waiting, &saved, &source, &path, &title, &launch,
+        context, pid, waiting, &saved, &source, &path, &title, &launch, history,
     )
 }
 
@@ -629,6 +637,7 @@ fn start(
     path: &Path,
     title: &str,
     launch: &crate::script::Launch,
+    history: bool,
 ) -> Result<String, String> {
     let api = context.signed_in()?;
     if let Some(run) = context.runs.running_on(pid) {
@@ -658,6 +667,7 @@ fn start(
         target: &target,
         settings: &saved.settings,
         launch,
+        history,
     })?;
     Ok(run
         .read(&runs::Read {

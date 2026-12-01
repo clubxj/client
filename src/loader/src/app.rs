@@ -292,6 +292,7 @@ struct Run {
     xp_reading: bool,
     editors: crate::layouts::Editors,
     agent: bool,
+    history: bool,
     injector: Option<crate::injectors::Pinned>,
 }
 
@@ -331,6 +332,7 @@ impl Run {
             xp_reading: false,
             editors: Default::default(),
             agent: false,
+            history: true,
             injector: None,
         }
     }
@@ -2005,7 +2007,11 @@ impl LoaderApp {
         };
         for crate::agent_runs::Seen { file, entry } in seen {
             match entry {
-                Entry::Start { pid, title } => {
+                Entry::Start {
+                    pid,
+                    title,
+                    history,
+                } => {
                     let Some(target) = self.target_of(pid).cloned() else {
                         self.agent_watch.rewind(&file);
                         continue;
@@ -2013,6 +2019,7 @@ impl LoaderApp {
                     let id = self.next_run_id();
                     let mut run = Run::new(id, title, None, Some(target), None, &self.settings);
                     run.agent = true;
+                    run.history = history;
                     run.source = Some(Source::Agent);
                     run.info("An agent started this run.");
                     self.runs.push(run);
@@ -2041,6 +2048,16 @@ impl LoaderApp {
                     false,
                 );
             }
+        }
+        let forgotten: Vec<u64> = self
+            .runs
+            .iter()
+            .filter(|r| r.agent && !r.history && !r.is_running())
+            .map(|r| r.id)
+            .collect();
+        for id in forgotten {
+            self.agent_files.retain(|_, run| *run != id);
+            self.close_run(id);
         }
     }
 

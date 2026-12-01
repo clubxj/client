@@ -17,6 +17,7 @@ pub enum Entry {
     Start {
         pid: u32,
         title: String,
+        history: bool,
     },
     Line {
         text: String,
@@ -37,7 +38,7 @@ pub struct Record {
 }
 
 impl Record {
-    pub fn create(run: u64, pid: u32, title: &str) -> Self {
+    pub fn create(run: u64, pid: u32, title: &str, history: bool) -> Self {
         let name = format!(
             "{}-{}-{run}.jsonl",
             crate::paths::unix_secs(),
@@ -63,6 +64,7 @@ impl Record {
         record.write(&Entry::Start {
             pid,
             title: title.to_owned(),
+            history,
         });
         record
     }
@@ -198,6 +200,7 @@ mod tests {
             line(&Entry::Start {
                 pid: 7,
                 title: "old".into(),
+                history: true,
             }) + &line(&Entry::End {
                 error: None,
                 stopped: false,
@@ -211,6 +214,7 @@ mod tests {
         let start = line(&Entry::Start {
             pid: 7,
             title: "live".into(),
+            history: true,
         });
         let first = line(&Entry::Line {
             text: "hello".into(),
