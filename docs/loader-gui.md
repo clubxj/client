@@ -194,3 +194,4 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 - The loader depends on the `injector` crate, so its non-Windows stubs must keep compiling.
 - Linux: anything Win32 goes through `injector.exe serve` per Wine prefix (JSON lines, `HELPER_TIMEOUT` 45 s). A helper answers one request at a time, so frame-waiting requests use `Lane::Frames` and blocking event waits `Lane::Events`.
+- File dialogs go through GPUI's `prompt_for_new_path` and `prompt_for_paths` and finish in a spawned task. A blocking dialog opened inside a click listener runs a nested Windows message loop while the app is borrowed; GPUI's window procedure then borrows it again, panics, and the panic aborts the loader.

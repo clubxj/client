@@ -323,7 +323,7 @@ impl LoaderApp {
                 width,
                 true,
                 cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.open_script();
+                    app.open_script(cx);
                     cx.notify();
                 }),
             ))
@@ -363,7 +363,7 @@ impl LoaderApp {
                 width,
                 true,
                 cx.listener(|app, _: &ClickEvent, _, cx| {
-                    app.save_script_as();
+                    app.save_script_as(cx);
                     cx.notify();
                 }),
             ))

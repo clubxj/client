@@ -60,26 +60,16 @@ pub fn write(
     result
 }
 
-pub fn toggle(
-    pipe: &mut Option<Pipe>,
-    file_name: &str,
-    next: u64,
-) -> Result<Option<String>, String> {
-    if let Some(open) = pipe.take() {
-        return Ok(Some(format!("Stopped piping to {}.", open.path.display())));
-    }
-    let Some(path) = rfd::FileDialog::new()
-        .set_title("Pipe to a file (new lines are appended)")
-        .add_filter("Text", &["txt"])
-        .set_file_name(file_name)
-        .save_file()
-    else {
-        return Ok(None);
-    };
+pub fn stop(pipe: &mut Option<Pipe>) -> Option<String> {
+    pipe.take()
+        .map(|open| format!("Stopped piping to {}.", open.path.display()))
+}
+
+pub fn start(pipe: &mut Option<Pipe>, path: PathBuf, next: u64) -> Result<String, String> {
     let open = Pipe::open(path, next)?;
     let message = format!("Piping new lines to {}.", open.path.display());
     *pipe = Some(open);
-    Ok(Some(message))
+    Ok(message)
 }
 
 #[cfg(test)]

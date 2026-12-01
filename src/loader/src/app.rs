@@ -14,9 +14,9 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Div, ElementId, FocusHandle,
     FontWeight, ImageSource, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    PathBuilder, Pixels, Render, Rgba, Stateful, StatefulInteractiveElement, Styled,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, canvas, div, img,
-    point, prelude::FluentBuilder, px, relative, size,
+    PathBuilder, PathPromptOptions, Pixels, Render, Rgba, Stateful, StatefulInteractiveElement,
+    Styled, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, canvas, div,
+    img, point, prelude::FluentBuilder, px, relative, size,
 };
 use injector::{Cursor, CursorStyle, DisplayName, GameState, LoadReport, varp};
 use serde::{Deserialize, Serialize};
@@ -536,8 +536,6 @@ fn quoted_proxy_lost(
 
 const RESTORING_SIGN_IN: &str = "Checking for a saved sign-in…";
 const WAITING_FOR_BROWSER: &str = "Waiting for you to sign in in the browser…";
-
-const SCRIPT_FILTER: &[&str] = &["luau", "lua"];
 
 struct PendingStart {
     script: StoreScript,
@@ -3176,8 +3174,8 @@ impl LoaderApp {
                         dev.packets.finish(pid, Instant::now(), result);
                         dev.packets.write_pipe()
                     });
-                    if let Some(piped) = piped {
-                        self.report_pipe(piped.map(|()| None));
+                    if let Some(Err(error)) = piped {
+                        self.error(error);
                     }
                 }
                 Event::PacketLayouts { pid, result } => {
@@ -3191,8 +3189,8 @@ impl LoaderApp {
                         dev.script_inspector.finish(pid, Instant::now(), result);
                         dev.script_inspector.write_pipe()
                     });
-                    if let Some(piped) = piped {
-                        self.report_pipe(piped.map(|()| None));
+                    if let Some(Err(error)) = piped {
+                        self.error(error);
                     }
                 }
                 Event::Inventory { pid, result } => {
@@ -3245,8 +3243,8 @@ impl LoaderApp {
                         dev.vars.finish(pid, Instant::now(), result, |id| known_varp(id).map(str::to_owned));
                         dev.vars.write_pipe()
                     });
-                    if let Some(piped) = piped {
-                        self.report_pipe(piped.map(|()| None));
+                    if let Some(Err(error)) = piped {
+                        self.error(error);
                     }
                 }
                 Event::State { pid, read, result } => match result {
@@ -3789,14 +3787,8 @@ impl LoaderApp {
         }
     }
 
-    fn open_script(&mut self) {
-        let mut dialog = rfd::FileDialog::new().add_filter("Luau script", SCRIPT_FILTER);
-        if let Some(dir) = start_dir(&self.editor.file.path) {
-            dialog = dialog.set_directory(dir);
-        }
-        if let Some(path) = dialog.pick_file() {
-            self.open_path(&path);
-        }
+    fn open_script(&mut self, cx: &mut Context<Self>) {
+        prompt_open(false, |app, path| app.open_path(&path), cx);
     }
 
     fn open_path(&mut self, path: &std::path::Path) {
@@ -4052,19 +4044,19 @@ impl LoaderApp {
         }
     }
 
-    fn save_script_as(&mut self) {
-        let mut dialog = rfd::FileDialog::new()
-            .add_filter("Luau script", SCRIPT_FILTER)
-            .set_file_name(self.editor.file.name());
-        if let Some(dir) = start_dir(&self.editor.file.path) {
-            dialog = dialog.set_directory(dir);
-        }
-        let Some(path) = dialog.save_file() else {
-            return;
-        };
-        self.editor.file.path = path.display().to_string();
-        self.last_script = Some(self.editor.file.path.clone());
-        self.save_script();
+    fn save_script_as(&mut self, cx: &mut Context<Self>) {
+        let directory = start_dir(&self.editor.file.path).map(std::path::Path::to_path_buf);
+        let name = self.editor.file.name().to_owned();
+        prompt_save(
+            directory,
+            &name,
+            |app, path| {
+                app.editor.file.path = path.display().to_string();
+                app.last_script = Some(app.editor.file.path.clone());
+                app.save_script();
+            },
+            cx,
+        );
     }
 
     fn widget_inspector_showing(&self) -> bool {
@@ -4090,48 +4082,64 @@ impl LoaderApp {
         }
     }
 
-    fn save_text(&mut self, what: &str, file_name: &str, text: String) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Text", &["txt"])
-            .set_file_name(file_name)
-            .save_file()
-        else {
-            return;
-        };
-        let shown = path.display().to_string();
-        match std::fs::write(&path, text) {
-            Ok(()) => self.info(format!("Saved {what} to {shown}.")),
-            Err(error) => self.error(format!("Cannot save {what} to {shown}: {error}")),
-        }
+    fn save_text(
+        &mut self,
+        what: &'static str,
+        file_name: &str,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        prompt_save(
+            None,
+            file_name,
+            move |app, path| {
+                let shown = path.display().to_string();
+                match std::fs::write(&path, text) {
+                    Ok(()) => app.info(format!("Saved {what} to {shown}.")),
+                    Err(error) => app.error(format!("Cannot save {what} to {shown}: {error}")),
+                }
+            },
+            cx,
+        );
     }
 
-    fn rows_action<T: crate::pipe::Rows>(
+    fn rows_action<T: crate::pipe::Rows + 'static>(
         &mut self,
-        action: Option<RowsAction>,
-        what: &str,
+        action: RowsAction,
+        what: &'static str,
         file_name: &str,
         rows: fn(&mut Self) -> &mut T,
+        cx: &mut Context<Self>,
     ) {
         match action {
-            None => {}
-            Some(RowsAction::Copy) => self.copy = Some(rows(self).shown_text()),
-            Some(RowsAction::Save) => {
+            RowsAction::Copy => self.copy = Some(rows(self).shown_text()),
+            RowsAction::Save => {
                 let text = rows(self).shown_text();
-                self.save_text(what, file_name, text);
+                self.save_text(what, file_name, text, cx);
             }
-            Some(RowsAction::Pipe) => {
-                let rows = rows(self);
-                let next = rows.end();
-                let toggled = crate::pipe::toggle(rows.pipe(), file_name, next);
-                self.report_pipe(toggled);
+            RowsAction::Pipe => {
+                if let Some(stopped) = crate::pipe::stop(rows(self).pipe()) {
+                    self.info(stopped);
+                    return;
+                }
+                prompt_save(
+                    None,
+                    file_name,
+                    move |app, path| {
+                        let rows = rows(app);
+                        let next = rows.end();
+                        let started = crate::pipe::start(rows.pipe(), path, next);
+                        app.report_pipe(started);
+                    },
+                    cx,
+                );
             }
         }
     }
 
-    fn report_pipe(&mut self, toggled: Result<Option<String>, String>) {
-        match toggled {
-            Ok(Some(message)) => self.info(message),
-            Ok(None) => {}
+    fn report_pipe(&mut self, started: Result<String, String>) {
+        match started {
+            Ok(message) => self.info(message),
             Err(error) => self.error(error),
         }
     }
@@ -4204,24 +4212,59 @@ enum RowsAction {
     Pipe,
 }
 
-fn pick_file(path: &mut String, name: &str, extension: &str) {
-    let mut dialog = rfd::FileDialog::new().add_filter(name, &[extension]);
-    if let Some(dir) = start_dir(path.as_str()) {
-        dialog = dialog.set_directory(dir);
-    }
-    if let Some(picked) = dialog.pick_file() {
-        *path = picked.display().to_string();
-    }
+fn prompt_save(
+    directory: Option<std::path::PathBuf>,
+    file_name: &str,
+    then: impl FnOnce(&mut LoaderApp, std::path::PathBuf) + 'static,
+    cx: &mut Context<LoaderApp>,
+) {
+    let directory = directory
+        .or_else(|| directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()))
+        .unwrap_or_default();
+    let picked = cx.prompt_for_new_path(&directory, Some(file_name));
+    when_picked(picked, then, cx);
 }
 
-fn pick_folder(path: &mut String) {
-    let mut dialog = rfd::FileDialog::new();
-    if let Some(dir) = Some(std::path::Path::new(path.as_str())).filter(|d| d.is_dir()) {
-        dialog = dialog.set_directory(dir);
-    }
-    if let Some(picked) = dialog.pick_folder() {
-        *path = picked.display().to_string();
-    }
+fn prompt_open(
+    directories: bool,
+    then: impl FnOnce(&mut LoaderApp, std::path::PathBuf) + 'static,
+    cx: &mut Context<LoaderApp>,
+) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: !directories,
+        directories,
+        multiple: false,
+        prompt: None,
+    });
+    let first = async move {
+        picked
+            .await
+            .map(|paths| paths.map(|paths| paths.and_then(|paths| paths.into_iter().next())))
+    };
+    when_picked(first, then, cx);
+}
+
+fn when_picked<E: std::fmt::Display, C>(
+    picked: impl std::future::Future<Output = Result<Result<Option<std::path::PathBuf>, E>, C>>
+    + 'static,
+    then: impl FnOnce(&mut LoaderApp, std::path::PathBuf) + 'static,
+    cx: &mut Context<LoaderApp>,
+) {
+    cx.spawn(async move |app, cx| {
+        let Ok(picked) = picked.await else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            match picked {
+                Ok(Some(path)) => then(app, path),
+                Ok(None) => {}
+                Err(error) => app.error(format!("Cannot open the file dialog: {error}")),
+            }
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
 }
 
 impl LoaderApp {

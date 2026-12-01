@@ -49,11 +49,12 @@ impl PathField {
         }
     }
 
-    fn browse(self, path: &mut String) {
-        match self {
-            Self::SdkDir => pick_folder(path),
-            Self::Helper => pick_file(path, "Executable", "exe"),
-        }
+    fn browse(self, cx: &mut Context<LoaderApp>) {
+        prompt_open(
+            matches!(self, Self::SdkDir),
+            move |app, path| *self.of(&mut app.settings) = path.display().to_string(),
+            cx,
+        );
     }
 
     fn shown() -> Vec<Self> {
@@ -414,9 +415,8 @@ impl LoaderApp {
                         (field.label(), 1usize),
                         "Browse…",
                         true,
-                        cx.listener(move |app, _: &ClickEvent, _, cx| {
-                            field.browse(field.of(&mut app.settings));
-                            cx.notify();
+                        cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            field.browse(cx);
                         }),
                     ));
                 (label(field.label(), field.tooltip()), control)

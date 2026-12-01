@@ -835,9 +835,9 @@ impl LoaderApp {
             control(SAVE, ICON_SAVE, "Save", filled, false),
             window,
             cx,
-            move |app, _, _| {
+            move |app, _, cx| {
                 let text = app.log_of(tab).text.clone();
-                app.save_text("output", "output.txt", text);
+                app.save_text("output", "output.txt", text, cx);
             },
         );
         let pipe = self
@@ -845,9 +845,20 @@ impl LoaderApp {
                 control(PIPE, ICON_PIPE, "Pipe", true, piping.is_some()),
                 window,
                 cx,
-                move |app, _, _| {
-                    let toggled = crate::pipe::toggle(&mut app.log_of(tab).pipe, "output.txt", 0);
-                    app.report_pipe(toggled);
+                move |app, _, cx| {
+                    if let Some(stopped) = crate::pipe::stop(&mut app.log_of(tab).pipe) {
+                        app.info(stopped);
+                        return;
+                    }
+                    prompt_save(
+                        None,
+                        "output.txt",
+                        move |app, path| {
+                            let started = crate::pipe::start(&mut app.log_of(tab).pipe, path, 0);
+                            app.report_pipe(started);
+                        },
+                        cx,
+                    );
                 },
             )
             .when_some(piping, |this, path| {

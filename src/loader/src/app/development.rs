@@ -371,7 +371,7 @@ fn rows_listener<T: Rows + 'static>(
     cx: &mut Context<LoaderApp>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |app, _: &ClickEvent, _, cx| {
-        app.rows_action(Some(action), what, file_name, rows);
+        app.rows_action(action, what, file_name, rows, cx);
         cx.notify();
     })
 }
