@@ -696,7 +696,7 @@ enum ClientAction {
     Console,
 }
 
-const DEV_TOGGLES: [&str; 24] = [
+const DEV_TOGGLES: [&str; 25] = [
     "Players",
     "NPCs",
     "Ground Items",
@@ -715,6 +715,7 @@ const DEV_TOGGLES: [&str; 24] = [
     "Loading Lines",
     "Line Of Sight",
     "Valid Movement",
+    "Collision Edges",
     "Player Path",
     "Movement Flags",
     "Interacting",
@@ -766,6 +767,7 @@ const DEV_LAYERS: [Option<&str>; DEV_TOGGLES.len()] = [
     Some("loading-lines"),
     Some("line-of-sight"),
     Some("valid-movement"),
+    Some("collision-edges"),
     Some("player-path"),
     Some("movement-flags"),
     Some("interacting"),

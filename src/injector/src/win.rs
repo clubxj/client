@@ -1965,7 +1965,11 @@ fn cache_placements(
         let placements =
             decode_locs(locs).ok_or_else(|| format!("map square {region}'s locs don't decode"))?;
         for mut p in placements {
-            let (x, y, plane) = (rx * 64 + p.x as i32, ry * 64 + p.y as i32, walked_plane(&settings, &p));
+            let (x, y, plane) = (
+                rx * 64 + p.x as i32,
+                ry * 64 + p.y as i32,
+                walked_plane(&settings, &p),
+            );
             if plane >= 0
                 && x >= x1
                 && x <= x2
@@ -2488,6 +2492,37 @@ fn block_hollow_locs(
     Ok(())
 }
 
+const BLOCKING_NPCS: [i32; 3] = [3240, 4418, 5276];
+
+fn blocking_npc_tiles(pid: u32) -> Result<Vec<crate::nav::NavTile>, String> {
+    let blocking: Vec<Npc> = npcs(pid)?
+        .into_iter()
+        .filter(|npc| BLOCKING_NPCS.contains(&npc.id))
+        .collect();
+    if blocking.is_empty() {
+        return Ok(Vec::new());
+    }
+    let plane = player_plane(pid)?;
+    let indices: Vec<i32> = blocking.iter().map(|npc| npc.index).collect();
+    let sizes = npc_sizes(pid, &indices)?;
+    Ok(blocking
+        .iter()
+        .flat_map(|npc| {
+            let size = sizes.get(&npc.index).copied().unwrap_or(1);
+            let corner =
+                |tile: i32, local: i32| tile - (local >> 7) + ((local - (size - 1) * 64) >> 7);
+            let (x, y) = (corner(npc.x, npc.local_x), corner(npc.y, npc.local_y));
+            (0..size).flat_map(move |dx| {
+                (0..size).map(move |dy| crate::nav::NavTile {
+                    x: x + dx,
+                    y: y + dy,
+                    plane,
+                })
+            })
+        })
+        .collect())
+}
+
 fn live_scene(pid: u32, from: [i32; 2]) -> Result<crate::scene_collision::SceneCollision, String> {
     let (layout, memory) = reader(pid, part::COLLISION, "the scene's collision maps")?;
     if state::current(&memory, &layout) != Some(LOGGED_IN) {
@@ -2689,6 +2724,12 @@ pub fn nav_plan(
     let mut live = crate::scene_collision::read_all(&memory, &layout)
         .ok_or("the scene's collision maps can't be read")?;
     block_hollow_locs(pid, &mut live.iter_mut().flatten().collect::<Vec<_>>())?;
+    let npc_blocks = blocking_npc_tiles(pid)?;
+    for t in &npc_blocks {
+        for scene in live.iter_mut().flatten().filter(|s| s.plane == t.plane) {
+            scene.block(t.x, t.y, flag::OBJECT);
+        }
+    }
     let scene = live
         .iter()
         .flatten()
@@ -2957,6 +2998,7 @@ pub fn nav_plan(
         actions,
         reached: plan.reached && goal == to,
         goal: tile(goal),
+        npc_blocks,
     })
 }
 
@@ -2998,7 +3040,10 @@ pub fn map_regions(pid: u32) -> Result<Vec<[i32; 2]>, String> {
 }
 
 pub fn house(pid: u32) -> Result<crate::house::Survey, String> {
-    Ok(crate::house::survey(in_instance(pid)?, &clickable_locs(pid)?))
+    Ok(crate::house::survey(
+        in_instance(pid)?,
+        &clickable_locs(pid)?,
+    ))
 }
 
 pub fn in_instance(pid: u32) -> Result<bool, String> {
@@ -3350,11 +3395,41 @@ pub fn ground_items(pid: u32) -> Result<Vec<crate::GroundItem>, String> {
 }
 
 pub fn npcs(pid: u32) -> Result<Vec<Npc>, String> {
-    if let Some(npcs) = ask_worker(pid, worker_kind::NPCS, [0; 4]) {
-        return Ok(npcs);
+    let mut npcs = match ask_worker(pid, worker_kind::NPCS, [0; 4]) {
+        Some(npcs) => npcs,
+        None => {
+            let (layout, memory) = world_reader(pid)?;
+            worker::npcs(&memory, &layout)
+        }
+    };
+    name_shown_forms(pid, &mut npcs);
+    Ok(npcs)
+}
+
+fn name_shown_forms(pid: u32, npcs: &mut [Npc]) {
+    if npcs.iter().all(|npc| !npc.name.is_empty()) {
+        return;
     }
-    let (layout, memory) = world_reader(pid)?;
-    Ok(worker::npcs(&memory, &layout))
+    let Ok(disk) = disk(pid) else {
+        return;
+    };
+    let mut names: HashMap<i32, Option<String>> = HashMap::new();
+    for npc in npcs.iter_mut().filter(|npc| npc.name.is_empty()) {
+        let name = match names.get(&npc.id) {
+            Some(name) => name.clone(),
+            None => {
+                let name = npc_type(pid, &disk, npc.id)
+                    .ok()
+                    .flatten()
+                    .and_then(|form| form.name);
+                names.insert(npc.id, name.clone());
+                name
+            }
+        };
+        if let Some(name) = name {
+            npc.name = name;
+        }
+    }
 }
 
 const WORKER_TIMEOUT: Duration = Duration::from_millis(50);
@@ -4135,7 +4210,7 @@ const UP_TEXT_HEIGHT: f32 = 20.0;
 const TEXT_MARGIN: i32 = 10;
 const TEXT_PADDING: i32 = 4;
 const TEXT_BACKGROUND: Rgba = rgba(64, 64, 64, 150);
-const LAYERS: [&str; 23] = [
+const LAYERS: [&str; 24] = [
     "players",
     "world-entities",
     "interacting",
@@ -4154,6 +4229,7 @@ const LAYERS: [&str; 23] = [
     "loading-lines",
     "line-of-sight",
     "valid-movement",
+    "collision-edges",
     "player-path",
     "location",
     "camera",
@@ -4180,6 +4256,9 @@ const SPOT_ANIM_COLOR: Rgba = rgba(255, 0, 255, 255);
 const MAP_SQUARE_COLOR: Rgba = rgba(0, 255, 0, 255);
 const LOCAL_VALID_MOVEMENT_COLOR: Rgba = rgba(141, 220, 26, 255);
 const LINE_OF_SIGHT_COLOR: Rgba = rgba(204, 42, 219, 255);
+const COLLISION_EDGE_COLOR: Rgba = rgba(0, 0, 0, 255);
+const COLLISION_EDGE_WIDTH: u8 = 5;
+const COLLISION_RANGE: i32 = 20;
 const HOVER_COLOR: Rgba = rgba(0, 200, 83, 255);
 const PLAYER_PATH_COLOR: Rgba = rgba(255, 214, 0, 255);
 const PLAYER_PATH_JUMPED_COLOR: Rgba = rgba(255, 214, 0, 70);
@@ -4250,6 +4329,7 @@ struct Stroke {
     points: Vec<usize>,
     color: Rgba,
     closed: bool,
+    width: u8,
 }
 
 struct Arrow {
@@ -4278,11 +4358,16 @@ impl Plan {
     }
 
     fn path(&mut self, points: &[projection::Point], color: Rgba, closed: bool) {
+        self.stroke(points, color, closed, STROKE_WIDTH as u8);
+    }
+
+    fn stroke(&mut self, points: &[projection::Point], color: Rgba, closed: bool, width: u8) {
         let points = points.iter().map(|&p| self.point(p)).collect();
         self.paths.push(Stroke {
             points,
             color,
             closed,
+            width,
         });
     }
 
@@ -4306,7 +4391,7 @@ impl Plan {
         let paths = self.paths.iter().map(|path| Shape::Path {
             points: path.points.iter().map(|&i| point(i)).collect(),
             color: bytes(path.color),
-            width: STROKE_WIDTH as u8,
+            width: path.width,
             closed: path.closed,
         });
         let arrows = self.arrows.iter().map(|arrow| Shape::Arrow {
@@ -4885,6 +4970,73 @@ pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
                     plan.path(&tile_corners(tile), LOCAL_VALID_MOVEMENT_COLOR, true);
                 }
             }
+        }
+    }
+
+    if on("collision-edges") {
+        let here = here()?;
+        let (origin_x, origin_y) = scene_origin(&here);
+        let collision = collision.get(|| crate::scene_collision(pid))?;
+        let npc_tiles: HashSet<(i32, i32)> = blocking_npc_tiles(pid)?
+            .into_iter()
+            .filter(|t| Some(t.plane) == here.plane)
+            .map(|t| (t.x, t.y))
+            .collect();
+        let flags = |x: i32, y: i32| {
+            let tile = collision_at(collision, x, y);
+            let known = in_scene([x - origin_x, y - origin_y])
+                && tile != crate::scene_collision::RING
+                && tile != u32::MAX;
+            known.then(|| {
+                if npc_tiles.contains(&(x, y)) {
+                    tile | crate::collision::flag::OBJECT
+                } else {
+                    tile
+                }
+            })
+        };
+        let open = |x: i32, y: i32| flags(x, y).is_some_and(|f| f & crate::collision::flag::BLOCKED == 0);
+        let blocks = |x: i32, y: i32, dx: i32, dy: i32| {
+            let (nx, ny) = (x + dx, y + dy);
+            flags(x, y).is_some()
+                && flags(nx, ny).is_some()
+                && (open(x, y) || open(nx, ny))
+                && !(crate::pathfinding::step_open(&flags, x, y, dx, dy)
+                    && crate::pathfinding::step_open(&flags, nx, ny, -dx, -dy))
+        };
+        let range = -COLLISION_RANGE..=COLLISION_RANGE;
+        let mut runs: Vec<Vec<projection::Point>> = Vec::new();
+        for across in range.clone() {
+            for vertical in [true, false] {
+                let mut run: Vec<projection::Point> = Vec::new();
+                for along in range.clone().chain([COLLISION_RANGE + 1]) {
+                    let (x, y, corner) = if vertical {
+                        let (x, y) = (here.x + across, here.y + along);
+                        (x, y, (x + 1 - origin_x, y - origin_y))
+                    } else {
+                        let (x, y) = (here.x + along, here.y + across);
+                        (x, y, (x - origin_x, y + 1 - origin_y))
+                    };
+                    let edge = along <= COLLISION_RANGE
+                        && if vertical { blocks(x, y, 1, 0) } else { blocks(x, y, 0, 1) };
+                    if edge {
+                        if run.is_empty() {
+                            run.push(boundary(corner.0, corner.1));
+                        }
+                        let end = if vertical {
+                            (corner.0, corner.1 + 1)
+                        } else {
+                            (corner.0 + 1, corner.1)
+                        };
+                        run.push(boundary(end.0, end.1));
+                    } else if !run.is_empty() {
+                        runs.push(std::mem::take(&mut run));
+                    }
+                }
+            }
+        }
+        for run in runs {
+            plan.stroke(&run, COLLISION_EDGE_COLOR, false, COLLISION_EDGE_WIDTH);
         }
     }
 

@@ -785,6 +785,29 @@ local function shorter(tiles: { NavTile }, from: number, at: number, shown: (Nav
 	return at
 end
 
+local function crosses_npc(blocks: { NavTile }, from: Tile, to: NavTile): boolean
+	local route = scene_route({ x = from.x, y = from.y }, { x = to.x, y = to.y })
+	if route == nil then
+		return false
+	end
+	local function blocked(x: number, y: number): boolean
+		for _, b in ipairs(blocks) do
+			if b.x == x and b.y == y and b.plane == to.plane then
+				return true
+			end
+		end
+		return false
+	end
+	local tiles = route.tiles
+	for i = 2, #tiles do
+		local a, b = tiles[i - 1], tiles[i]
+		if blocked(b.x, b.y) or (a.x ~= b.x and a.y ~= b.y and (blocked(b.x, a.y) or blocked(a.x, b.y))) then
+			return true
+		end
+	end
+	return false
+end
+
 local function farthest_shown(tiles: { NavTile }, from: number, to: number, shown: (NavTile) -> boolean): number?
 	for i = to, from, -1 do
 		if shown(tiles[i]) then
@@ -1013,7 +1036,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 			for _, t in ipairs(line(here, to)) do
 				table.insert(tiles, { x = t.x, y = t.y, plane = here.plane })
 			end
-			plan = { tiles = tiles, actions = {}, reached = true, goal = goal }
+			plan = { tiles = tiles, actions = {}, reached = true, goal = goal, npc_blocks = {} }
 		else
 			local made, err = nav_plan(here, goal, nav)
 			local deadline = time() + Walker.SCENE_LOAD_MS
@@ -1372,10 +1395,14 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 						end
 					end
 				end
+				local origin: Tile = if server and server.plane == here.plane then server :: Tile else here
+				local function clear(t: NavTile): boolean
+					return #p.npc_blocks == 0 or not crosses_npc(p.npc_blocks, origin, t)
+				end
 				local function clickable(t: NavTile): boolean
 					for i = from, last do
 						if p.tiles[i] == t then
-							return shown_at[i] == true
+							return shown_at[i] == true and clear(t)
 						end
 					end
 					return false
@@ -1387,6 +1414,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 						and base ~= nil
 						and in_scene(t, base :: Tile)
 						and Walker.on_minimap(t)
+						and clear(t)
 				end
 				local want_map = Biometrics.random_boolean(Walker.MINIMAP_CHANCE)
 				local function pick(): (number?, number?)

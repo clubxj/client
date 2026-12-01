@@ -536,6 +536,7 @@ pub struct NavPlan {
     pub actions: Vec<NavAction>,
     pub reached: bool,
     pub goal: NavTile,
+    pub npc_blocks: Vec<NavTile>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

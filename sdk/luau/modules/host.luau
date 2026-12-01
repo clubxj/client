@@ -788,6 +788,7 @@ export type NavPlan = {
 	actions: { NavAction },
 	reached: boolean,
 	goal: NavTile,
+	npc_blocks: { NavTile },
 }
 
 export type NavOptions = {

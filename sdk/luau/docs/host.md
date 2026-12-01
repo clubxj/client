@@ -696,7 +696,7 @@ Definition:
 ```luau
 Host.npcs: () -> { Npc }?
 ```
-Loaded NPCs. `head_icons` are `{ archive, sprite }` pairs (archive 440 is prayers; `Npcs.overhead` names them).
+Loaded NPCs. An NPC the client gives no name, such as one that changes form, is named after the form it shows. `head_icons` are `{ archive, sprite }` pairs (archive 440 is prayers; `Npcs.overhead` names them).
 
 Example:
 ```luau
@@ -1095,6 +1095,7 @@ Plans a walk across all planes, through closed doors and climbs. A tile without 
 - **Climbs**: plane changes from the Shortest Path `transports.tsv` (stairs, ladders, ropes, caves; may land on any plane or underground, 6400 tiles north), tied to the clickable object offering the row's option (row id first, else nearest within 2 tiles); cost `climb_cost`. Gated rows need their name in `allow_climbs`.
 - **Links**: same-plane rows up to 15 tiles (stiles, object doors), treated as climbs. A one-tile "Open" hop is a wall door. Longer rows are `Transports.ride`. Wilderness rows are used only when the plan starts or ends there.
 - **Agility shortcuts**: `agility_shortcuts.tsv` rows, costing `climb_cost` + 4 per tick of `Duration` + `shortcut_saving`.
+- **Blocking NPCs**: the few NPCs the server won't let you walk through (`BLOCKING_NPCS` in the injector's `win.rs`) are planned round. `npc_blocks` lists the tiles they stand on, because the server's own route for a click goes straight through them.
 
 `tiles` are every tile walked with its plane; `actions` the doors and climbs in order, `at` being the index of the tile used from. Beyond the scene the plan uses cache collision (doors open) up to about 400 tiles, then plans to `goal` on the world path with `reached` false. Unreachable targets plan to the closest tile, `reached` false. Instances use only the scene.
 

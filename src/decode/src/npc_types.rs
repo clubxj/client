@@ -2,6 +2,7 @@ use crate::definitions::{Reader, Transforms};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpcType {
+    pub name: Option<String>,
     pub models: Vec<u32>,
     pub size: u8,
     pub width_scale: i32,
@@ -13,6 +14,7 @@ pub struct NpcType {
 impl Default for NpcType {
     fn default() -> Self {
         Self {
+            name: None,
             models: Vec::new(),
             size: 1,
             width_scale: 128,
@@ -58,7 +60,7 @@ fn decode_npc_with_idle(data: &[u8]) -> Option<(NpcType, Option<u16>)> {
     loop {
         match r.u8()? {
             0 => return Some((npc, idle)),
-            2 => r.string()?,
+            2 => npc.name = Some(crate::strip_tags(&r.text()?)).filter(|name| name != "null"),
             30..=34 => {
                 let action = r.text()?;
                 if !action.eq_ignore_ascii_case("hidden") {
@@ -199,6 +201,11 @@ mod tests {
             decode_npc(&[0]).map(|n| (n.size, n.width_scale, n.height_scale)),
             Some((1, 128, 128))
         );
+        assert_eq!(decode_npc(b"\x02null\0\0").and_then(|n| n.name), None);
+        assert_eq!(
+            decode_npc(b"\x02<col=00ffff>Undead tree</col>\0\0").and_then(|n| n.name),
+            Some("Undead tree".into())
+        );
         assert_eq!(decode_npc(&[1, 0]), None);
         assert_eq!(decode_npc(&[12]), None);
     }
@@ -219,6 +226,7 @@ mod tests {
         data.extend_from_slice(&[2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
         let (npc, idle) = decode_npc_with_idle(&data).unwrap();
         assert_eq!(idle, Some(0x2f));
+        assert_eq!(npc.name.as_deref(), Some("Guard"));
         assert_eq!(npc.models, vec![7500, 65536]);
         assert_eq!((npc.size, npc.width_scale, npc.height_scale), (2, 64, 200));
         let transforms = npc.transforms.unwrap();
