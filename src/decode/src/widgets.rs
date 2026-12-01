@@ -44,6 +44,8 @@ pub struct Widget {
     pub scroll_height: i32,
     #[serde(default)]
     pub action: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(default = "minus_one")]
     pub item_id: i32,
     #[serde(default)]
@@ -280,11 +282,13 @@ fn widget_at<M: Memory>(
         scroll_width,
         scroll_height,
         action: action_at(memory, component),
+        name: read_string(memory, component + NAME_TEXT).filter(|name| !name.is_empty()),
         item_id: memory.i32(component + DETAIL_ITEM_ID).unwrap_or(-1),
         item_quantity: memory.i32(component + DETAIL_ITEM_ID + 4).unwrap_or(0),
     })
 }
 
+const NAME_TEXT: u64 = 0x2c0;
 const ACTION_COUNT: u64 = 0x2e0;
 const ACTION_TEXT: u64 = 0x2e8;
 const MAX_ACTION: usize = 128;
@@ -785,6 +789,7 @@ mod tests {
             scroll_width: 0,
             scroll_height: 5104,
             action: None,
+            name: None,
             item_id: -1,
             item_quantity: 0,
         };

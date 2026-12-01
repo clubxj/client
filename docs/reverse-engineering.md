@@ -266,7 +266,8 @@ Facts about the client's internals that the code does not state, and the steps f
   3. For each field, count how many components hold its value at each offset. A real field matches about 98-100%. A chance match shows up as a rate equal to the share of zeros.
 - Width, height and their modes match only about 70%, because scripts resize most of the resizable interface.
 - Listeners are vectors: onLoad at 0x358, mouseover at 0x448.
-- Not found: name, target verb, border type, drag settings, the item quantity mode, and the model fields by correlation (no open interface had a model).
+- Name (the menu target, Java's `opbase`): a string at 0x2c0, found by searching a prayer button for its `<col=ff9040>Thick Skin</col>`.
+- Not found: target verb, border type, drag settings, the item quantity mode, and the model fields by correlation (no open interface had a model).
 
 ## Objects and the scene's edge
 

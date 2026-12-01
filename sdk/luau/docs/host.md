@@ -19,7 +19,7 @@ All are plain tables; see `host.luau` for every field.
 | `CameraState` | Position, `pitch`, `yaw`, focal point, `zoom`. Positions in 128ths of a tile; angles 0 to 16383 per turn. |
 | `MinimapState` | `zoom` in pixels per tile (2 to 8). |
 | `Connection` | Client `version`, `protocol`, window `width`/`height`, mouse position. |
-| `Widget` | One interface component: position, size, text, sprite, hidden, scroll, `item_id`/`item_quantity`. |
+| `Widget` | One interface component: position, size, text, sprite, hidden, scroll, `action`, `name`, `item_id`/`item_quantity`. |
 | `ItemSlot` | `slot`, item `id`, `quantity`. |
 | `ItemChange` / `Packet` | What `Host.on_item_change` and `Host.on_packet` pass. |
 | `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none) and `head_icons`; players have `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
@@ -91,7 +91,7 @@ Definition:
 ```luau
 Host.widget: (group: number, child: number) -> Widget?
 ```
-One interface component. `item_id` (-1 for none) and `item_quantity` are the item a cell shows; a bank placeholder shows quantity 0 here but 1 in the bank container.
+One interface component. `action` is its first menu option and `name` the menu target its options show, with colour tags (`"<col=ff9040>Thick Skin</col>"`). `item_id` (-1 for none) and `item_quantity` are the item a cell shows; a bank placeholder shows quantity 0 here but 1 in the bank container.
 
 Example:
 ```luau

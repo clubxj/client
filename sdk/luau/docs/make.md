@@ -1,6 +1,6 @@
 # Make
 
-The "What would you like to make?" menu in the chatbox (fletching, cooking on a fire, ...): item options and a row of quantity buttons. An option's item name is read by hovering it and taking the menu's top entry, so reading options moves the mouse but never clicks.
+The "What would you like to make?" menu in the chatbox (fletching, cooking on a fire, ...): item options and a row of quantity buttons. An option's verb and item name are its component's first action and menu target (`Widget.action` and `name`), so reading options doesn't move the mouse.
 
 ```luau
 local Make = require("@volcren/make")
@@ -140,7 +140,7 @@ Definition:
 ```luau
 function Make.options(): { Option }?
 ```
-The menu's options, left to right, read by hovering each one. Empty when the menu isn't open; `nil` when a hover isn't confirmed.
+The menu's options, left to right. Empty when the menu isn't open; `nil` when an option's action or name can't be read.
 
 Example:
 ```luau
@@ -155,7 +155,7 @@ Definition:
 ```luau
 function Make.option(name: string): Option?
 ```
-The option named `name` (case-insensitive), or `nil`. Hovers every option.
+The option named `name` (case-insensitive), or `nil`.
 
 Example:
 ```luau

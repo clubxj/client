@@ -453,6 +453,7 @@ export type Widget = {
 	scroll_width: number,
 	scroll_height: number,
 	action: string?,
+	name: string?,
 	item_id: number,
 	item_quantity: number,
 }

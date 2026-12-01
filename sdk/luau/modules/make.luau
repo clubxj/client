@@ -222,18 +222,15 @@ function Make.options(): { Option }?
 			break
 		end
 		if not w.hidden and has_visible_model(child) then
-			local id = component_id(child)
-			local box = box_of(w)
-			local top = hover(box, id)
-			if top == nil then
+			if w.action == nil or w.name == nil then
 				return nil
 			end
 			table.insert(options, {
-				verb = top.option,
-				name = Chat.clean(top.target),
-				id = id,
+				verb = w.action,
+				name = Chat.clean(w.name),
+				id = component_id(child),
 				child = child,
-				box = box,
+				box = box_of(w),
 			})
 		end
 		child += 1
