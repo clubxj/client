@@ -152,7 +152,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 ## Transports
 
 - Upstream commit checked daily; last 3 versions under `<data>/transports/` with `versions.json`. A version is used only when fully downloaded and parsed; a running script keeps its data. Roll back ends at the bundled copy; the daily check won't re-take a rolled-back commit.
-- Upstream rows we know are wrong are fixed by `CORRECTIONS` in `transports.rs`, applied to every copy, bundled or downloaded, so the bundled files stay as upstream had them. A file upstream can't be trusted with at all goes in `BUNDLED_ONLY`.
+- Upstream rows we know are wrong are fixed by `CORRECTIONS` in `transports.rs`, applied to every copy, bundled or downloaded, so the bundled files stay as upstream had them. A correction can move a row's destination, add varbit tests, and add a copy of the row under another name with its own tests: upstream's plain "Varrock tablet" assumes the tablet lands in Varrock, so it gets `4585=0`, and a "Varrock tablet: Varrock" copy with `4585=1` right-clicks Varrock when the account's default is the Grand Exchange. A file upstream can't be trusted with at all goes in `BUNDLED_ONLY`.
 
 ## Layouts
 

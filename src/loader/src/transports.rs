@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use injector::transports::{self, Data, ItemName, Tile, Transport};
+use injector::transports::{self, Clause, Data, ItemName, Tile, Transport};
 
 use crate::script::lock;
 
@@ -49,25 +49,65 @@ const BUNDLED_ONLY: &[&str] = &["teleportation_levers"];
 struct Correction {
     file: &'static str,
     name: &'static str,
-    destination: Tile,
+    destination: Option<Tile>,
+    varbits: &'static [(u32, i64)],
+    copy: Option<Duplicate>,
 }
 
-const CORRECTIONS: &[Correction] = &[Correction {
-    file: "teleportation_spells",
-    name: "Watchtower Teleport",
-    destination: Tile {
-        x: 2932,
-        y: 4712,
-        plane: 2,
-    },
-}];
+struct Duplicate {
+    name: &'static str,
+    varbits: &'static [(u32, i64)],
+}
 
-fn correct(file: &File, rows: &mut [Transport]) {
+const VARROCK_DEFAULT_VARBIT: u32 = 4585;
+
+const CORRECTIONS: &[Correction] = &[
+    Correction {
+        file: "teleportation_spells",
+        name: "Watchtower Teleport",
+        destination: Some(Tile {
+            x: 2932,
+            y: 4712,
+            plane: 2,
+        }),
+        varbits: &[],
+        copy: None,
+    },
+    Correction {
+        file: "teleportation_items",
+        name: "Varrock tablet",
+        destination: None,
+        varbits: &[(VARROCK_DEFAULT_VARBIT, 0)],
+        copy: Some(Duplicate {
+            name: "Varrock tablet: Varrock",
+            varbits: &[(VARROCK_DEFAULT_VARBIT, 1)],
+        }),
+    },
+];
+
+fn equals(varbits: &[(u32, i64)]) -> impl Iterator<Item = Clause> + '_ {
+    varbits
+        .iter()
+        .map(|&(id, value)| Clause { id, op: '=', value })
+}
+
+fn correct(file: &File, rows: &mut Vec<Transport>) {
+    let mut copies = Vec::new();
     for fix in CORRECTIONS.iter().filter(|fix| fix.file == file.name) {
         for row in rows.iter_mut().filter(|row| row.name == fix.name) {
-            row.destination = Some(fix.destination);
+            if let Some(copy) = &fix.copy {
+                let mut extra = row.clone();
+                extra.name = copy.name.to_owned();
+                extra.varbits.extend(equals(copy.varbits));
+                copies.push(extra);
+            }
+            if let Some(destination) = fix.destination {
+                row.destination = Some(destination);
+            }
+            row.varbits.extend(equals(fix.varbits));
         }
     }
+    rows.extend(copies);
 }
 
 macro_rules! transports_file {
@@ -576,6 +616,33 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn the_varrock_tablet_follows_the_teleport_default() {
+        let file = FILES
+            .iter()
+            .find(|file| file.name == "teleportation_items")
+            .unwrap();
+        let Ok(Parsed::Transports(rows, _)) = validate(file, file.bundled) else {
+            panic!("parses");
+        };
+        let default = |name: &str| {
+            let row = rows.iter().find(|row| row.name == name).unwrap();
+            let clause = row
+                .varbits
+                .iter()
+                .find(|clause| clause.id == VARROCK_DEFAULT_VARBIT)
+                .unwrap();
+            (row.destination, clause.op, clause.value)
+        };
+        let varrock = Some(Tile {
+            x: 3213,
+            y: 3424,
+            plane: 0,
+        });
+        assert_eq!(default("Varrock tablet"), (varrock, '=', 0));
+        assert_eq!(default("Varrock tablet: Varrock"), (varrock, '=', 1));
     }
 
     fn version(n: u8) -> Version {

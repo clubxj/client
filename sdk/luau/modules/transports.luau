@@ -2886,7 +2886,7 @@ local function find_held(ids: { number }): (any?, number?)
 	return nil, nil
 end
 
-local function item_options(module: any, slot: number): { string }
+local function item_options(module: any, slot: number): ({ string }, boolean)
 	local Minimenu = lib("@volcren/minimenu")
 	local held = module.item(slot)
 	local name = if held then string.lower(Host.item_name(held.id) or "") else ""
@@ -2899,15 +2899,17 @@ local function item_options(module: any, slot: number): { string }
 			and (name == "" or string.find(string.lower(entries[1].target), name, 1, true) ~= nil)
 		if entries ~= nil and #entries > 1 and about then
 			local options: { string } = {}
+			local nested = false
 			for _, e in ipairs(entries) do
 				table.insert(options, e.option)
+				nested = nested or e.submenu
 			end
-			return options
+			return options, nested
 		end
 		sleep(50)
 		waited += 50
 	end
-	return {}
+	return {}, false
 end
 
 local function direct_option(options: { string }, label: string?): string?
@@ -2927,6 +2929,19 @@ local function direct_option(options: { string }, label: string?): string?
 		end
 	end
 	return direct[1]
+end
+
+local function pinned_option(options: { string }, name: string): string?
+	local pinned = string.match(Transports.split(name), " %(([^()]+)%)$")
+	if pinned == nil then
+		return nil
+	end
+	for _, option in ipairs(options) do
+		if plain(option) == plain(pinned) and not in_list(Transports.ITEM_NOT_TELEPORT, option) then
+			return option
+		end
+	end
+	return nil
 end
 
 local function close_dialogue(): boolean
@@ -3012,13 +3027,14 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 	local dialogue_parent: string? = nil
 	local clicked_at = 0
 	local Minimenu = lib("@volcren/minimenu")
-	local direct = direct_option(item_options(module, slot), label)
+	local options, nested = item_options(module, slot)
+	local direct = pinned_option(options, t.name) or direct_option(options, label)
 	if direct ~= nil then
 		Log.log("Transports", `{t.name}: "{direct}", saves about {math.floor(choice.saved)} ticks`)
 		clicked = module.interact_slot(slot, direct)
 	else
 		local parent, line = nil, nil
-		if label ~= nil then
+		if label ~= nil and nested then
 			parent, line = find_in_submenus(module, slot, label)
 		end
 		if parent ~= nil and line ~= nil then
@@ -3042,7 +3058,7 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 		else
 			local opener: string? = nil
 			for _, name in ipairs(Transports.ITEM_OPENERS) do
-				for _, option in ipairs(item_options(module, slot)) do
+				for _, option in ipairs(options) do
 					if opener == nil and string.lower(option) == string.lower(name) then
 						opener = option
 					end
@@ -3251,7 +3267,7 @@ function Transports.wear_for_climb(from: Host.NavTile, to: Host.NavTile, option:
 					return fail(group, "not held")
 				end
 				local wear: string? = nil
-				for _, offered in ipairs(item_options(Inventory, slot)) do
+				for _, offered in ipairs((item_options(Inventory, slot))) do
 					if table.find(Transports.WEAR_OPTIONS, offered) ~= nil then
 						wear = offered
 						break
