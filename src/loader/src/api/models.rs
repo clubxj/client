@@ -263,7 +263,9 @@ pub struct RecentSession {
     #[serde(default)]
     pub scorable: bool,
     #[serde(default)]
-    pub reported: bool,
+    pub bug_reported: bool,
+    #[serde(default)]
+    pub feature_requested: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -271,8 +273,28 @@ pub struct RecentSessions {
     pub sessions: Vec<RecentSession>,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReportKind {
+    #[default]
+    Bug,
+    Feature,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReportTarget {
+    #[default]
+    Script,
+    Sdk,
+    Client,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Report {
+    pub kind: ReportKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<ReportTarget>,
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log: Option<String>,

@@ -26,7 +26,7 @@ use loader::backend::{self, Scan, Settings, Target};
 use crate::account::{self, Auth};
 use crate::api::{
     Api, ApiError, Config, Heartbeat, Me, Redeemed, Removed, StoreScript,
-    models::{API_VERSION, Ended, Quote, RecentSession, Scored},
+    models::{API_VERSION, Ended, Quote, RecentSession, ReportKind, ReportTarget, Scored},
 };
 use crate::feedback;
 use crate::pipe::Rows;
@@ -220,6 +220,7 @@ enum Event {
     },
     Reported {
         session_id: String,
+        kind: ReportKind,
         result: Result<(), String>,
     },
     RunKept(Result<(), String>),
@@ -2117,8 +2118,13 @@ impl LoaderApp {
                 }),
                 feedback::Action::Report {
                     session_id,
+                    kind,
+                    target,
                     description,
-                } => self.send_report(session_id, description),
+                } => self.send_report(session_id, kind, target, description),
+                feedback::Action::ReportClient { kind, description } => {
+                    self.send_client_report(kind, description)
+                }
             }
         }
     }
@@ -2133,13 +2139,52 @@ impl LoaderApp {
         }
     }
 
-    fn send_report(&mut self, session_id: String, description: String) {
+    fn send_client_report(&mut self, kind: ReportKind, description: String) {
+        let versions = self.versions(None);
+        let bug = kind == ReportKind::Bug;
+        let include_system = bug && self.settings.include_system_info;
+        let log = bug.then(|| {
+            let mut names: Vec<String> = self.runs.iter().flat_map(|r| r.names.clone()).collect();
+            names.extend(crate::script::read(&self.accounts).names());
+            feedback::scrubbed_log(&self.loader_log.texts(), &names)
+        });
+        let (tx, wake, api) = (self.tx.clone(), self.wake.clone(), self.api.clone());
+        thread::spawn(move || {
+            let report = crate::api::models::Report {
+                kind,
+                target: None,
+                description,
+                log: log.filter(|log| !log.is_empty()),
+                snapshot: None,
+                diagnostics: feedback::diagnostics(&versions, include_system),
+            };
+            let result = api
+                .report_client(&report)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Event::Reported {
+                session_id: feedback::CLIENT.to_owned(),
+                kind,
+                result,
+            });
+            wake.wake();
+        });
+    }
+
+    fn send_report(
+        &mut self,
+        session_id: String,
+        kind: ReportKind,
+        target: ReportTarget,
+        description: String,
+    ) {
         let run = self
             .runs
             .iter()
             .find(|r| r.session_id() == Some(session_id.as_str()));
         let versions = self.versions(run);
-        let include_system = self.settings.include_system_info;
+        let bug = kind == ReportKind::Bug;
+        let include_system = bug && self.settings.include_system_info;
         let (tx, wake, api, settings) = (
             self.tx.clone(),
             self.wake.clone(),
@@ -2147,19 +2192,28 @@ impl LoaderApp {
             self.settings.clone(),
         );
         let live = run
-            .filter(|r| r.is_running())
+            .filter(|r| bug && r.is_running())
             .map(|r| (r.log.texts(), r.names.clone(), r.loaded_target().cloned()));
         thread::spawn(move || {
             let diagnostics = feedback::diagnostics(&versions, include_system);
             let report = match live {
-                Some((log, mut names, target)) => {
-                    let snapshot = target
-                        .and_then(|target| feedback::read_snapshot(&target, &settings, &mut names));
-                    feedback::report(description, &log, &names, snapshot, diagnostics)
+                Some((log, mut names, client)) => {
+                    let snapshot = client
+                        .and_then(|client| feedback::read_snapshot(&client, &settings, &mut names));
+                    feedback::report(
+                        Some(target),
+                        description,
+                        &log,
+                        &names,
+                        snapshot,
+                        diagnostics,
+                    )
                 }
                 None => {
-                    let record = feedback::load_record(&session_id);
+                    let record = bug.then(|| feedback::load_record(&session_id)).flatten();
                     crate::api::models::Report {
+                        kind,
+                        target: Some(target),
                         description,
                         log: record
                             .as_ref()
@@ -2174,7 +2228,11 @@ impl LoaderApp {
                 .report_session(&session_id, &report)
                 .map(|_| ())
                 .map_err(|e| e.to_string());
-            let _ = tx.send(Event::Reported { session_id, result });
+            let _ = tx.send(Event::Reported {
+                session_id,
+                kind,
+                result,
+            });
             wake.wake();
         });
     }
@@ -3166,7 +3224,11 @@ impl LoaderApp {
                 Event::Scored { session_id, result } => self
                     .feedback
                     .scored(&session_id, result.map(|s| s.score).map_err(|e| e.to_string())),
-                Event::Reported { session_id, result } => self.feedback.reported(&session_id, result),
+                Event::Reported {
+                    session_id,
+                    kind,
+                    result,
+                } => self.feedback.reported(&session_id, kind, result),
                 Event::RunKept(Ok(())) => {}
                 Event::RunKept(Err(error)) => {
                     self.error(format!("Couldn't keep the run for bug reports: {error}"))

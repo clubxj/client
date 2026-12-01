@@ -18,7 +18,7 @@ use loader::backend::{self, Settings, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::api::models::{RecentSession, Report};
+use crate::api::models::{RecentSession, Report, ReportKind, ReportTarget};
 use crate::layouts::{EQUIPMENT_CONTAINER as EQUIPMENT, INVENTORY_CONTAINER as INVENTORY};
 use crate::ui::{theme, widgets};
 
@@ -27,6 +27,7 @@ const MAX_LOG_BYTES: usize = 256 * 1024;
 pub const MAX_DESCRIPTION_CHARS: usize = 2000;
 pub const REFRESH_EVERY: Duration = Duration::from_secs(60);
 const REDACTED: &str = "[account]";
+pub const CLIENT: &str = "client";
 
 pub struct Versions {
     pub agent: Option<String>,
@@ -340,6 +341,8 @@ fn prune_in(dir: &Path) {
 
 #[derive(Default)]
 pub struct Draft {
+    pub kind: ReportKind,
+    pub target: ReportTarget,
     pub description: String,
     pub pending_score: Option<u8>,
     pub sending: bool,
@@ -364,8 +367,21 @@ pub enum Action {
     },
     Report {
         session_id: String,
+        kind: ReportKind,
+        target: ReportTarget,
         description: String,
     },
+    ReportClient {
+        kind: ReportKind,
+        description: String,
+    },
+}
+
+pub fn sent(session: &RecentSession, kind: ReportKind) -> bool {
+    match kind {
+        ReportKind::Bug => session.bug_reported,
+        ReportKind::Feature => session.feature_requested,
+    }
 }
 
 impl Page {
@@ -385,7 +401,7 @@ impl Page {
                 self.error = None;
                 let sessions = &self.sessions;
                 self.drafts
-                    .retain(|id, _| sessions.iter().any(|s| s.session_id == *id));
+                    .retain(|id, _| id == CLIENT || sessions.iter().any(|s| s.session_id == *id));
             }
             Err(error) => self.error = Some(error),
         }
@@ -416,16 +432,19 @@ impl Page {
         }
     }
 
-    pub fn reported(&mut self, session_id: &str, result: Result<(), String>) {
+    pub fn reported(&mut self, session_id: &str, kind: ReportKind, result: Result<(), String>) {
         let session = self
             .sessions
             .iter_mut()
             .find(|s| s.session_id == session_id);
-        let replaced = session.as_ref().is_some_and(|s| s.reported);
+        let replaced = session.as_ref().is_some_and(|s| sent(s, kind));
         if result.is_ok()
             && let Some(session) = session
         {
-            session.reported = true;
+            match kind {
+                ReportKind::Bug => session.bug_reported = true,
+                ReportKind::Feature => session.feature_requested = true,
+            }
         }
         let draft = self.draft(session_id);
         draft.sending = false;
@@ -470,19 +489,38 @@ impl Page {
                 draft.open = !draft.open;
                 None
             }
+            Click::Kind(kind) => {
+                draft.kind = kind;
+                None
+            }
+            Click::Target(target) => {
+                draft.target = target;
+                None
+            }
             Click::IncludeSystem(include) => {
                 *include_system = include;
                 None
             }
             Click::Send => {
-                if draft.sending {
+                let description = draft.description.trim().to_owned();
+                let needs_description = draft.kind == ReportKind::Feature || session_id == CLIENT;
+                if draft.sending || (needs_description && description.is_empty()) {
                     return None;
                 }
                 draft.sending = true;
                 draft.message = None;
-                Some(Action::Report {
-                    session_id: session_id.to_owned(),
-                    description: draft.description.trim().to_owned(),
+                Some(if session_id == CLIENT {
+                    Action::ReportClient {
+                        kind: draft.kind,
+                        description,
+                    }
+                } else {
+                    Action::Report {
+                        session_id: session_id.to_owned(),
+                        kind: draft.kind,
+                        target: draft.target,
+                        description,
+                    }
                 })
             }
         }
@@ -497,6 +535,14 @@ impl Page {
         on_click: impl Fn(&str) -> OnClick,
     ) -> Div {
         let empty = Draft::default();
+        let client = descriptions.get(CLIENT).map(|description| {
+            widgets::card().w_full().mt(px(8.0)).child(client_ui(
+                self.drafts.get(CLIENT).unwrap_or(&empty),
+                include_system,
+                description,
+                on_click(CLIENT),
+            ))
+        });
         let status = if self.loading && self.sessions.is_empty() {
             Some(div().child("Loading your sessions…"))
         } else if self.sessions.is_empty() {
@@ -548,7 +594,7 @@ impl Page {
                     .gap_x(theme::ITEM_GAP)
                     .gap_y(theme::LINE_GAP)
                     .child(widgets::weak(
-                        "Score the scripts you ran in the last 24 hours and report bugs to their authors.",
+                        "Score the scripts you ran in the last 24 hours, report bugs and request features.",
                     ))
                     .child(widgets::button(
                         "feedback-refresh",
@@ -560,6 +606,7 @@ impl Page {
             .when_some(self.error.clone(), |this, error| {
                 this.child(widgets::error(error))
             })
+            .children(client)
             .children(status)
             .children(cards)
     }
@@ -568,6 +615,8 @@ impl Page {
 pub enum Click {
     Score(u8),
     Toggle,
+    Kind(ReportKind),
+    Target(ReportTarget),
     IncludeSystem(bool),
     Send,
 }
@@ -583,7 +632,7 @@ pub fn description_input(window: &mut Window, cx: &mut App) -> Entity<TextareaSt
         TextareaState::new(window, cx)
             .auto_grow(REPORT_ROWS.0, REPORT_ROWS.1)
             .placeholder(
-                "What went wrong? Where were you, what was the script doing, what did you expect?",
+                "What went wrong, or what would you like? Where were you, what was it doing, what did you expect?",
             )
     })
 }
@@ -633,71 +682,14 @@ pub fn session_ui(
             ))
         })
     });
-    let toggle = on_click.clone();
-    let header = div()
-        .id("report-toggle")
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.0))
-        .h(theme::INTERACT_HEIGHT)
-        .cursor_pointer()
-        .hover(|style| style.text_color(theme::FG))
-        .on_click(move |_, window, cx| toggle(Click::Toggle, window, cx))
-        .child(
-            div()
-                .w(px(10.0))
-                .font_family(theme::MONO)
-                .text_color(theme::FG_DARK)
-                .child(if draft.open { "\u{f0d7}" } else { "\u{f0da}" }),
-        )
-        .child(if session.reported {
-            "Update your bug report"
-        } else {
-            "Report a bug"
-        });
-    let body = draft.open.then(|| {
-        let (include, send) = (on_click.clone(), on_click.clone());
-        div()
-            .pl(REPORT_INDENT)
-            .flex()
-            .flex_col()
-            .gap(theme::LINE_GAP)
-            .when(session.reported, |this| {
-                this.child(widgets::warning(
-                    "You already reported this run. Sending again replaces that report: describe the whole problem, not only what's new.",
-                ))
-            })
-            .child(widgets::weak(
-                "The report goes to the script's author with this run's log and game state. Account names are removed from both; don't put them in the description either.",
-            ))
-            .child(Textarea::new(description).small().w_full().disabled(draft.sending))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_x(theme::ITEM_GAP)
-                    .gap_y(theme::LINE_GAP)
-                    .child(
-                        Checkbox::new("include-system")
-                            .label("Include system info")
-                            .checked(include_system)
-                            .tooltip("OS, Wine, CPU, memory and GPU. The loader, lib and agent versions always go with a report.")
-                            .on_click(move |on, window, cx| include(Click::IncludeSystem(*on), window, cx)),
-                    )
-                    .child(widgets::button(
-                        "send-report",
-                        if draft.sending { "Sending…" } else { "Send report" },
-                        !draft.sending,
-                        move |_, window, cx| send(Click::Send, window, cx),
-                    )),
-            )
-    });
-    let message = draft.message.as_ref().map(|message| match message {
-        Ok(text) => div().text_color(theme::GREEN).child(text.clone()),
-        Err(text) => widgets::error(text.clone()),
-    });
+    let (header, body) = report_form(
+        draft,
+        include_system,
+        description,
+        &on_click,
+        Some(sent(session, draft.kind)),
+    );
+    let message = draft_message(draft);
     div()
         .id(SharedString::from(session.session_id.clone()))
         .flex()
@@ -727,7 +719,179 @@ pub fn session_ui(
         .children(message)
 }
 
+pub fn client_ui(
+    draft: &Draft,
+    include_system: bool,
+    description: &Entity<TextareaState>,
+    on_click: OnClick,
+) -> Stateful<Div> {
+    let (header, body) = report_form(draft, include_system, description, &on_click, None);
+    div()
+        .id(CLIENT)
+        .flex()
+        .flex_col()
+        .gap(theme::LINE_GAP)
+        .child(header)
+        .children(body)
+        .children(draft_message(draft))
+}
+
+fn draft_message(draft: &Draft) -> Option<Div> {
+    draft.message.as_ref().map(|message| match message {
+        Ok(text) => div().text_color(theme::GREEN).child(text.clone()),
+        Err(text) => widgets::error(text.clone()),
+    })
+}
+
+fn choices<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: &[(T, &'static str)],
+    current: T,
+    enabled: bool,
+    on_click: &OnClick,
+    click: fn(T) -> Click,
+) -> Div {
+    widgets::button_group(false)
+        .self_start()
+        .children(options.iter().enumerate().map(|(i, &(value, label))| {
+            let on_click = on_click.clone();
+            widgets::button((id, i), label, enabled, move |_, window, cx| {
+                on_click(click(value), window, cx)
+            })
+            .when(value == current, |this| this.bg(theme::SEL))
+        }))
+}
+
+fn audience(target: ReportTarget) -> &'static str {
+    match target {
+        ReportTarget::Script => "the script's author and testers",
+        ReportTarget::Sdk | ReportTarget::Client => "testers and moderators",
+    }
+}
+
+fn report_form(
+    draft: &Draft,
+    include_system: bool,
+    description: &Entity<TextareaState>,
+    on_click: &OnClick,
+    run_sent: Option<bool>,
+) -> (Stateful<Div>, Option<Div>) {
+    let run = run_sent.is_some();
+    let bug = draft.kind == ReportKind::Bug;
+    let toggle = on_click.clone();
+    let header = div()
+        .id("report-toggle")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .h(theme::INTERACT_HEIGHT)
+        .cursor_pointer()
+        .hover(|style| style.text_color(theme::FG))
+        .on_click(move |_, window, cx| toggle(Click::Toggle, window, cx))
+        .child(
+            div()
+                .w(px(10.0))
+                .font_family(theme::MONO)
+                .text_color(theme::FG_DARK)
+                .child(if draft.open { "\u{f0d7}" } else { "\u{f0da}" }),
+        )
+        .child(if run {
+            "Report a bug or request a feature"
+        } else {
+            "Report a client problem or request a client feature"
+        });
+    let body = draft.open.then(|| {
+        let (include, send) = (on_click.clone(), on_click.clone());
+        let enabled = !draft.sending;
+        let can_send = enabled && ((run && bug) || !draft.description.trim().is_empty());
+        let note = match (run, bug) {
+            (true, true) => format!(
+                "Goes to {} with this run's log and game state. Account names are removed from both; don't put them in the description either.",
+                audience(draft.target)
+            ),
+            (true, false) => format!("Goes to {}, without the log or game state.", audience(draft.target)),
+            (false, true) => "For the loader, injector or agent when no run is involved, such as an injection that failed. Goes to testers and moderators with the loader's log. Account names are removed from it; don't put them in the description either.".to_owned(),
+            (false, false) => "For the loader, injector or agent. Goes to testers and moderators.".to_owned(),
+        };
+        div()
+            .pl(REPORT_INDENT)
+            .flex()
+            .flex_col()
+            .gap(theme::LINE_GAP)
+            .child(choices(
+                "report-kind",
+                &[(ReportKind::Bug, "Bug"), (ReportKind::Feature, "Feature request")],
+                draft.kind,
+                enabled,
+                on_click,
+                Click::Kind,
+            ))
+            .when(run, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(theme::ITEM_GAP)
+                        .gap_y(theme::LINE_GAP)
+                        .child("About:")
+                        .child(choices(
+                            "report-target",
+                            &[
+                                (ReportTarget::Script, "This script"),
+                                (ReportTarget::Sdk, "SDK"),
+                                (ReportTarget::Client, "Client"),
+                            ],
+                            draft.target,
+                            enabled,
+                            on_click,
+                            Click::Target,
+                        )),
+                )
+            })
+            .when(run_sent == Some(true), |this| {
+                this.child(widgets::warning(if bug {
+                    "You already sent a bug report from this run. Sending again replaces it: describe the whole problem, not only what's new."
+                } else {
+                    "You already requested a feature from this run. Sending again replaces that request."
+                }))
+            })
+            .child(widgets::weak(note))
+            .child(Textarea::new(description).small().w_full().disabled(draft.sending))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(theme::ITEM_GAP)
+                    .gap_y(theme::LINE_GAP)
+                    .when(bug, |this| {
+                        this.child(
+                            Checkbox::new("include-system")
+                                .label("Include system info")
+                                .checked(include_system)
+                                .tooltip("OS, Wine, CPU, memory and GPU. The loader, lib and agent versions always go with a report.")
+                                .on_click(move |on, window, cx| include(Click::IncludeSystem(*on), window, cx)),
+                        )
+                    })
+                    .child(widgets::button(
+                        "send-report",
+                        match (draft.sending, bug) {
+                            (true, _) => "Sending…",
+                            (false, true) => "Send report",
+                            (false, false) => "Send request",
+                        },
+                        can_send,
+                        move |_, window, cx| send(Click::Send, window, cx),
+                    )),
+            )
+    });
+    (header, body)
+}
+
 pub fn report(
+    target: Option<ReportTarget>,
     description: String,
     log: &[String],
     names: &[String],
@@ -735,6 +899,8 @@ pub fn report(
     diagnostics: Value,
 ) -> Report {
     Report {
+        kind: ReportKind::Bug,
+        target,
         description,
         log: Some(scrubbed_log(log, names)).filter(|log| !log.is_empty()),
         snapshot,
@@ -757,7 +923,8 @@ mod tests {
             ended_at: None,
             score,
             scorable: true,
-            reported: false,
+            bug_reported: false,
+            feature_requested: false,
         }
     }
 
@@ -842,10 +1009,10 @@ mod tests {
     fn report_scrubs_the_log_and_leaves_an_empty_one_out() {
         let log = vec!["hello zezima".to_owned()];
         let names = vec!["zezima".to_owned()];
-        let report = report("d".into(), &log, &names, None, json!({}));
+        let report = report(None, "d".into(), &log, &names, None, json!({}));
         assert_eq!(report.log.as_deref(), Some("hello [account]"));
         assert_eq!(
-            super::report("d".into(), &[], &names, None, json!({})).log,
+            super::report(None, "d".into(), &[], &names, None, json!({})).log,
             None
         );
     }
@@ -905,8 +1072,9 @@ mod tests {
         let draft = page.draft("a");
         draft.description = "bug".into();
         draft.sending = true;
-        page.reported("a", Ok(()));
-        assert!(page.sessions[0].reported);
+        page.reported("a", ReportKind::Bug, Ok(()));
+        assert!(page.sessions[0].bug_reported);
+        assert!(!page.sessions[0].feature_requested);
         assert_eq!(page.draft("a").description, "");
         assert!(!page.draft("a").sending);
         assert_eq!(
@@ -914,7 +1082,7 @@ mod tests {
             Some(Ok("Report sent. Thank you!".into()))
         );
         page.draft("a").sending = true;
-        page.reported("a", Ok(()));
+        page.reported("a", ReportKind::Bug, Ok(()));
         assert_eq!(
             page.draft("a").message,
             Some(Ok("Report updated. Thank you!".into()))
@@ -946,13 +1114,57 @@ mod tests {
         page.draft("a").description = "  bug \n".into();
         assert!(matches!(
             page.click("a", Click::Send, &mut include),
-            Some(Action::Report { description, .. }) if description == "bug"
+            Some(Action::Report { description, kind: ReportKind::Bug, target: ReportTarget::Script, .. }) if description == "bug"
         ));
         assert!(page.click("a", Click::Send, &mut include).is_none());
         page.click("a", Click::IncludeSystem(true), &mut include);
         assert!(include);
         page.click("a", Click::Toggle, &mut include);
         assert!(page.draft("a").open);
+    }
+
+    #[test]
+    fn a_report_goes_out_with_its_kind_and_target() {
+        let mut page = Page::default();
+        page.finish(Ok(vec![session("a", "x", None)]), Instant::now());
+        let mut include = false;
+        page.click("a", Click::Kind(ReportKind::Feature), &mut include);
+        page.click("a", Click::Target(ReportTarget::Sdk), &mut include);
+        assert!(
+            page.click("a", Click::Send, &mut include).is_none(),
+            "a feature request needs a description"
+        );
+        page.draft("a").description = "a pathing helper".into();
+        assert!(matches!(
+            page.click("a", Click::Send, &mut include),
+            Some(Action::Report {
+                kind: ReportKind::Feature,
+                target: ReportTarget::Sdk,
+                ..
+            })
+        ));
+        page.reported("a", ReportKind::Feature, Ok(()));
+        assert!(page.sessions[0].feature_requested);
+        assert!(!page.sessions[0].bug_reported);
+    }
+
+    #[test]
+    fn a_client_report_needs_a_description_and_no_run() {
+        let mut page = Page::default();
+        let mut include = false;
+        assert!(page.click(CLIENT, Click::Send, &mut include).is_none());
+        page.draft(CLIENT).description = "injection fails".into();
+        assert!(matches!(
+            page.click(CLIENT, Click::Send, &mut include),
+            Some(Action::ReportClient { kind: ReportKind::Bug, description }) if description == "injection fails"
+        ));
+        page.reported(CLIENT, ReportKind::Bug, Ok(()));
+        assert_eq!(page.draft(CLIENT).description, "");
+        page.finish(Ok(vec![session("a", "x", None)]), Instant::now());
+        assert!(
+            page.drafts.contains_key(CLIENT),
+            "a refresh keeps the client draft"
+        );
     }
 
     #[test]

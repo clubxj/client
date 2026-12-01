@@ -366,4 +366,8 @@ impl Api {
             report,
         )
     }
+
+    pub fn report_client(&self, report: &Report) -> Result<Reported, ApiError> {
+        self.post("/launcher/reports", report)
+    }
 }

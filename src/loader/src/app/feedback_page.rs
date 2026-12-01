@@ -89,7 +89,7 @@ impl LoaderApp {
             .child(widgets::heading("Feedback"));
         if self.auth.me().is_none() {
             return page
-                .child("Sign in to score scripts and report bugs.")
+                .child("Sign in to score scripts, report bugs and request features.")
                 .into_any_element();
         }
         self.fetch_sessions_if_stale();
@@ -99,6 +99,7 @@ impl LoaderApp {
             .sessions
             .iter()
             .map(|s| s.session_id.clone())
+            .chain([feedback::CLIENT.to_owned()])
             .collect();
         self.feedback_page
             .descriptions
@@ -177,7 +178,7 @@ fn session(
     title: &str,
     score: Option<u8>,
     scorable: bool,
-    reported: bool,
+    bug_reported: bool,
 ) -> crate::api::models::RecentSession {
     crate::api::models::RecentSession {
         session_id: id.into(),
@@ -189,7 +190,8 @@ fn session(
         ended_at: Some("2026-11-21T10:02:11.000+00:00".into()),
         score,
         scorable,
-        reported,
+        bug_reported,
+        feature_requested: false,
     }
 }
 
@@ -217,6 +219,17 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             draft.open = true;
             draft.description = "It stood still after the last log was burnt.".into();
             app.settings.include_system_info = true;
+        }),
+        ("feedback-request", |app| {
+            fake_sessions(app);
+            let draft = app.feedback.draft("a");
+            draft.open = true;
+            draft.kind = crate::api::models::ReportKind::Feature;
+            draft.target = crate::api::models::ReportTarget::Sdk;
+            draft.description = "A helper that walks around closed doors.".into();
+            let client = app.feedback.draft(feedback::CLIENT);
+            client.open = true;
+            client.description = "Injection fails right after the client updates.".into();
         }),
         ("feedback-sending", |app| {
             fake_sessions(app);

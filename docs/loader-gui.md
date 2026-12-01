@@ -139,8 +139,9 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Feedback
 
-- `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one score per script per account), `POST .../:id/report`.
-- Account names are scrubbed (`feedback::scrub`) from logs: every name seen during the run (`App::run_names`) in any case and separator becomes `[account]`.
+- `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one score per script per account), `POST .../:id/report` (a bug report or feature request about the run's script, the SDK or the client; one of each kind per session), `POST /launcher/reports` (the client card at the top of the page, for problems with no run such as a failed injection).
+- Only bug reports carry attachments: a run's log and game state, or for the client card the loader's log. Feature requests send the description and versions alone. Testers move misfiled reports between targets on the website.
+- Account names are scrubbed (`feedback::scrub`) from logs: every name seen during the run (`App::run_names`) in any case and separator becomes `[account]`. The loader's log is scrubbed of every run's names and every saved account's.
 - On store run end (`App::keep_run_record`, before ending the session) a record is sealed to `<data>/runs/<session id>.bin` under the accounts key, so a report on an ended session can include its log. Pruned after `KEEP` (24 h, the server's window).
 
 ## Account house
