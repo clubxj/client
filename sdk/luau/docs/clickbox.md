@@ -32,6 +32,7 @@ Clickbox.WALK_HOLD_MS = 150
 Clickbox.WALK_LEAD_MS = 300
 Clickbox.WALK_LEAD_TOLERANCE = 40
 Clickbox.ACT_TIMEOUT_MS = 3000
+Clickbox.LOAD_WAIT_MS = 5000
 Clickbox.ACT_NEAR_SHARE = 0.4
 Clickbox.ACT_NEAR_MIN = 3
 Clickbox.APPROACH_NEAR = 3
@@ -58,10 +59,11 @@ Clickbox.APPROACH_TIMEOUT_MS = 30000
 - `WALK_LEAD_MS`: guessed mouse travel time when nothing is drawn yet.
 - `WALK_LEAD_TOLERANCE`: the aim is redone unless the real travel time is within this of the guess.
 - `ACT_TIMEOUT_MS`: how long one [Host.act](host.md#hostact) follows the thing before giving up.
+- `LOAD_WAIT_MS`: how long an act that found the game loading (a map region crossed on the way) waits for it before retrying.
 - `ACT_NEAR_SHARE`, `ACT_NEAR_MIN`: how close (share of the box's smaller side, at least this many px) the mouse must be to the spot before `act` clicks.
 - `APPROACH_NEAR`: default `near` for `approach`.
 - `EARLY_RETRY_MS`: interval between early picks during an `approach` walk.
-- `APPROACH_TIMEOUT_MS`: default walk and settle timeout for `approach`.
+- `APPROACH_TIMEOUT_MS`: the settle and `closer` walk timeout for `approach`.
 
 ## Clickbox.from_model
 
@@ -232,7 +234,7 @@ export type Approach = {
 	stand: { Tile }?,
 }
 ```
-Picks `option` as `interact` does once the pick would get the thing used: the route the server walks to `reach` from here (`Host.reach_route`) reaches it, or ends on one of `stand`, the tiles it can also be used from that the reach rules don't cover (a banker's counter). Then it picks without walking when the thing is within `near` tiles (`APPROACH_NEAR`) or on screen at the lead. Otherwise it walks to the nearest tile of `Host.reach_tiles` and `stand` that the planner reaches (trying `STAND_CANDIDATES`), through doors, and picks early every `EARLY_RETRY_MS` once that holds, so a thing a tile away across a wall is walked round to rather than picked from where the server stops short. A thing with no such tiles (an item on a table) is walked to within `near`, picking early once `Walker.plain_walk` reports no door, climb or shortcut left. `settle` instead waits for the walk to stop. On failure, `closer` walks to that many tiles and picks once more. Returns after arriving (`arrive_ms`, false returns right after the pick). Of `walk`, `straight`, `prefer_house`, `before_click`, `after_click`, `accept` and `on_step` reach the walks. `walk.on_step` or `walk.before_click` returning false stops it with false; `timeout_ms` defaults to `APPROACH_TIMEOUT_MS`.
+Picks `option` as `interact` does once the pick would get the thing used: the route the server walks to `reach` from here (`Host.reach_route`) reaches it, or ends on one of `stand`, the tiles it can also be used from that the reach rules don't cover (a banker's counter). Then it picks without walking when the thing is within `near` tiles (`APPROACH_NEAR`) or on screen at the lead. Otherwise it walks to the nearest tile of `Host.reach_tiles` and `stand` that the planner reaches (trying `STAND_CANDIDATES`), through doors, and picks early every `EARLY_RETRY_MS` once that holds, so a thing a tile away across a wall is walked round to rather than picked from where the server stops short. A thing with no such tiles (an item on a table) is walked to within `near`, picking early once `Walker.plain_walk` reports no door, climb or shortcut left. `settle` instead waits for the walk to stop. On failure, `closer` walks to that many tiles and picks once more. Returns after arriving (`arrive_ms`, false returns right after the pick). Of `walk`, `straight`, `prefer_house`, `before_click`, `after_click`, `accept` and `on_step` reach the walks. `walk.on_step` or `walk.before_click` returning false stops it with false. Without `timeout_ms` the walk there takes the walker's own limit, which grows with the planned route, so a bank across a loaded scene isn't given up on halfway; settling and the `closer` walk wait `APPROACH_TIMEOUT_MS`.
 
 Example:
 ```luau

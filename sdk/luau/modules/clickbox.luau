@@ -26,6 +26,7 @@ local Toplevel = require("@volcren/toplevel")
 local Track = require("@volcren/track")
 local Walker = require("@volcren/walker")
 local game_state = Host.game_state
+local GameState = require("@volcren/game_state")
 
 export type Clickbox = {
 	polygon: Polygon,
@@ -703,6 +704,7 @@ local function offered(options: { string }, target: Minimenu.Target?): string?
 end
 
 Clickbox.ACT_TIMEOUT_MS = 3000
+Clickbox.LOAD_WAIT_MS = 5000
 Clickbox.ACT_NEAR_SHARE = 0.4
 Clickbox.ACT_NEAR_MIN = 3
 
@@ -791,6 +793,12 @@ local function act_once(
 		Minimenu.close()
 		return "retry", nil
 	elseif status == "timeout" or status == "lost" or status == "cancelled" then
+		return "retry", nil
+	elseif status == "not_in_game" then
+		local deadline = Host.time() + Clickbox.LOAD_WAIT_MS
+		while game_state().game_state ~= GameState.LOGGED_IN and Host.time() < deadline do
+			Host.sleep(50)
+		end
 		return "retry", nil
 	end
 	Log.log("Clickbox", `can't act on {what}: {status}`)
@@ -995,7 +1003,7 @@ function Clickbox.approach(
 		local to, within = goal()
 		local ok = Walker.walk(to or { x = math.floor(at.x), y = math.floor(at.y) }, {
 			near = within,
-			timeout_ms = o.timeout_ms or Clickbox.APPROACH_TIMEOUT_MS,
+			timeout_ms = o.timeout_ms,
 			straight = walk.straight,
 			prefer_house = walk.prefer_house,
 			before_click = walk.before_click,
