@@ -87,6 +87,7 @@ Transports.PLANE_CHANGE_TICKS = 4
 Transports.CONFIRM_WALK_TILES = 64
 Transports.CONFIRM_WALK_NEAR = 2
 Transports.PLANNED_WALK_TILES = { min = 16, max = 400 }
+Transports.PLANNED_WALK_SEARCHES = 5
 Transports.INVENTORY = 93
 Transports.WORN = 94
 Transports.DOCK_NEAR = 3
@@ -1275,7 +1276,7 @@ local HUBS: { Hub } = {
 		object_start = true,
 		furniture = "spirit_tree",
 		radius = 5,
-		slack = 8,
+		slack = 0,
 		label = numbered_name,
 		go = function(m: any, label: string, at: Loc?): (boolean, string?, boolean?)
 			if not m.open(at, at ~= nil) then
@@ -1559,7 +1560,9 @@ local function offers_now(start: HubStart): boolean?
 	return offers
 end
 
-type Node = { x: number, y: number, plane: number, folded_y: number, under: boolean, mass: number }
+type Node = { x: number, y: number, plane: number, folded_y: number, under: boolean, mass: number, house: boolean }
+
+type Legs = { [number]: { [number]: number | false } }
 
 type Edge = {
 	to: number,
@@ -1795,15 +1798,22 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 		local n = at[key]
 		if n == nil then
 			n = #nodes + 1
-			nodes[n] = { x = p.x, y = p.y, plane = p.plane, folded_y = p.y, under = false, mass = 0 }
+			nodes[n] = { x = p.x, y = p.y, plane = p.plane, folded_y = p.y, under = false, mass = 0, house = false }
 			at[key] = n
 		end
 		return n
 	end
-	nodes[1] = { x = from.x, y = from.y, plane = plane, folded_y = from.y, under = false, mass = 0 }
+	nodes[1] = { x = from.x, y = from.y, plane = plane, folded_y = from.y, under = false, mass = 0, house = false }
 	for i, goal in ipairs(goals) do
-		nodes[1 + i] =
-			{ x = goal.x, y = goal.y, plane = goal.plane or plane, folded_y = goal.y, under = false, mass = 0 }
+		nodes[1 + i] = {
+			x = goal.x,
+			y = goal.y,
+			plane = goal.plane or plane,
+			folded_y = goal.y,
+			under = false,
+			mass = 0,
+			house = false,
+		}
 	end
 
 	local out: { [number]: { Edge } } = { [1] = {} }
@@ -1862,13 +1872,9 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 		n.under = n.y >= Transports.UNDERGROUND
 		n.folded_y = if n.under then n.y - Transports.UNDERGROUND else n.y
 		n.mass = root_of(landmass(n))
+		n.house = n.x == House.TILE.x and n.y == House.TILE.y
 	end
 	return { nodes = nodes, out = out }
-end
-
-local function in_house(n: Node): boolean
-	local House = lib("@volcren/house")
-	return n.x == House.TILE.x and n.y == House.TILE.y
 end
 
 local function straight_ticks(a: Node, b: Node): number
@@ -1877,7 +1883,7 @@ local function straight_ticks(a: Node, b: Node): number
 end
 
 local function walk_ticks(a: Node, b: Node): number
-	if in_house(a) ~= in_house(b) then
+	if a.house ~= b.house then
 		return math.huge
 	end
 	if a.mass ~= 0 and b.mass ~= 0 and a.mass ~= b.mass then
@@ -1886,42 +1892,136 @@ local function walk_ticks(a: Node, b: Node): number
 	return straight_ticks(a, b)
 end
 
-local function shortest(g: Graph, walk: (a: Node, b: Node) -> number): ({ number }, { number }, { Edge | false })
+type Search = { dist: { number }, back: { number }, via: { Edge | false }, count: number }
+
+type Step = { from: number, to: number, edge: Edge | false }
+
+local function shortest(g: Graph, legs: Legs, goals: number): Search
 	local nodes = g.nodes
 	local count = #nodes
-	local dist: { number } = table.create(count, math.huge)
-	local back: { number } = table.create(count, 0)
-	local via: { Edge | false } = table.create(count, false)
-	local done: { boolean } = table.create(count, false)
+	local xs: { number } = table.create(count, 0)
+	local ys: { number } = table.create(count, 0)
+	local levels: { number } = table.create(count, 0)
+	local masses: { number } = table.create(count, 0)
+	local houses: { boolean } = table.create(count, false)
+	for i, n in ipairs(nodes) do
+		xs[i], ys[i], masses[i], houses[i] = n.x, n.folded_y, n.mass, n.house
+		levels[i] = n.plane + (if n.under then 4 else 0)
+	end
+	local per_tile = Transports.WALK_TICKS_PER_TILE
+	local climb = Transports.PLANE_CHANGE_TICKS
+	local states = count * 2
+	local dist: { number } = table.create(states, math.huge)
+	local back: { number } = table.create(states, 0)
+	local via: { Edge | false } = table.create(states, false)
+	local done: { boolean } = table.create(states, false)
+	local heap_cost: { number } = { 0 }
+	local heap_state: { number } = { 1 }
+	local function push(cost: number, state: number)
+		local i = #heap_cost + 1
+		while i > 1 do
+			local parent = i // 2
+			if heap_cost[parent] <= cost then
+				break
+			end
+			heap_cost[i], heap_state[i] = heap_cost[parent], heap_state[parent]
+			i = parent
+		end
+		heap_cost[i], heap_state[i] = cost, state
+	end
+	local function pop(): (number, number)
+		local cost, state = heap_cost[1], heap_state[1]
+		local n = #heap_cost
+		local last_cost, last_state = heap_cost[n], heap_state[n]
+		heap_cost[n], heap_state[n] = nil, nil
+		n -= 1
+		if n > 0 then
+			local i = 1
+			while true do
+				local child = i * 2
+				if child > n then
+					break
+				end
+				if child < n and heap_cost[child + 1] < heap_cost[child] then
+					child += 1
+				end
+				if heap_cost[child] >= last_cost then
+					break
+				end
+				heap_cost[i], heap_state[i] = heap_cost[child], heap_state[child]
+				i = child
+			end
+			heap_cost[i], heap_state[i] = last_cost, last_state
+		end
+		return cost, state
+	end
 	dist[1] = 0
-	for _ = 1, count do
-		local u, best = 0, math.huge
-		for i = 1, count do
-			if not done[i] and dist[i] < best then
-				u, best = i, dist[i]
+	local unsettled = goals
+	while #heap_cost > 0 do
+		local best, s = pop()
+		if done[s] or best > dist[s] then
+			continue
+		end
+		done[s] = true
+		local u = if s > count then s - count else s
+		if u >= 2 and u <= 1 + goals and not (done[u] and done[count + u]) then
+			unsettled -= 1
+			if unsettled == 0 then
+				break
 			end
 		end
-		if u == 0 then
-			break
-		end
-		done[u] = true
-		local a = nodes[u]
-		for v = 1, count do
-			if not done[v] then
-				local cost = best + walk(a, nodes[v])
-				if cost < dist[v] then
-					dist[v], back[v], via[v] = cost, u, false
+		if s == u then
+			local ux, uy, level, mass, house = xs[u], ys[u], levels[u], masses[u], houses[u]
+			local known = legs[u]
+			for v = 1, count do
+				local w = count + v
+				if v == u or done[w] or houses[v] ~= house then
+					continue
+				end
+				local planned = if known ~= nil then known[v] else nil
+				local cost
+				if planned then
+					cost = best + planned
+				elseif mass == 0 or masses[v] == 0 or masses[v] == mass then
+					local dx, dy = math.abs(ux - xs[v]), math.abs(uy - ys[v])
+					cost = best + (if dx > dy then dx else dy) * per_tile + (if levels[v] ~= level then climb else 0)
+				else
+					continue
+				end
+				if cost < dist[w] then
+					dist[w], back[w], via[w] = cost, s, false
+					push(cost, w)
 				end
 			end
 		end
 		for _, edge in ipairs(g.out[u] or {}) do
 			local cost = best + edge.cost
 			if cost < dist[edge.to] then
-				dist[edge.to], back[edge.to], via[edge.to] = cost, u, edge
+				dist[edge.to], back[edge.to], via[edge.to] = cost, s, edge
+				push(cost, edge.to)
 			end
 		end
 	end
-	return dist, back, via
+	return { dist = dist, back = back, via = via, count = count }
+end
+
+local function cost_to(search: Search, n: number): number
+	return math.min(search.dist[n], search.dist[search.count + n])
+end
+
+local function path_to(search: Search, n: number): { Step }
+	local count = search.count
+	local function node(state: number): number
+		return if state > count then state - count else state
+	end
+	local at = if search.dist[count + n] < search.dist[n] then count + n else n
+	local steps: { Step } = {}
+	while at ~= 1 do
+		local before = search.back[at]
+		table.insert(steps, 1, { from = node(before), to = node(at), edge = search.via[at] })
+		at = before
+	end
+	return steps
 end
 
 function Transports.costs(from: Tile, goals: { Tile }, options: Options?): { number }
@@ -1932,10 +2032,10 @@ function Transports.costs(from: Tile, goals: { Tile }, options: Options?): { num
 		from = House.TILE
 	end
 	local g = build_graph(from, goals, options or {}, inside)
-	local dist = shortest(g, walk_ticks)
+	local search = shortest(g, {}, #goals)
 	local costs: { number } = {}
 	for i = 1, #goals do
-		costs[i] = if g.nodes[1 + i].mass == 0 then math.huge else dist[1 + i]
+		costs[i] = if g.nodes[1 + i].mass == 0 then math.huge else cost_to(search, 1 + i)
 	end
 	return costs
 end
@@ -1955,56 +2055,88 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 	local g = build_graph(from, { { x = goal.x, y = goal.y, plane = plane } }, opts, inside)
 	local nodes = g.nodes
 	local origin, target = nodes[1], nodes[2]
-	local planned: number? = nil
+	local legs: Legs = {}
+	local function remember(u: number, v: number, ticks: number | false)
+		local row = legs[u]
+		if row == nil then
+			row = {}
+			legs[u] = row
+		end
+		row[v] = ticks
+	end
+	local function walked(u: number, v: number): number
+		local row = legs[u]
+		local ticks = if row ~= nil then row[v] else nil
+		return if ticks then ticks else walk_ticks(nodes[u], nodes[v])
+	end
+	local function plan(u: number, v: number): boolean
+		local row = legs[u]
+		if row ~= nil and row[v] ~= nil then
+			return false
+		end
+		local a, b = nodes[u], nodes[v]
+		local ticks = if walk_ticks(a, b) == math.huge then nil else planned_walk_ticks(a, b, opts)
+		remember(u, v, ticks or false)
+		return true
+	end
+
 	local on_foot = origin.mass ~= 0
 		and target.mass ~= 0
 		and origin.mass ~= target.mass
+		and origin.house == target.house
 		and foot_route(from, goal, opts)
-	local function walk_cost(a: Node, b: Node): number
-		if a == origin and b == target and in_house(a) == in_house(b) then
-			if planned ~= nil then
-				return planned
-			end
-			if on_foot then
-				return straight_ticks(a, b)
+	local base = if on_foot then straight_ticks(origin, target) else walk_ticks(origin, target)
+	local planned = if not inside and base ~= math.huge then planned_walk_ticks(from, goal, opts) else nil
+	local direct = planned or base
+	remember(1, 2, if planned ~= nil or on_foot then direct else false)
+
+	local search = shortest(g, legs, 1)
+	for _ = 1, Transports.PLANNED_WALK_SEARCHES do
+		if cost_to(search, 2) == math.huge then
+			break
+		end
+		local fresh = false
+		for _, step in ipairs(path_to(search, 2)) do
+			if not step.edge and plan(step.from, step.to) then
+				fresh = true
 			end
 		end
-		return walk_ticks(a, b)
-	end
-	if not inside and walk_cost(origin, target) ~= math.huge then
-		planned = planned_walk_ticks(from, goal, opts)
+		if not fresh then
+			break
+		end
+		search = shortest(g, legs, 1)
 	end
 
-	local dist, back, via = shortest(g, walk_cost)
-
-	if dist[2] == math.huge then
+	if cost_to(search, 2) == math.huge then
 		return nil
 	end
 	local first: Edge? = nil
 	local rides_carpet = false
-	local v = 2
-	while v ~= 1 do
-		local edge = via[v]
+	local ticks = 0
+	for _, step in ipairs(path_to(search, 2)) do
+		local edge = step.edge
 		if edge then
-			first = edge
+			first = first or edge
+			ticks += edge.cost
 			if edge.route ~= nil and edge.route.transport.kind == "magic_carpets" then
 				rides_carpet = true
 			end
+		else
+			plan(step.from, step.to)
+			ticks += walked(step.from, step.to)
 		end
-		v = back[v]
 	end
 	if first == nil then
 		return nil
 	end
 	local needed = opts.min_saving_ticks or (if rides_carpet then 0 else Transports.MIN_SAVING_TICKS)
-	local direct = walk_cost(nodes[1], nodes[2])
-	if direct ~= math.huge and direct - dist[2] < needed then
+	if direct ~= math.huge and direct - ticks < needed then
 		return nil
 	end
 	if direct == math.huge and planner_reaches(from, goal, opts) then
 		return nil
 	end
-	local saved = if direct == math.huge then 1e9 else direct - dist[2]
+	local saved = if direct == math.huge then 1e9 else direct - ticks
 	local route = first.route
 	if route ~= nil then
 		return {
@@ -2013,7 +2145,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 			id = route.id,
 			spell = route.spell,
 			option = route.option,
-			ticks = dist[2],
+			ticks = ticks,
 			saved = saved,
 		}
 	end
@@ -2035,7 +2167,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		id = hub_id(hub.kind, start.rep, finish.label),
 		spell = "",
 		option = nil,
-		ticks = dist[2],
+		ticks = ticks,
 		saved = saved,
 	}
 end

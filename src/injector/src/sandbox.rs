@@ -3092,6 +3092,44 @@ assert(c and c.spell == 'Near Teleport', 'a 120-tile route makes the teleport wo
     }
 
     #[test]
+    fn a_winding_walk_to_a_transport_counts_against_it() {
+        chooser_test(
+            r#"
+local goal = tile(3100, 3000)
+stage.rows = { row('charter_ships', '1: Bay', tile(3030, 3000), tile(3095, 3000)) }
+local to_boat = 30
+Host.nav_plan = function(a, b)
+    local tiles = if b.x == 3030 then to_boat else 100
+    return { reached = true, tiles = table.create(tiles, a), actions = {} }
+end
+local c = T.choose(home, goal)
+assert(c and c.kind == 'charter', 'a straight walk to the boat beats a 100-tile walk')
+to_boat = 300
+assert(T.choose(home, goal) == nil, 'a 300-tile walk to the boat makes walking quicker')
+"#,
+        );
+    }
+
+    #[test]
+    fn a_transport_with_a_winding_walk_gives_way_to_the_next_best() {
+        chooser_test(
+            r#"
+local goal = tile(3100, 3000)
+stage.rows = {
+    row('charter_ships', '1: Bay', tile(3030, 3000), tile(3095, 3000)),
+    row('charter_ships', '2: Cove', tile(3040, 3000), tile(3095, 3000)),
+}
+Host.nav_plan = function(a, b)
+    local tiles = if b.x == 3030 then 300 elseif b.x == 3040 then 40 else 200
+    return { reached = true, tiles = table.create(tiles, a), actions = {} }
+end
+local c = T.choose(home, goal)
+assert(c and c.transport.origin.x == 3040, 'the nearer start winds, so the boat beyond it is taken')
+"#,
+        );
+    }
+
+    #[test]
     fn water_is_crossed_by_a_ship_and_a_goal_the_planner_reaches_is_walked() {
         chooser_test(
             r#"
@@ -3106,7 +3144,7 @@ assert(stage.nav_plans == 0, 'an island this far is not asked of the planner')
 local shore = tile(4990, 3000)
 local across = tile(5010, 3000)
 stage.plan_reaches = false
-assert(T.choose(shore, across) ~= nil and stage.nav_plans == 1, 'cut off and the planner agrees: the ship')
+assert(T.choose(shore, across) ~= nil and stage.nav_plans == 2, 'cut off and the planner agrees: the ship, its landing walk planned too')
 stage.plan_reaches = true
 assert(T.choose(shore, across) == nil, 'cut off by landmass but the planner gets there: walk')
 "#,

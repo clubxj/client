@@ -2737,28 +2737,36 @@ pub fn nav_plan(
         .ok_or("the scene has no collision maps")?;
     let (base_x, base_y) = (scene.base_x, scene.base_y);
     let instance = in_instance(pid).unwrap_or(true);
-    let in_scene = |x: i32, y: i32, edge: i32| {
+    let in_loaded = |x: i32, y: i32, edge: i32| {
         (base_x + edge..base_x + SCENE_TILES - edge).contains(&x)
             && (base_y + edge..base_y + SCENE_TILES - edge).contains(&y)
     };
-    if !in_scene(from.0, from.1, 0) {
+    let from_loaded = in_loaded(from.0, from.1, 0);
+    if !from_loaded && instance {
         return Err(format!("{}, {} isn't in the loaded scene", from.0, from.1));
     }
+    let in_scene = |x: i32, y: i32, edge: i32| from_loaded && in_loaded(x, y, edge);
 
-    let shift = if base_y >= UNDERGROUND {
-        UNDERGROUND
-    } else {
-        0
-    };
+    let shift_of = |y: i32| if y >= UNDERGROUND { UNDERGROUND } else { 0 };
+    let shift = shift_of(if from_loaded { base_y } else { from.1 });
     let across_to = |tile: crate::nav::Point| !instance && (tile.1 >= UNDERGROUND) != (shift != 0);
     let goal_across = across_to(to);
     let folded = |y: i32| if y >= UNDERGROUND { y - UNDERGROUND } else { y };
-    let scene_box = (
-        base_x,
-        base_y - shift,
-        base_x + SCENE_TILES - 1,
-        base_y - shift + SCENE_TILES - 1,
-    );
+    let scene_box = if from_loaded {
+        (
+            base_x,
+            base_y - shift,
+            base_x + SCENE_TILES - 1,
+            base_y - shift + SCENE_TILES - 1,
+        )
+    } else {
+        (
+            from.0 - MARGIN,
+            from.1 - shift - MARGIN,
+            from.0 + MARGIN,
+            from.1 - shift + MARGIN,
+        )
+    };
     let grown = |(x1, y1, x2, y2): (i32, i32, i32, i32), (x, y): (i32, i32)| {
         (
             x1.min(x.saturating_sub(MARGIN)),
@@ -4995,7 +5003,8 @@ pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
                 }
             })
         };
-        let open = |x: i32, y: i32| flags(x, y).is_some_and(|f| f & crate::collision::flag::BLOCKED == 0);
+        let open =
+            |x: i32, y: i32| flags(x, y).is_some_and(|f| f & crate::collision::flag::BLOCKED == 0);
         let blocks = |x: i32, y: i32, dx: i32, dy: i32| {
             let (nx, ny) = (x + dx, y + dy);
             flags(x, y).is_some()
@@ -5018,7 +5027,11 @@ pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
                         (x, y, (x - origin_x, y + 1 - origin_y))
                     };
                     let edge = along <= COLLISION_RANGE
-                        && if vertical { blocks(x, y, 1, 0) } else { blocks(x, y, 0, 1) };
+                        && if vertical {
+                            blocks(x, y, 1, 0)
+                        } else {
+                            blocks(x, y, 0, 1)
+                        };
                     if edge {
                         if run.is_empty() {
                             run.push(boundary(corner.0, corner.1));
