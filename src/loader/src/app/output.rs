@@ -756,7 +756,11 @@ impl LoaderApp {
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let slot = control.slot;
-        let open = self.output_ui.slides[slot].value(window);
+        let open = if window.viewport_size().width < px(SIDEBAR_MIN_WINDOW) {
+            self.output_ui.slides[slot].value(window)
+        } else {
+            1.0
+        };
         widgets::slide_button(
             ("log-control", slot),
             control.button,
@@ -773,7 +777,11 @@ impl LoaderApp {
         )
     }
 
-    fn render_log_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn render_log_controls(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, Div) {
         let tab = self.log_tab;
         let filter = if let LogTab::Run(_) = tab {
             let log = self.log_ref(tab);
@@ -798,7 +806,7 @@ impl LoaderApp {
                 )
                 .collect();
             let text = current.map_or("All".to_owned(), |index| log.tags[index].clone());
-            Some(widgets::combo("log-tag", text, choices))
+            Some(widgets::combo("log-tag", text, choices).into_any_element())
         } else {
             None
         };
@@ -864,22 +872,13 @@ impl LoaderApp {
             .when_some(piping, |this, path| {
                 this.tooltip(widgets::tooltip(format!("Appending to {path}")))
             });
-        div()
-            .flex()
+        let buttons = widgets::button_group(false)
             .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap(theme::ITEM_GAP)
-            .children(filter)
-            .child(
-                div().flex().flex_1().justify_end().child(
-                    widgets::button_group(false)
-                        .child(clear)
-                        .child(copy)
-                        .child(save)
-                        .child(pipe),
-                ),
-            )
+            .child(clear)
+            .child(copy)
+            .child(save)
+            .child(pipe);
+        (filter, buttons)
     }
 
     fn render_resize_handle(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -980,7 +979,7 @@ impl LoaderApp {
 
     fn render_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let tabs = self.render_log_tabs(cx);
-        let controls = self.render_log_controls(window, cx);
+        let (filter, buttons) = self.render_log_controls(window, cx);
         let tab = self.shown_log_tab();
         let (view, log) = self.log_parts();
         let log_view = view.render(tab, log, window, cx);
@@ -995,11 +994,15 @@ impl LoaderApp {
                     .flex()
                     .flex_none()
                     .items_start()
+                    .gap(theme::ITEM_GAP)
                     .child(tabs)
+                    .child(buttons)
                     .child(collapse_button(false, cx)),
             )
             .child(divider())
-            .child(controls.mt(theme::LINE_GAP))
+            .children(
+                filter.map(|filter| div().flex().flex_none().mt(theme::LINE_GAP).child(filter)),
+            )
             .child(
                 div()
                     .flex()
@@ -1130,7 +1133,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
         ("output-collapsed", |app| {
             mixed_loader_log(app);
-            app.page = Page::Settings(None);
+            app.page = Page::Settings(SettingsTab::System);
         }),
         ("output-collapsed-run", |app| {
             run_with_log(app);

@@ -54,13 +54,29 @@ fn layout_read(cx: &mut Context<LoaderApp>, kind: Kind) -> crate::layouts::OnRea
     })
 }
 
-const TOOLS_TABS: [(ToolsTab, &str); 5] = [
+const TOOLS_TABS: [(ToolsTab, &str); 6] = [
     (ToolsTab::Settings, "Settings"),
     (ToolsTab::Equipment, "Equipment"),
     (ToolsTab::Inventory, "Inventory"),
     (ToolsTab::Prayer, "Prayer"),
     (ToolsTab::Breaks, "Breaks"),
+    (ToolsTab::Trackers, "Trackers"),
 ];
+
+impl Run {
+    pub(super) fn tools_tabs(&self) -> Vec<(ToolsTab, &'static str)> {
+        let has = |kind: Kind| self.form.as_ref().is_some_and(|f| f.has_layout(kind));
+        TOOLS_TABS
+            .into_iter()
+            .filter(|&(tab, _)| match tab {
+                ToolsTab::Equipment => has(Kind::Equipment),
+                ToolsTab::Inventory => has(Kind::Inventory),
+                ToolsTab::Prayer => has(Kind::Prayer),
+                ToolsTab::Settings | ToolsTab::Breaks | ToolsTab::Trackers => true,
+            })
+            .collect()
+    }
+}
 
 impl LoaderApp {
     pub(super) fn render_run(
@@ -87,21 +103,11 @@ impl LoaderApp {
             .as_ref()
             .map_or("Start", |f| f.submit_label())
             .to_owned();
-        let has = |kind: Kind| run.form.as_ref().is_some_and(|f| f.has_layout(kind));
-        let shown = |tab: ToolsTab| match tab {
-            ToolsTab::Equipment => has(Kind::Equipment),
-            ToolsTab::Inventory => has(Kind::Inventory),
-            ToolsTab::Prayer => has(Kind::Prayer),
-            ToolsTab::Settings | ToolsTab::Breaks => true,
+        let tabs = run.tools_tabs();
+        let tools_tab = match sub {
+            RunPage::Tools(tab) if tabs.iter().any(|&(shown, _)| shown == tab) => tab,
+            _ => ToolsTab::Settings,
         };
-        let tabs: Vec<(ToolsTab, &str)> = TOOLS_TABS
-            .into_iter()
-            .filter(|&(tab, _)| shown(tab))
-            .collect();
-        let mut tools_tab = run.tools_tab;
-        if !shown(tools_tab) {
-            tools_tab = ToolsTab::Settings;
-        }
         let run_id = run.id;
         let restartable = !running && !waiting && !run.agent;
         let agent = run.agent;
@@ -113,9 +119,6 @@ impl LoaderApp {
                 breaks: self.run_ui.breaks.take(),
                 ..Default::default()
             };
-        }
-        if let Some(run) = self.run_mut() {
-            run.tools_tab = tools_tab;
         }
         let queue = self.queue_banner(run_id);
         let width = widgets::icon_button_width(
@@ -251,9 +254,7 @@ impl LoaderApp {
                     label,
                     tab == tools_tab,
                     cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        if let Some(run) = run_in(&mut app.runs, Some(run_id)) {
-                            run.tools_tab = tab;
-                        }
+                        app.go(Page::Run(RunPage::Tools(tab)), Some(run_id));
                         cx.notify();
                     }),
                 )
@@ -262,10 +263,10 @@ impl LoaderApp {
                 }),
             )
         });
-        let settings = matches!(sub, RunPage::Settings);
+        let settings = matches!(sub, RunPage::Tools(_));
         let body = match sub {
             RunPage::Overview => self.render_run_overview(run_id).into_any_element(),
-            RunPage::Settings => {
+            RunPage::Tools(_) => {
                 let content = self.render_tools_tab(tools_tab, run_id, window, cx);
                 div()
                     .flex()
@@ -283,20 +284,6 @@ impl LoaderApp {
                     )
                     .into_any_element()
             }
-            RunPage::Trackers => div()
-                .flex()
-                .flex_col()
-                .child(self.render_stats())
-                .overflow_y_scrollbar()
-                .id("run-trackers")
-                .into_any_element(),
-            RunPage::Feedback => div()
-                .flex()
-                .flex_col()
-                .child(self.render_run_feedback(window, cx))
-                .overflow_y_scrollbar()
-                .id("run-feedback")
-                .into_any_element(),
         };
         let status = div()
             .flex()
@@ -514,6 +501,7 @@ impl LoaderApp {
                 }
             }
             ToolsTab::Breaks => self.render_breaks(window, cx).into_any_element(),
+            ToolsTab::Trackers => self.render_stats().into_any_element(),
         };
         if !unknown.is_empty() {
             self.describe_items(unknown);
@@ -812,7 +800,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         }),
         ("run-stats", |app| {
             let id = fakes::running(app, ToolsTab::Settings);
-            fakes::on_page(app, id, RunPage::Trackers);
+            fakes::on_page(app, id, RunPage::Tools(ToolsTab::Trackers));
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
             let skill = |name: &str, level, xp| crate::xp::SkillXp {
                 name: name.into(),
@@ -899,7 +887,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         }),
         ("run-paused", |app| {
             let id = fakes::add_run(app, Some(Script::idle(true)), true);
-            fakes::on_page(app, id, RunPage::Feedback);
+            fakes::on_page(app, id, RunPage::Overview);
         }),
         ("run-ended-queue", |app| {
             let id = fakes::add_run(app, Some(Script::idle(false)), true);
@@ -1116,7 +1104,7 @@ mod fakes {
         app.feedback.fetched_at = Some(Instant::now());
         app.runs.push(run);
         app.active_run = Some(id);
-        app.page = Page::Run(RunPage::Settings);
+        app.page = Page::Run(RunPage::Tools(ToolsTab::Settings));
         app.targets = vec![super::super::store_page::fake_target(4120)];
         id
     }
@@ -1128,8 +1116,7 @@ mod fakes {
 
     pub(super) fn running(app: &mut LoaderApp, tab: ToolsTab) -> u64 {
         let id = add_run(app, Some(Script::idle(false)), false);
-        let run = run_in(&mut app.runs, Some(id)).expect("just added");
-        run.tools_tab = tab;
+        app.page = Page::Run(RunPage::Tools(tab));
         id
     }
 

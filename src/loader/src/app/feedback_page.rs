@@ -127,49 +127,6 @@ impl LoaderApp {
         )
         .into_any_element()
     }
-
-    pub(super) fn render_run_feedback(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(session_id) = self.run().and_then(|r| r.session_id().map(str::to_owned)) else {
-            return div().into_any_element();
-        };
-        self.fetch_sessions_if_stale();
-        let Some(session) = self
-            .feedback
-            .sessions
-            .iter()
-            .find(|s| s.session_id == session_id)
-            .cloned()
-        else {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(theme::LINE_GAP)
-                .child(widgets::weak(if self.feedback.loading {
-                    "Loading…"
-                } else {
-                    "This run isn't listed yet; it is once the server has it."
-                }))
-                .when_some(self.feedback.error.clone(), |this, error| {
-                    this.child(error_label(error))
-                })
-                .into_any_element();
-        };
-        let description = self.feedback_description(&session_id, window, cx);
-        let on_click = Self::feedback_clicks(cx)(&session_id);
-        let draft = self.feedback.draft(&session_id);
-        feedback::session_ui(
-            &session,
-            draft,
-            self.settings.include_system_info,
-            &description,
-            on_click,
-        )
-        .into_any_element()
-    }
 }
 
 #[cfg(test)]

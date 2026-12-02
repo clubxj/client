@@ -11,8 +11,8 @@ use super::{
     error::{ApiError, ErrorBody},
     models::{
         AgentBeat, AgentSession, Ended, Heartbeat, Me, Quote, RecentSession, RecentSessions,
-        Redeemed, Removed, Report, Reported, Scored, ScriptList, ScriptManifest, StartedSession,
-        Stats, StoreScript,
+        Redeemed, Removed, Report, Reported, Scored, ScriptContent, ScriptList, ScriptManifest,
+        StartedSession, Stats, StoreScript,
     },
 };
 
@@ -282,6 +282,16 @@ impl Api {
         self.get(
             &format!(
                 "/launcher/scripts/{}/manifest",
+                path_id(script_id, "script")?
+            ),
+            &[],
+        )
+    }
+
+    pub fn content(&self, script_id: &str) -> Result<ScriptContent, ApiError> {
+        self.get(
+            &format!(
+                "/launcher/scripts/{}/content",
                 path_id(script_id, "script")?
             ),
             &[],

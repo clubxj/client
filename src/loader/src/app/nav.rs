@@ -11,12 +11,7 @@ pub(super) enum ClientState {
 impl Page {
     pub(super) fn client(self) -> Option<u32> {
         match self {
-            Self::Client(pid)
-            | Self::Store(pid)
-            | Self::Queue(pid)
-            | Self::Development(pid)
-            | Self::History(pid)
-            | Self::Editor(Some(pid)) => Some(pid),
+            Self::Client(pid) | Self::Queue(pid) | Self::Development(pid, _) => Some(pid),
             _ => None,
         }
     }
@@ -83,6 +78,27 @@ impl LoaderApp {
         }
     }
 
+    pub(super) fn select_client(&mut self, pid: u32) {
+        self.focus_client = Some(pid);
+        self.go(Page::Client(pid), None);
+    }
+
+    pub(super) fn selected_client(&self) -> Option<u32> {
+        let listed = self.listed_clients();
+        self.focus_client
+            .filter(|pid| listed.contains(pid))
+            .or_else(|| listed.first().copied())
+    }
+
+    pub(super) fn client_page(&self) -> Page {
+        self.selected_client().map_or(Page::NoClient, Page::Client)
+    }
+
+    pub(super) fn client_supported(&self) -> bool {
+        self.selected_client()
+            .is_some_and(|pid| self.client_loaded(pid))
+    }
+
     pub(super) fn listed_clients(&self) -> Vec<u32> {
         let mut pids: Vec<u32> = self.targets.iter().map(|t| t.client.pid).collect();
         for pid in self.runs.iter().filter_map(Run::pid) {
@@ -93,20 +109,21 @@ impl LoaderApp {
         pids
     }
 
-    fn page_shown(&self, page: Page) -> bool {
+    pub(super) fn page_shown(&self, page: Page) -> bool {
         let idle = |pid: u32| self.client_loaded(pid) && !self.client_busy(pid);
         match page {
             Page::Client(pid) => self.listed_clients().contains(&pid),
-            Page::Store(pid) | Page::Editor(Some(pid)) => idle(pid),
+            Page::NoClient => self.listed_clients().is_empty(),
+            Page::Script => self.open_script.is_some(),
             Page::Queue(pid) => idle(pid) || self.queue_on(pid).is_some(),
-            Page::Development(pid) => self.client_loaded(pid),
-            Page::History(pid) => self.ended_runs_on(pid).next().is_some(),
-            Page::Run(sub) => self
-                .run()
-                .is_some_and(|run| sub != RunPage::Feedback || run.store.is_some()),
+            Page::Development(pid, _) => self.client_loaded(pid),
+            Page::Run(RunPage::Overview) => self.run().is_some(),
+            Page::Run(RunPage::Tools(_)) => self.run().is_some_and(Run::is_live),
             Page::Account(index, _) => index < crate::script::read(&self.accounts).names().len(),
-            Page::Sessions
-            | Page::Editor(None)
+            Page::History
+            | Page::Running
+            | Page::Store
+            | Page::Editor
             | Page::Terminal
             | Page::Accounts
             | Page::Feedback
@@ -118,11 +135,13 @@ impl LoaderApp {
         if self.page_shown(self.page) {
             return;
         }
-        let pid = self.page_client().or(self.focus_client);
-        self.page = match pid {
-            Some(pid) if self.page_shown(Page::Client(pid)) => Page::Client(pid),
-            _ => Page::Sessions,
-        };
+        if let Page::Run(_) = self.page
+            && self.run().is_some()
+        {
+            self.page = Page::Run(RunPage::Overview);
+            return;
+        }
+        self.page = self.client_page();
     }
 
     pub(super) fn context_run(&self) -> Option<u64> {
@@ -165,83 +184,8 @@ impl LoaderApp {
         }
     }
 
-    pub(super) fn show_editor(&mut self, owner: Option<u32>) {
-        if self.editor.owner == owner {
-            return;
-        }
-        let next = self.editors.remove(&owner).unwrap_or_else(|| Editor {
-            owner,
-            file: self.global_script().clone(),
-            ..Default::default()
-        });
-        let parked = std::mem::replace(&mut self.editor, next);
-        self.editors.insert(parked.owner, parked);
-    }
-
-    pub(super) fn global_script(&self) -> &ScriptFile {
-        match self.editor.owner {
-            None => &self.editor.file,
-            Some(_) => self
-                .editors
-                .get(&None)
-                .map_or(&self.editor.file, |editor| &editor.file),
-        }
-    }
-
-    pub(super) fn saved_elsewhere(&mut self, path: &str, text: &str) {
-        let owner = self.editor.owner;
-        for editor in self.editors.values_mut().filter(|e| e.owner != owner) {
-            let file = &mut editor.file;
-            if file.path == path && file.disk.as_ref() == Some(&file.text) {
-                file.text = text.to_owned();
-                file.disk = Some(text.to_owned());
-            }
-        }
-    }
-
-    fn global_editor_mut(&mut self) -> &mut Editor {
-        match self.editor.owner {
-            None => &mut self.editor,
-            Some(_) => self.editors.entry(None).or_default(),
-        }
-    }
-
-    fn rescue_edits(&mut self, editor: Editor) {
-        let (Some(pid), file) = (editor.owner, editor.file) else {
-            return;
-        };
-        if !has_edits(&file) || file.text == self.global_script().text {
-            return;
-        }
-        let name = file.name();
-        if has_edits(self.global_script()) {
-            self.error(format!(
-                "Client {pid} closed with unsaved edits to {name}. They were lost: the editor has unsaved edits of its own."
-            ));
-        } else {
-            self.global_editor_mut().file = file;
-            self.info(format!(
-                "Client {pid} closed with unsaved edits to {name}. They are in the editor now."
-            ));
-        }
-    }
-
     pub(super) fn forget_gone_clients(&mut self) {
         let listed = self.listed_clients();
-        if self.editor.owner.is_some_and(|pid| !listed.contains(&pid)) {
-            self.show_editor(None);
-        }
-        let gone: Vec<Option<u32>> = self
-            .editors
-            .keys()
-            .filter(|owner| owner.is_some_and(|pid| !listed.contains(&pid)))
-            .copied()
-            .collect();
-        for owner in gone {
-            if let Some(editor) = self.editors.remove(&owner) {
-                self.rescue_edits(editor);
-            }
-        }
         self.parked_dev.retain(|pid, _| listed.contains(pid));
         if self.dev.pid.is_some_and(|pid| !listed.contains(&pid)) {
             if let Some(tiles) = self.dev.tiles.take() {
@@ -252,13 +196,6 @@ impl LoaderApp {
         if self.focus_client.is_some_and(|pid| !listed.contains(&pid)) {
             self.focus_client = None;
         }
-    }
-}
-
-fn has_edits(file: &ScriptFile) -> bool {
-    match &file.disk {
-        Some(disk) => disk != &file.text,
-        None => !file.text.trim().is_empty() && file.text != EXAMPLE_SCRIPT,
     }
 }
 
@@ -287,21 +224,13 @@ mod tests {
     #[gpui_kit::test]
     fn a_client_offers_pages_by_its_state(cx: &mut TestAppContext) {
         let mut app = app(cx);
-        for page in [
-            Page::Store(4120),
-            Page::Queue(4120),
-            Page::Editor(Some(4120)),
-        ] {
-            assert!(app.page_shown(page), "{page:?} on an idle loaded client");
-        }
-        assert!(!app.page_shown(Page::Development(5388)));
-        assert!(!app.page_shown(Page::History(4120)));
+        assert!(app.page_shown(Page::Queue(4120)));
+        assert!(!app.page_shown(Page::Development(5388, DevTab::Tools)));
         fake_run(&mut app, 4120, "Miner", running(false), None, 3);
         assert_eq!(app.client_state(4120), ClientState::Running);
-        assert!(!app.page_shown(Page::Store(4120)));
-        assert!(!app.page_shown(Page::Editor(Some(4120))));
-        assert!(app.page_shown(Page::Development(4120)));
-        app.page = Page::Store(4120);
+        assert!(!app.page_shown(Page::Queue(4120)));
+        assert!(app.page_shown(Page::Development(4120, DevTab::Tools)));
+        app.page = Page::Queue(4120);
         app.repair_page();
         assert_eq!(app.page, Page::Client(4120));
         if let Some(script) = app.runs[0].script.as_mut() {
@@ -309,8 +238,7 @@ mod tests {
         }
         app.runs[0].finished = Some((Err("boom".into()), false));
         assert_eq!(app.client_state(4120), ClientState::Failed);
-        assert!(app.page_shown(Page::History(4120)));
-        assert!(app.page_shown(Page::Store(4120)));
+        assert!(app.page_shown(Page::Queue(4120)));
         assert_eq!(app.client_state(5388), ClientState::Unloaded);
     }
 
@@ -330,23 +258,5 @@ mod tests {
         app.tx.send(Event::Scanned(Scan::default())).unwrap();
         app.handle_events();
         assert!(!app.busy && !app.scanning);
-    }
-
-    #[gpui_kit::test]
-    fn a_closed_client_hands_unsaved_edits_to_the_global_editor(cx: &mut TestAppContext) {
-        let mut app = app(cx);
-        app.editor.file = ScriptFile {
-            path: "/tmp/a.luau".into(),
-            text: "print(1)".into(),
-            disk: Some("print(1)".into()),
-        };
-        app.show_editor(Some(4120));
-        app.editor.file.text = "print(2)".into();
-        app.show_editor(Some(6012));
-        app.targets.retain(|t| t.client.pid != 4120);
-        app.forget_gone_clients();
-        assert_eq!(app.global_script().text, "print(2)");
-        assert_eq!(app.editor.owner, Some(6012));
-        assert!(!app.editors.contains_key(&Some(4120)));
     }
 }

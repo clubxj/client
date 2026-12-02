@@ -8,8 +8,8 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | --- | --- |
 | `app.rs` | `LoaderApp`: app state, events, jobs, run/session logic, `tick` (the per-frame logic), `save`/`on_exit` |
 | `app/chrome.rs` | Window, `Render`, the wake loop, header, sidebar tree and drawer, sign-in gate, update banner/screen, page dispatch, overlay dialogs |
-| `app/nav.rs` | Which page belongs to which client, client state (colour), page repair, the per-client editor and inspector swaps |
-| `app/<page>.rs` | One module per page (`clients` the client page, `store_page`, `sessions` the overview and a client's history, `run_page`, `editor` + `editor/code.rs`, `development`, `terminal_page`, `accounts_page`, `feedback_page`, `settings_page`, `queue_page`, `output`, `dialogs`), each with its widget state in one `Ui` field on `LoaderApp`; `shared.rs` holds what several pages use |
+| `app/nav.rs` | Which page belongs to which client, client state (colour), page repair, the per-client inspector swaps |
+| `app/<page>.rs` | One module per page (`clients` the client page, `store_page`, `sessions` the run history, `run_page`, `editor` + `editor/code.rs`, `development`, `terminal_page`, `accounts_page`, `feedback_page`, `settings_page`, `queue_page`, `output`, `dialogs`), each with its widget state in one `Ui` field on `LoaderApp`; `shared.rs` holds what several pages use |
 | `app/snapshots.rs` | Offscreen page snapshots (test only), see below |
 | `ui/` | `theme.rs` palette, sizes, fonts, gpui-component theme; `widgets.rs` and `fields.rs` shared widgets |
 | `storage.rs`, `wake.rs` | `app.ron` key/value store; `Wake`, the handle background threads use to wake the window |
@@ -19,11 +19,11 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `api/` | `config.rs` endpoints, `auth.rs` PKCE + keyring, `client.rs` `Api` (blocking, 401 refresh-and-retry), `models.rs` (credits formatting, `API_VERSION`) |
 | `account.rs` | `Auth` state, sign-in round trip |
 | `accounts.rs` | Accounts page and sealed `accounts.bin` |
-| `feedback.rs` | Feedback page/tab, diagnostics, name scrubbing, sealed run records |
+| `feedback.rs` | Feedback page, diagnostics, name scrubbing, sealed run records |
 | `layouts.rs` | Equipment/inventory/prayer layouts, rules, picker |
 | `breaks.rs`, `xp.rs`, `counters.rs` | Break/sleep editors, run trackers |
-| `hider.rs` | Entity hider categories and the client page's poll state |
-| `proxies.rs` | Saved proxies (settings `network/`, sealed `proxies.bin`) and each client's chosen proxy |
+| `hider.rs` | Entity hider categories and the Entity hider tab's poll state |
+| `proxies.rs` | Saved proxies (`settings/network/proxies/`, sealed `proxies.bin`) and each client's chosen proxy |
 | `form.rs` | Form spec rendering |
 | `queue.rs`, `app/queue_page.rs` | Queue model and pure rules (when an entry ends, what follows an exit, break carry-over); Queue page, start checks and the per-client runner |
 | `http.rs`, `whitelist.rs` | Script HTTP requests, whitelist |
@@ -89,14 +89,15 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Navigation
 
-- The sidebar is a tree rebuilt every frame from state: `sessions/` lists every detected client, plus any closed client that still has runs. Clients are scanned at start, after a load or unload, and every 5 s (`RESCAN_EVERY`). A scan never sets `busy`, which only disables the client and state-reading buttons while such a job runs; a scan error is logged only when it is new.
-- Only `history/`, the runs under it and `settings/` fold: they show their children only when the current page is in them, so a long history doesn't fill the tree.
-- `Page` names where the user is. Client pages carry the pid; a run page uses `active_run`. Nothing holds a global selected client: every action takes its client from its page, so the store, queue and editor start only on the client whose page started them.
-- A client's children follow its state: idle and loaded shows `scripts/`, `queue/`, `editor/`; a live run (running or configuring) or a queue hides them, since the client lock allows one script per client; `development/` shows while the agent is loaded; ended runs sit under `history/`. A client's page has a button for each of its children, built from the same node. `repair_page` moves the user to the client page (or `sessions/`) when the page they are on stops being offered.
+- The sidebar is a tree rebuilt every frame from state; narrow windows show the same tree in a slide-out drawer. Clients are scanned at start, after a load or unload, and every 5 s (`RESCAN_EVERY`); the topbar lists every detected client, plus any closed client that still has runs, or else a "No client" tab. With no client everything is dimmed as for an unsupported one, and `client/` explains that only the native C++ client is supported. A scan never sets `busy`, which only disables the client and state-reading buttons while such a job runs; a scan error is logged only when it is new.
+- Top-level rows sort alphabetically. Only `accounts/`, `development/`, `network/`, `running/` and `settings/` fold: they show their children only when the current page is in them. Only the deepest row matching the page is highlighted.
+- `Page` names where the user is. Client pages carry the pid; a run page uses `active_run` and carries its tool tab; a development page also carries its tab, so the tree highlights the open one. The development section is the editor, the terminal and the picked client's entity hider, inspectors and tools pages: `development_items` lists them once, in alphabetical order, for both the tree and the section's tab strip.
+- The topbar picks a client: `focus_client`, which follows the page's client, else the first listed client. Picking a tab opens that client's page, which `client/` also opens. `queue/`, `running/`, a script page's Run and the editor's Run all act on that client, and a run started from them shows under `running/`, which lists the run's tool tabs. `history/` lists the ended runs of every client, newest first, and an ended run shows only its overview; a client's page links its live run. While the picked client has no loaded 64-bit agent the whole development section, `queue/`, `running/`, `scripts/` and its scripts are dimmed, and a dimmed row opens the client page instead. Run feedback lives on `feedback/`, which lists sessions once the server has them.
+- `repair_page` moves the user to the client page (or `scripts/`) when the page they are on stops being offered.
 - Client colour: dimmed without a loaded agent, green while a script or queue runs, red when its latest ended run failed.
 - The output panel shows the run of the page's client (the open run, else its live run, else its latest) next to the Loader log; outside a client it shows the Loader log.
-- Each client has its own editor and inspectors. The one on screen lives in `LoaderApp::editor`/`dev` and the others are parked by owner (`show_editor`, `show_dev`), so page code works on one set. A client's editor starts as a copy of the global editor's file, and saving updates other editors of the same file that hold no unsaved edits; the rest get the reload prompt when they run. Only the global editor's file is saved to `app.ron`. Inspectors poll only for the client whose development page was opened last, so a capture keeps going while other pages are open; parked ones pause and their tiles worker stops.
-- The global `editor/` only edits files. The accounts page reads the account name from the client opened last.
+- There is one editor, saved to `app.ron`. Each client has its own inspectors: the one on screen lives in `LoaderApp::dev` and the others are parked by pid (`show_dev`), so page code works on one set. Inspectors poll only for the client whose development page was opened last, so a capture keeps going while other pages are open; parked ones pause and their tiles worker stops.
+- The accounts page reads the account name from the client opened last.
 - `accounts/` lists each saved account as a child page with House and Transportation tabs, which save as soon as they change. Transport types are per account only: an account that isn't saved gets every type.
 
 ## Agent runs
@@ -104,7 +105,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - `loader mcp` appends each run to `<data>/agent-runs/<unix>-<process>-<run>.jsonl` (`agent_runs::Entry`: start, output lines, end). The window polls the folder every second and shows each record as a run under its client with `Run::agent` set: its log, state and trackers work as for its own runs, but the window can't pause, stop or restart it, since only the agent's process owns the script.
 - A record without an end is live while its client's lock is held (`script::client_held`, a shared-lock probe); when the lock is free, the run is marked ended. A record whose client isn't detected yet is read again on the next poll.
 - On start the window skips records that ended before it opened. Records are deleted after 24 h without writes.
-- A record whose start has `history: false` (`run_luau`'s `history`) is shown only while live: the window drops the run once it ends, so an agent's many short snippets don't fill the client's history. The record file stays, since `run_output` points to it.
+- A record whose start has `history: false` (`run_luau`'s `history`) is shown only while live: the window drops the run once it ends, so an agent's many short snippets don't fill the history. The record file stays, since `run_output` points to it.
 
 ## UI mechanisms
 
@@ -165,7 +166,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Entity hider
 
-- The client page's Hide boxes show the agent's applied mask, not what was asked: the loader reads it every 2 s while that page is open (`hider::POLL_EVERY`), so a box the agent turned off because a script reached for a hidden thing turns off here too, with a log line. A read asked before the latest change is dropped, so a poll can't undo a click.
+- The development section's Entity hider tab shows the agent's applied mask, not what was asked: the loader reads it every 2 s while that tab is open (`hider::POLL_EVERY`), so a box the agent turned off because a script reached for a hidden thing turns off here too, with a log line. A read asked before the latest change is dropped, so a poll can't undo a click.
 - Nothing is saved: a new agent starts with nothing hidden. The boxes are greyed out unless this loader's own agent is loaded, since an older one speaks another protocol.
 
 ## Proxies

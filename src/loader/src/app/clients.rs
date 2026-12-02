@@ -1,8 +1,8 @@
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
-use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{Entity, Focusable, Hsla, Subscription};
 
 use super::*;
@@ -415,7 +415,7 @@ impl LoaderApp {
             .is_some_and(|t| t.client.loaded.is_some());
         let status = match self.assigned_proxies.shown(pid, loaded) {
             crate::proxies::Shown::Off => widgets::weak(if self.proxies.saved().is_empty() {
-                "Add proxies in Settings."
+                "Add proxies in settings/network/."
             } else {
                 "Connections go out directly."
             }),
@@ -453,7 +453,7 @@ impl LoaderApp {
             .child(status)
     }
 
-    fn render_client_hider(&self, pid: u32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_client_hider(&self, pid: u32, cx: &mut Context<Self>) -> Div {
         let mask = self.hiders.mask(pid);
         let columns = crate::hider::GROUPS.iter().map(|(title, categories)| {
             let boxes = categories.iter().map(|category| {
@@ -479,39 +479,21 @@ impl LoaderApp {
                 .child(widgets::strong(*title))
                 .children(boxes)
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme::LINE_GAP)
-            .mt(px(20.0))
-            .child(widgets::strong("Entity hider"))
-            .child(div().flex().flex_wrap().gap(COLUMN_GAP).children(columns))
+        div().flex().flex_wrap().gap(COLUMN_GAP).children(columns)
     }
 
-    fn render_client_children(&self, pid: u32, cx: &mut Context<Self>) -> Div {
-        let buttons = self
-            .client_node(pid)
-            .children
-            .into_iter()
-            .enumerate()
-            .map(|(i, child)| {
-                let pick = child.pick;
-                widgets::button(
-                    ("client-child", i),
-                    child.name,
-                    true,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.go(pick.0, pick.1);
-                        cx.notify();
-                    }),
-                )
-            });
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(theme::ITEM_GAP)
-            .mt(px(20.0))
-            .children(buttons)
+    fn render_client_run(&self, pid: u32, cx: &mut Context<Self>) -> Option<Div> {
+        let run = self.live_run_on(pid)?;
+        let id = run.id;
+        Some(div().flex().mt(px(20.0)).child(widgets::button(
+            "client-run",
+            run.title.clone(),
+            true,
+            cx.listener(move |app, _: &ClickEvent, _, cx| {
+                app.go(Page::Run(RunPage::Overview), Some(id));
+                cx.notify();
+            }),
+        )))
     }
 
     fn render_client_facts(&self, pid: u32) -> Div {
@@ -601,15 +583,10 @@ impl LoaderApp {
                     .mt(px(6.0))
                     .child(self.render_client_options(&ui, window, cx)),
             )
-            .when(
-                self.target_of(pid)
-                    .is_some_and(|t| t.client.loaded.is_some()),
-                |page| page.child(self.render_client_hider(pid, cx)),
-            )
         } else {
             page
         };
-        let page = page.child(self.render_client_children(pid, cx));
+        let page = page.children(self.render_client_run(pid, cx));
         self.clients_ui = Some(ui);
         div()
             .flex_1()
@@ -622,6 +599,26 @@ impl LoaderApp {
                     .size_full()
                     .overflow_y_scrollbar()
                     .child(page),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_no_client(&self) -> AnyElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(crate::logo::background())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::LINE_GAP)
+                    .child(widgets::heading("No client"))
+                    .child("No game client is open.")
+                    .child(widgets::weak(
+                        "Only the game's native C++ client is supported. Once it's open it shows up here within a few seconds.",
+                    )),
             )
             .into_any_element()
     }
@@ -672,9 +669,9 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.page = Page::Client(4120);
             app.display_name = "Alt name".into();
         }),
-        ("client-hider", |app| {
+        ("development-hider", |app| {
             populated(app);
-            app.page = Page::Client(4120);
+            app.page = Page::Development(4120, DevTab::EntityHider);
             let asked_at = app.hiders.change();
             app.hiders.answered(
                 4120,
@@ -710,6 +707,9 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         ("client-running", |app| {
             super::sessions::populated(app);
             app.page = Page::Client(4120);
+        }),
+        ("client-none", |app| {
+            app.page = Page::NoClient;
         }),
         ("client-busy", |app| {
             populated(app);

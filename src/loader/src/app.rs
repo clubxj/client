@@ -158,6 +158,10 @@ enum Event {
     SignedIn(Result<account::Account, String>),
     Me(Result<Me, ApiError>),
     Scripts(Result<Vec<StoreScript>, ApiError>),
+    ScriptContent {
+        id: String,
+        result: Result<crate::api::models::ScriptContent, ApiError>,
+    },
     Redeemed(Result<Redeemed, ApiError>),
     GrantRemoved {
         id: String,
@@ -286,7 +290,6 @@ struct Run {
     counters: crate::counters::CountersTracker,
     started: Instant,
     ended: Option<Instant>,
-    tools_tab: ToolsTab,
     names: Vec<String>,
     xp_next: Instant,
     xp_reading: bool,
@@ -326,7 +329,6 @@ impl Run {
             counters: Default::default(),
             started: now,
             ended: None,
-            tools_tab: ToolsTab::Settings,
             names: Vec::new(),
             xp_next: now,
             xp_reading: false,
@@ -476,6 +478,25 @@ fn start_dir(path: &str) -> Option<&std::path::Path> {
 
 pub(crate) const ICON_START: &str = "\u{f04b}";
 const ICON_PAUSE: &str = "\u{f04c}";
+const ICON_QUEUE: &str = "\u{f03a}";
+const ICON_BACK: &str = "\u{f060}";
+const ICON_SCRIPTS: &str = "\u{f121}";
+const ICON_DEVELOPMENT: &str = "\u{f126}";
+const ICON_TOOLS: &str = "\u{f0ad}";
+const ICON_INSPECTORS: &str = "\u{f002}";
+const ICON_SETTINGS: &str = "\u{f013}";
+const ICON_EDITOR: &str = "\u{f044}";
+const ICON_TERMINAL: &str = "\u{f120}";
+const ICON_ENTITY_HIDER: &str = "\u{f070}";
+const ICON_CLIENT: &str = "\u{f108}";
+const ICON_HISTORY: &str = "\u{f1da}";
+const ICON_RUNNING: &str = "\u{f144}";
+const ICON_NETWORK: &str = "\u{f0e8}";
+const ICON_SYSTEM: &str = "\u{f085}";
+const ICON_INTERFACE: &str = "\u{f1fc}";
+const ICON_TRANSPORTATION: &str = "\u{f277}";
+const ICON_HTTP: &str = "\u{f0ac}";
+const ICON_PROXIES: &str = "\u{f0ec}";
 const ICON_STOP: &str = "\u{f04d}";
 const ICON_CANCEL: &str = "\u{f00d}";
 const ICON_RESTART: &str = "\u{f01e}";
@@ -560,19 +581,21 @@ struct StartPrompt {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Page {
-    Sessions,
     Client(u32),
-    Store(u32),
+    NoClient,
+    Store,
+    Script,
     Queue(u32),
-    Editor(Option<u32>),
-    Development(u32),
-    History(u32),
+    Editor,
+    Development(u32, DevTab),
+    History,
+    Running,
     Run(RunPage),
     Terminal,
     Accounts,
     Account(usize, AccountTab),
     Feedback,
-    Settings(Option<SettingsSection>),
+    Settings(SettingsTab),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -582,22 +605,27 @@ enum AccountTab {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum SettingsSection {
-    Network,
+enum SettingsTab {
+    System,
+    Interface,
+    Network(NetworkTab),
     Transportation,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum NetworkTab {
+    Http,
+    Proxies,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum RunPage {
     Overview,
-    Settings,
-    Trackers,
-    Feedback,
+    Tools(ToolsTab),
 }
 
 #[derive(Default)]
 struct Editor {
-    owner: Option<u32>,
     file: ScriptFile,
     find: Find,
     fold: crate::fold::Folds,
@@ -609,7 +637,6 @@ struct Inspectors {
     varp: usize,
     varps: Option<Vec<i32>>,
     toggles: [bool; DEV_TOGGLES.len()],
-    tab: DevTab,
     inspector_tab: InspectorTab,
     tiles: Option<TilesWorker>,
     packets: crate::packets::Monitor,
@@ -627,7 +654,6 @@ impl Inspectors {
             varp: varp::RUN,
             varps: None,
             toggles: [false; DEV_TOGGLES.len()],
-            tab: DevTab::Tools,
             inspector_tab: InspectorTab::Widget,
             tiles: None,
             packets: crate::packets::Monitor::default(),
@@ -640,15 +666,11 @@ impl Inspectors {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum DevTab {
-    Tools,
+    EntityHider,
     Inspectors,
-}
-
-impl DevTab {
-    const ALL: [(DevTab, &'static str); 2] =
-        [(DevTab::Tools, "Tools"), (DevTab::Inspectors, "Inspectors")];
+    Tools,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -970,7 +992,7 @@ impl ScriptFile {
 struct ReloadPrompt {
     disk: String,
     restart: Option<u64>,
-    editor: Option<u32>,
+    run_on: Option<u32>,
 }
 
 fn default_script_path() -> Option<std::path::PathBuf> {
@@ -1200,13 +1222,14 @@ fn line_tag(text: &str) -> Option<&str> {
     (end > 0 && end <= 32 && !rest[..end].contains('[')).then(|| &rest[..end])
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum ToolsTab {
     Settings,
     Equipment,
     Inventory,
     Prayer,
     Breaks,
+    Trackers,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1229,7 +1252,6 @@ pub struct LoaderApp {
     terminal: Option<crate::terminal::Terminal>,
     display_name: String,
     editor: Editor,
-    editors: HashMap<Option<u32>, Editor>,
     last_script: Option<String>,
     runs: Vec<Run>,
     active_run: Option<u64>,
@@ -1256,6 +1278,11 @@ pub struct LoaderApp {
     auth: Auth,
     store: Store,
     store_page: Option<store_page::Ui>,
+    open_script: Option<String>,
+    script_search: Option<(
+        gpui_kit::Entity<gpui_kit::component::input::InputState>,
+        gpui_kit::Subscription,
+    )>,
     accounts: Arc<RwLock<crate::accounts::Accounts>>,
     http_whitelist: Arc<RwLock<crate::whitelist::Whitelist>>,
     whitelist_page: crate::whitelist::Page,
@@ -1352,7 +1379,7 @@ impl LoaderApp {
         let loader_log = Log::new(settings.log_lines);
         let mut app = Self {
             settings,
-            page: Page::Sessions,
+            page: Page::Store,
             focus_client: None,
             sidebar_open: false,
             terminal: None,
@@ -1363,7 +1390,6 @@ impl LoaderApp {
                     .unwrap_or_default(),
                 ..Default::default()
             },
-            editors: HashMap::new(),
             last_script: storage.get(LAST_SCRIPT_KEY).flatten(),
             reload_prompt: None,
             remembered_forms: storage.get(FORMS_KEY).unwrap_or_default(),
@@ -1386,6 +1412,8 @@ impl LoaderApp {
             auth: Auth::Restoring,
             store: Store::default(),
             store_page: None,
+            open_script: None,
+            script_search: None,
             accounts: Arc::new(RwLock::new(crate::accounts::Accounts::load())),
             http_whitelist: Arc::new(RwLock::new(crate::whitelist::Whitelist::new(
                 storage.get(HTTP_WHITELIST_KEY).unwrap_or_default(),
@@ -1411,7 +1439,7 @@ impl LoaderApp {
             busy: false,
             log_tab: LogTab::Loader,
             log_collapsed: false,
-            followed_tab: (Page::Sessions, None),
+            followed_tab: (Page::Store, None),
             breaks_tab: BreaksTab::Breaks,
             icons: Default::default(),
             layouts,
@@ -1520,11 +1548,41 @@ impl LoaderApp {
         match result {
             Ok(scripts) => {
                 self.store.scripts = scripts;
+                self.store.contents.clear();
                 self.store.loaded = true;
             }
             Err(ApiError::SignedOut(why)) => self.sign_out(Some(why)),
             Err(error) => self.store.error = Some(format!("Couldn't load the scripts: {error}")),
         }
+    }
+
+    fn fetch_script_content(&mut self, id: &str) {
+        if self.store.contents.contains_key(id) {
+            return;
+        }
+        self.store
+            .contents
+            .insert(id.to_owned(), crate::store::Content::Loading);
+        let id = id.to_owned();
+        self.api_job(move |api| Event::ScriptContent {
+            result: api.content(&id),
+            id,
+        });
+    }
+
+    fn script_content_loaded(
+        &mut self,
+        id: String,
+        result: Result<crate::api::models::ScriptContent, ApiError>,
+    ) {
+        let content = match result {
+            Ok(found) => crate::store::Content::Loaded(found.content),
+            Err(ApiError::SignedOut(why)) => return self.sign_out(Some(why)),
+            Err(error) => {
+                crate::store::Content::Failed(format!("Couldn't load the script's page: {error}"))
+            }
+        };
+        self.store.contents.insert(id, content);
     }
 
     fn store_changed<T>(&mut self, result: Result<T, ApiError>, done: &str) -> bool {
@@ -1958,7 +2016,7 @@ impl LoaderApp {
         self.active_run = Some(run.id);
         self.log_tab = LogTab::Run(run.id);
         self.page = Page::Run(if run.is_configuring() && run.form.is_some() {
-            RunPage::Settings
+            RunPage::Tools(ToolsTab::Settings)
         } else {
             RunPage::Overview
         });
@@ -2832,7 +2890,7 @@ impl LoaderApp {
     }
 
     fn poll_hider(&mut self) {
-        let Page::Client(pid) = self.page else {
+        let Page::Development(pid, DevTab::EntityHider) = self.page else {
             return;
         };
         let Some(target) = self
@@ -3066,6 +3124,7 @@ impl LoaderApp {
                     Err(error) => self.error(format!("Couldn't refresh your account: {error}")),
                 },
                 Event::Scripts(result) => self.scripts_loaded(result),
+                Event::ScriptContent { id, result } => self.script_content_loaded(id, result),
                 Event::Redeemed(result) => {
                     self.store.redeeming = false;
                     if self.store_changed(result, "Added to your scripts.") {
@@ -3549,10 +3608,13 @@ impl LoaderApp {
             self.active_run = None;
             if let (Page::Run(_), Some((pid, configuring, source))) = (self.page, back) {
                 self.page = match (pid, configuring, source) {
-                    (None, ..) => Page::Sessions,
-                    (Some(pid), true, Some(Source::Store(_))) => Page::Store(pid),
-                    (Some(pid), true, _) => Page::Editor(Some(pid)),
-                    (Some(pid), false, _) => Page::History(pid),
+                    (_, true, Some(Source::Store(script))) => {
+                        self.open_script = Some(script.id.clone());
+                        Page::Script
+                    }
+                    (None, ..) => Page::Store,
+                    (Some(_), true, _) => Page::Editor,
+                    (Some(_), false, _) => Page::History,
                 };
             }
         }
@@ -3990,7 +4052,7 @@ impl LoaderApp {
                 self.reload_prompt = Some(ReloadPrompt {
                     disk,
                     restart: Some(id),
-                    editor: self.editor.owner,
+                    run_on: None,
                 })
             }
             None => self.rerun_file(id, file),
@@ -4117,8 +4179,6 @@ impl LoaderApp {
         match std::fs::write(&path, &self.editor.file.text) {
             Ok(()) => {
                 self.editor.file.disk = Some(self.editor.file.text.clone());
-                let text = self.editor.file.text.clone();
-                self.saved_elsewhere(&path, &text);
                 self.info(format!("Saved {path}."));
             }
             Err(error) => self.error(format!("Cannot save {path}: {error}")),
@@ -4141,8 +4201,7 @@ impl LoaderApp {
     }
 
     fn widget_inspector_showing(&self) -> bool {
-        matches!(self.page, Page::Development(pid) if self.dev.pid == Some(pid))
-            && self.dev.tab == DevTab::Inspectors
+        matches!(self.page, Page::Development(pid, DevTab::Inspectors) if self.dev.pid == Some(pid))
             && self.dev.inspector_tab == InspectorTab::Widget
     }
 
@@ -4381,7 +4440,7 @@ impl LoaderApp {
     pub fn save(&mut self) {
         self.last_save = Instant::now();
         self.sync_queue_form();
-        let script = self.global_script().clone();
+        let script = self.editor.file.clone();
         let storage = &mut self.storage;
         storage.set(crate::storage::SETTINGS_KEY, &self.settings);
         storage.set(SCRIPT_KEY, &script);

@@ -7,7 +7,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{Entity, SharedString, Subscription};
 
 use super::*;
-use crate::store::{Action, Placement};
+use crate::store::Action;
 use crate::ui::{theme, widgets};
 
 pub(super) struct Ui {
@@ -80,14 +80,6 @@ fn measured_width(cell: Rc<Cell<Pixels>>) -> impl IntoElement {
     .h(px(0.0))
 }
 
-#[derive(Clone, Copy)]
-struct Account<'a> {
-    pid: u32,
-    me: &'a Me,
-    block: Option<&'a str>,
-    has_site: bool,
-}
-
 fn script_id(what: &str, script: &StoreScript) -> ElementId {
     ElementId::Name(format!("store-{what}-{}", script.id).into())
 }
@@ -132,6 +124,7 @@ impl LoaderApp {
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |app, _: &ClickEvent, _, cx| {
             app.store_action(action());
+            cx.stop_propagation();
             cx.notify();
         })
     }
@@ -315,6 +308,7 @@ impl LoaderApp {
                         true,
                         cx.listener(|app, _: &ClickEvent, _, cx| {
                             app.store.removing = None;
+                            cx.stop_propagation();
                             cx.notify();
                         }),
                     ))
@@ -327,6 +321,7 @@ impl LoaderApp {
                             true,
                             cx.listener(move |app, _: &ClickEvent, _, cx| {
                                 app.store.removing = Some(id.clone());
+                                cx.stop_propagation();
                                 cx.notify();
                             }),
                         )
@@ -348,28 +343,115 @@ impl LoaderApp {
             .children(grant)
     }
 
-    fn render_store_buttons(
+    fn render_run_action(
         &self,
+        me: &Me,
         script: &StoreScript,
-        account: &Account,
-        layout: (Pixels, bool),
+        width: Pixels,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let (width, vertical) = layout;
-        let Account {
-            me,
-            block,
-            has_site,
-            ..
-        } = *account;
-        let blocked = block
-            .map(str::to_owned)
-            .or_else(|| script.blocked(me.microcredits, me.min_balance_minutes));
-        let add_funds = has_site && script.short_of_funds(me.microcredits, me.min_balance_minutes);
-        let website = has_site.then(|| {
+    ) -> Stateful<Div> {
+        let pid = self.selected_client().filter(|_| self.client_supported());
+        let block = match pid {
+            Some(pid) => self.run_block(self.free_client(pid)),
+            None => Some("Pick a client with the agent loaded in the topbar.".to_owned()),
+        };
+        let blocked = block.or_else(|| script.blocked(me.microcredits, me.min_balance_minutes));
+        let has_site = !self.api.config().site_url.is_empty();
+        if has_site && script.short_of_funds(me.microcredits, me.min_balance_minutes) {
+            let reason = script
+                .blocked(me.microcredits, me.min_balance_minutes)
+                .unwrap_or_default();
+            return widgets::icon_button(
+                script_id("add-funds", script),
+                crate::store::ICON_ADD_FUNDS,
+                "Add funds",
+                width,
+                true,
+                Self::act(|| Action::OpenSite("/credits".to_owned()), cx),
+            )
+            .tooltip(widgets::tooltip(reason));
+        }
+        let run = script.clone();
+        widgets::icon_button(
+            script_id("run", script),
+            ICON_START,
+            "Run",
+            width,
+            blocked.is_none(),
+            cx.listener(move |app, _: &ClickEvent, _, cx| {
+                if let Some(pid) = pid {
+                    app.store_action(Action::Run(Box::new(run.clone()), pid));
+                }
+                cx.notify();
+            }),
+        )
+        .when_some(blocked, |this, reason| {
+            this.tooltip(widgets::tooltip(reason))
+        })
+    }
+
+    pub(super) fn render_script_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(me) = self.auth.me().cloned() else {
+            return self.render_store_signed_out(cx);
+        };
+        let script = self
+            .open_script
+            .as_ref()
+            .and_then(|id| self.store.scripts.iter().find(|script| &script.id == id))
+            .cloned();
+        let Some(script) = script else {
+            let message = if self.store.loading {
+                "Loading the script\u{2026}"
+            } else {
+                "This script isn't in the store any more."
+            };
+            return widgets::weak(message).into_any_element();
+        };
+        self.fetch_script_content(&script.id);
+        let content = match self.store.contents.get(&script.id) {
+            Some(crate::store::Content::Loaded(text)) if !text.trim().is_empty() => {
+                Some(div().child(text.clone()))
+            }
+            Some(crate::store::Content::Failed(message)) => Some(error_label(message.clone())),
+            Some(crate::store::Content::Loading) => Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::ITEM_GAP)
+                    .child(Spinner::new())
+                    .child(widgets::weak("Loading the script's page\u{2026}")),
+            ),
+            _ => None,
+        };
+        let width = widgets::icon_button_width(
+            window,
+            &[
+                (ICON_BACK, "Back"),
+                (crate::store::ICON_WEBSITE, "Website"),
+                (ICON_QUEUE, "Queue"),
+                (ICON_START, "Run"),
+                (crate::store::ICON_ADD_FUNDS, "Add funds"),
+            ],
+        );
+        let back = widgets::icon_button(
+            "script-back",
+            ICON_BACK,
+            "Back",
+            width,
+            true,
+            cx.listener(|app, _: &ClickEvent, _, cx| {
+                app.go(Page::Store, None);
+                cx.notify();
+            }),
+        );
+        let website = (!self.api.config().site_url.is_empty()).then(|| {
             let path = format!("/scripts/{}", script.url);
             widgets::icon_button(
-                script_id("website", script),
+                script_id("page-website", &script),
                 crate::store::ICON_WEBSITE,
                 "Website",
                 width,
@@ -378,81 +460,104 @@ impl LoaderApp {
             )
             .tooltip(widgets::tooltip("Opens the script's page on the website."))
         });
-        let action = if add_funds {
-            let reason = script
-                .blocked(me.microcredits, me.min_balance_minutes)
-                .unwrap_or_default();
-            widgets::icon_button(
-                script_id("add-funds", script),
-                crate::store::ICON_ADD_FUNDS,
-                "Add funds",
-                width,
-                true,
-                Self::act(|| Action::OpenSite("/credits".to_owned()), cx),
-            )
-            .tooltip(widgets::tooltip(reason))
-        } else {
-            let (run, pid) = (script.clone(), account.pid);
-            widgets::icon_button(
-                script_id("run", script),
-                ICON_START,
-                "Run",
-                width,
-                blocked.is_none(),
-                Self::act(move || Action::Run(Box::new(run.clone()), pid), cx),
-            )
-            .when_some(blocked, |this, reason| {
-                this.tooltip(widgets::tooltip(reason))
-            })
+        let fact = |label: &'static str, value: String| {
+            div()
+                .flex()
+                .gap(theme::ITEM_GAP)
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(100.0))
+                        .text_color(theme::COMMENT)
+                        .child(label),
+                )
+                .child(div().min_w_0().child(value))
         };
-        widgets::button_group(vertical)
-            .children(website)
-            .child(action)
+        let categories = if script.categories.is_empty() {
+            "None".to_owned()
+        } else {
+            script.categories.join(", ")
+        };
+        let revision = script
+            .revision
+            .map_or("Not released".to_owned(), |revision| format!("#{revision}"));
+        let updated = script
+            .updated_at
+            .as_deref()
+            .and_then(|at| at.get(..10))
+            .unwrap_or("Unknown")
+            .to_owned();
+        let queueable = if script.queueable { "Yes" } else { "No" };
+        let access = if script.can_access {
+            "You can run it"
+        } else {
+            "You can't run it"
+        };
+        let facts = div()
+            .flex()
+            .flex_col()
+            .gap(theme::LINE_GAP)
+            .child(fact("Categories", categories))
+            .child(fact("Revision", revision))
+            .child(fact("Updated", updated))
+            .child(fact("Queueable", queueable.to_owned()))
+            .child(fact("Access", access.to_owned()));
+        let actions = widgets::button_group(false)
+            .child(widgets::icon_button(
+                script_id("page-queue", &script),
+                ICON_QUEUE,
+                "Queue",
+                width,
+                false,
+                |_, _, _| {},
+            ))
+            .child(self.render_run_action(&me, &script, width, cx));
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(theme::LINE_GAP)
+            .child(
+                div()
+                    .id("script-page")
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_between()
+                                    .gap(theme::ITEM_GAP)
+                                    .child(back)
+                                    .children(website),
+                            )
+                            .child(self.render_store_details(&script, cx))
+                            .children(content)
+                            .child(widgets::separator())
+                            .child(facts),
+                    )
+                    .overflow_y_scrollbar(),
+            )
+            .child(div().flex().justify_end().child(actions))
+            .into_any_element()
     }
 
-    fn render_store_card(
-        &self,
-        script: &StoreScript,
-        account: &Account,
-        full: Pixels,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let button_width = widgets::icon_button_width(
-            window,
-            &[
-                (crate::store::ICON_WEBSITE, "Website"),
-                (ICON_START, "Run"),
-                (crate::store::ICON_ADD_FUNDS, "Add funds"),
-            ],
-        );
-        let buttons = 1 + usize::from(account.has_site);
-        let placement = Placement::of(full - theme::ITEM_GAP, buttons, button_width);
-        let details = self.render_store_details(script, cx);
-        let group = self.render_store_buttons(
-            script,
-            account,
-            (button_width, placement == Placement::Stacked),
-            cx,
-        );
-        let card = widgets::card().flex().gap(theme::ITEM_GAP);
-        match placement {
-            Placement::Below => card
-                .flex_col()
-                .items_start()
-                .gap(theme::LINE_GAP)
-                .child(details.w_full())
-                .child(group),
-            _ => card
-                .items_end()
-                .child(details.flex_1().min_w_0())
-                .child(group),
-        }
+    fn render_script_entry(&self, script: &StoreScript, cx: &mut Context<Self>) -> Stateful<Div> {
+        widgets::card()
+            .id(script_id("entry", script))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::BG_HL))
+            .on_click(Self::show_script(script.id.clone(), cx))
+            .child(self.render_store_details(script, cx))
     }
 
     pub(super) fn render_store(
         &mut self,
-        pid: u32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -468,23 +573,13 @@ impl LoaderApp {
         ui.sync(&self.store, window, cx);
         let (search, code, cell) = (ui.search.clone(), ui.code.clone(), ui.width.clone());
         let width = cell.get();
-        let target = self.free_client(pid).cloned();
-        let block = self.run_block(target.as_ref());
         let Some(me) = self.auth.me().cloned() else {
             return div().into_any_element();
         };
-        let has_site = !self.api.config().site_url.is_empty();
-        let full = width - px(24.0);
-        let account = Account {
-            pid,
-            me: &me,
-            block: block.as_deref(),
-            has_site,
-        };
-        let cards: Vec<Div> = self
+        let cards: Vec<AnyElement> = self
             .store
             .visible()
-            .map(|script| self.render_store_card(script, &account, full, window, cx))
+            .map(|script| self.render_script_entry(script, cx).into_any_element())
             .collect();
         div()
             .relative()
@@ -534,6 +629,7 @@ pub(super) fn fake_script(title: &str, price: i64) -> StoreScript {
         stage: "stable".into(),
         price,
         revision: Some(3),
+        updated_at: Some("2026-11-28T01:32:12.123+00:00".into()),
         cover_url: None,
         can_access: true,
         author: "volcren".into(),
@@ -609,7 +705,7 @@ fn fake_scripts() -> Vec<StoreScript> {
 
 #[cfg(test)]
 fn populated(app: &mut LoaderApp) {
-    app.page = Page::Store(4242);
+    app.page = Page::Store;
     app.store.scripts = fake_scripts();
     app.store.loaded = true;
     app.targets = vec![fake_target(4242)];
@@ -619,9 +715,39 @@ fn populated(app: &mut LoaderApp) {
 pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
         ("store", populated),
-        ("store-client-busy", |app| {
+        ("script", |app| {
+            populated(app);
+            app.page = Page::Script;
+            app.open_script = Some("miner".into());
+            app.store.contents.insert(
+                "miner".into(),
+                crate::store::Content::Loaded(
+                    "Picks the closest free rock and banks when the inventory is full.\n\nSupports copper, tin, iron, coal and gold.".into(),
+                ),
+            );
+        }),
+        ("script-unsupported", |app| {
+            populated(app);
+            app.targets[0].client.loaded = None;
+            app.page = Page::Script;
+            app.open_script = Some("miner".into());
+            app.store
+                .contents
+                .insert("miner".into(), crate::store::Content::Loaded(String::new()));
+        }),
+        ("script-loading", |app| {
+            populated(app);
+            app.page = Page::Script;
+            app.open_script = Some("miner".into());
+            app.store
+                .contents
+                .insert("miner".into(), crate::store::Content::Loading);
+        }),
+        ("script-client-busy", |app| {
             populated(app);
             app.starting = Some(4242);
+            app.page = Page::Script;
+            app.open_script = Some("miner".into());
         }),
         ("store-tester-busy", |app| {
             populated(app);
@@ -646,13 +772,13 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.store.category = "mining".into();
         }),
         ("store-error", |app| {
-            app.page = Page::Store(4242);
+            app.page = Page::Store;
             app.targets = vec![fake_target(4242)];
             app.store.loaded = true;
             app.store.error = Some("Couldn't reach the server: connection refused".into());
         }),
         ("store-empty", |app| {
-            app.page = Page::Store(4242);
+            app.page = Page::Store;
             app.targets = vec![fake_target(4242)];
             app.store.loaded = true;
         }),

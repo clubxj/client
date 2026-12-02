@@ -203,7 +203,7 @@ impl LoaderApp {
                 self.reload_prompt = Some(ReloadPrompt {
                     disk,
                     restart: None,
-                    editor: Some(pid),
+                    run_on: Some(pid),
                 })
             }
             None => self.run_editor_on(pid, self.editor.file.clone()),
@@ -288,8 +288,12 @@ impl LoaderApp {
         self.editor.find.current = 0;
     }
 
-    fn render_run_button(&mut self, pid: u32, width: Pixels, cx: &mut Context<Self>) -> Div {
-        let block = self.run_block(self.free_client(pid));
+    fn render_run_button(&mut self, width: Pixels, cx: &mut Context<Self>) -> Div {
+        let pid = self.selected_client();
+        let block = match pid {
+            Some(pid) => self.run_block(self.free_client(pid)),
+            None => Some("No game client found.".to_owned()),
+        };
         let can_run = block.is_none() && !self.editor.file.text.trim().is_empty();
         widgets::button_group(false).child(
             widgets::icon_button(
@@ -299,7 +303,9 @@ impl LoaderApp {
                 width,
                 can_run,
                 cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.run_editor_file(pid);
+                    if let Some(pid) = pid {
+                        app.run_editor_file(pid);
+                    }
                     cx.notify();
                 }),
             )
@@ -470,11 +476,9 @@ impl LoaderApp {
 
     pub(super) fn render_editor(
         &mut self,
-        owner: Option<u32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.show_editor(owner);
         let parts = self.editor_parts(window, cx);
         if window
             .focused(cx)
@@ -494,29 +498,23 @@ impl LoaderApp {
             ],
         );
         let available = page_width(window);
-        let run_group = if owner.is_some() {
-            group_width(1, width)
-        } else {
-            px(0.0)
-        };
+        let run_group = group_width(1, width);
         let file_group = group_width(4, width);
         let stack_groups = run_group + theme::ITEM_GAP + GROUP_GAP + file_group > available;
         let stack_buttons = file_group > available;
-        let run_button = owner.map(|pid| self.render_run_button(pid, width, cx));
+        let run_button = self.render_run_button(width, cx);
         let file_buttons = self.render_file_buttons(width, stack_buttons, cx);
         let buttons = fit_row(!stack_groups)
             .flex_none()
             .when(stack_groups, |row| row.items_start())
-            .children(run_button)
-            .child(file_buttons.map(|group| match (owner, stack_groups) {
-                (None, _) => group,
-                (Some(_), true) => group.mt(GROUP_GAP),
-                (Some(_), false) => group.ml(GROUP_GAP),
+            .child(run_button)
+            .child(file_buttons.map(|group| {
+                if stack_groups {
+                    group.mt(GROUP_GAP)
+                } else {
+                    group.ml(GROUP_GAP)
+                }
             }));
-        let heading = match owner {
-            Some(pid) => format!("Client {pid}: editor"),
-            None => "Editor".to_owned(),
-        };
         let label = div()
             .id("editor-file")
             .flex_none()
@@ -539,7 +537,7 @@ impl LoaderApp {
             .capture_key_down(
                 cx.listener(|app, event: &KeyDownEvent, _, cx| app.editor_key(event, cx)),
             )
-            .child(widgets::heading(heading).flex_none())
+            .child(widgets::heading("Editor").flex_none())
             .child(buttons)
             .child(label)
             .children(find)
@@ -557,7 +555,7 @@ impl LoaderApp {
         let Some(ReloadPrompt {
             disk,
             restart,
-            editor,
+            run_on,
         }) = self.reload_prompt.take()
         else {
             return;
@@ -565,7 +563,6 @@ impl LoaderApp {
         let Some(reload) = choice else {
             return;
         };
-        self.show_editor(editor);
         let file = match restart {
             Some(id) => match self.run_by_id(id).and_then(|r| r.file.clone()) {
                 Some(file) => file,
@@ -582,7 +579,7 @@ impl LoaderApp {
             Some(id) => self.rerun_file(id, file),
             None => {
                 self.editor.file = file.clone();
-                if let Some(pid) = editor {
+                if let Some(pid) = run_on {
                     self.run_editor_on(pid, file);
                 }
             }
@@ -594,10 +591,7 @@ impl LoaderApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (restart, editor) = self
-            .reload_prompt
-            .as_ref()
-            .map(|prompt| (prompt.restart, prompt.editor))?;
+        let restart = self.reload_prompt.as_ref().map(|prompt| prompt.restart)?;
         let file = match restart {
             Some(id) => match self.run_by_id(id).and_then(|r| r.file.clone()) {
                 Some(file) => file,
@@ -606,14 +600,7 @@ impl LoaderApp {
                     return None;
                 }
             },
-            None if self.editor.owner == editor => self.editor.file.clone(),
-            None => match self.editors.get(&editor) {
-                Some(parked) => parked.file.clone(),
-                None => {
-                    self.reload_prompt = None;
-                    return None;
-                }
-            },
+            None => self.editor.file.clone(),
         };
         let name = file.name();
         let unsaved =
@@ -706,8 +693,7 @@ impl LoaderApp {
 #[cfg(test)]
 fn example(app: &mut LoaderApp) {
     super::clients::populated(app);
-    app.page = Page::Editor(Some(4120));
-    app.show_editor(Some(4120));
+    app.page = Page::Editor;
     app.editor.file = ScriptFile::default();
 }
 
@@ -715,8 +701,8 @@ fn example(app: &mut LoaderApp) {
 pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
         ("editor", example),
-        ("editor-global", |app| {
-            app.page = Page::Editor(None);
+        ("editor-no-client", |app| {
+            app.page = Page::Editor;
             app.editor.file = ScriptFile::default();
         }),
         ("editor-folded", |app| {
@@ -741,7 +727,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.reload_prompt = Some(ReloadPrompt {
                 disk: String::new(),
                 restart: None,
-                editor: Some(4120),
+                run_on: Some(4120),
             });
         }),
     ]

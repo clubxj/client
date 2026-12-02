@@ -67,6 +67,8 @@ pub struct StoreScript {
     #[serde(default)]
     pub revision: Option<i64>,
     #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
     pub cover_url: Option<String>,
     #[serde(default)]
     pub can_access: bool,
@@ -87,6 +89,12 @@ pub struct ScriptManifest {
     pub revision: i64,
     #[serde(default)]
     pub manifest: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct ScriptContent {
+    #[serde(default)]
+    pub content: String,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

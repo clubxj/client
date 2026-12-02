@@ -270,9 +270,42 @@ fn wrapped_row() -> Div {
         .gap_y(theme::LINE_GAP)
 }
 
-fn selectable(
+pub(super) fn icon_label(icon: &'static str, text: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(widgets::icon(icon))
+        .child(text.into())
+}
+
+pub(super) fn page_tabs(
+    id: &'static str,
+    tabs: impl IntoIterator<Item = (&'static str, &'static str, Option<Pick>, bool)>,
+    cx: &mut Context<LoaderApp>,
+) -> Div {
+    wrapped_row().children(
+        tabs.into_iter()
+            .enumerate()
+            .map(|(i, (icon, name, pick, selected))| {
+                let tab = selectable((id, i), icon_label(icon, name), selected);
+                match pick {
+                    Some((page, run)) => {
+                        tab.on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                            app.go(page, run);
+                            app.wake.wake();
+                            cx.notify();
+                        }))
+                    }
+                    None => tab.text_color(theme::COMMENT).cursor_default(),
+                }
+            }),
+    )
+}
+
+pub(super) fn selectable(
     id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     selected: bool,
 ) -> Stateful<Div> {
     div()
@@ -295,7 +328,7 @@ fn selectable(
                     .hover(|style| style.bg(theme::SEL).border_color(theme::BLUE))
             }
         })
-        .child(label.into())
+        .child(label)
 }
 
 fn caret(open: bool) -> Div {
@@ -568,22 +601,21 @@ impl LoaderApp {
     pub(super) fn render_development(
         &mut self,
         pid: u32,
+        tab: DevTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.show_dev(pid);
         let inputs = self.dev_inputs(window, cx);
         self.sync_dev_inputs(&inputs, window, cx);
-        let tabs = wrapped_row().children(DevTab::ALL.into_iter().map(|(tab, label)| {
-            selectable(("dev-tab", tab as usize), label, self.dev.tab == tab).on_click(cx.listener(
-                move |app, _: &ClickEvent, _, cx| {
-                    app.dev.tab = tab;
-                    app.wake.wake();
-                    cx.notify();
-                },
-            ))
-        }));
-        let body = match self.dev.tab {
+        match tab {
+            DevTab::EntityHider => div()
+                .id("dev-hider")
+                .flex()
+                .flex_col()
+                .child(self.render_client_hider(pid, cx))
+                .overflow_y_scrollbar()
+                .into_any_element(),
             DevTab::Tools => div()
                 .flex()
                 .flex_col()
@@ -594,24 +626,16 @@ impl LoaderApp {
             DevTab::Inspectors => self
                 .render_inspectors(&inputs, window, cx)
                 .into_any_element(),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_h_0()
-            .overflow_hidden()
-            .child(tabs.flex_none())
-            .child(widgets::separator().flex_none())
-            .child(
-                widgets::tab_content()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(body),
-            )
-            .into_any_element()
+        }
+    }
+
+    pub(super) fn render_development_tabs(&self, current: Pick, cx: &mut Context<Self>) -> Div {
+        page_tabs(
+            "dev-tab",
+            self.development_items()
+                .map(|(icon, name, pick)| (icon, name, pick, pick == Some(current))),
+            cx,
+        )
     }
 
     fn render_inspectors(
@@ -2073,7 +2097,7 @@ const PID: u32 = 4242;
 #[cfg(test)]
 fn inspector(app: &mut LoaderApp, tab: InspectorTab) {
     fake_client(app);
-    app.dev.tab = DevTab::Inspectors;
+    app.page = Page::Development(PID, DevTab::Inspectors);
     app.dev.inspector_tab = tab;
 }
 
@@ -2092,7 +2116,7 @@ fn fake_client(app: &mut LoaderApp) {
     .expect("a fake client target");
     app.targets = vec![target];
     app.dev.pid = Some(PID);
-    app.page = Page::Development(PID);
+    app.page = Page::Development(PID, DevTab::Tools);
 }
 
 #[cfg(test)]

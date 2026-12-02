@@ -249,94 +249,63 @@ impl LoaderApp {
 
     pub(super) fn render_settings(
         &mut self,
-        section: Option<SettingsSection>,
+        tab: SettingsTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let inputs = self.settings_inputs(window, cx);
-        let (body, dialogs) = match section {
-            None => {
-                let system = self.render_system_settings(&inputs, window, cx);
-                let interface = self.render_interface_settings(&inputs, window, cx);
-                let sections = self.render_settings_sections(window, cx);
+        let tabs = development::page_tabs(
+            "settings-tab",
+            SETTINGS_TABS.iter().map(|&(shown, icon, name)| {
+                let selected = std::mem::discriminant(&shown) == std::mem::discriminant(&tab);
+                (icon, name, Some((Page::Settings(shown), None)), selected)
+            }),
+            cx,
+        );
+        let (body, dialog) = match tab {
+            SettingsTab::System => (self.render_system_settings(&inputs, window, cx), None),
+            SettingsTab::Interface => (self.render_interface_settings(&inputs, window, cx), None),
+            SettingsTab::Transportation => (self.render_transport_settings(), None),
+            SettingsTab::Network(sub) => {
+                let (body, dialog) = self.render_network(sub, &inputs, window, cx);
+                let tabs = development::page_tabs(
+                    "network-tab",
+                    NETWORK_TABS.iter().map(|&(shown, icon, name)| {
+                        (
+                            icon,
+                            name,
+                            Some((Page::Settings(SettingsTab::Network(shown)), None)),
+                            shown == sub,
+                        )
+                    }),
+                    cx,
+                );
                 let body = div()
                     .flex()
                     .flex_col()
-                    .child(settings_block("System", system))
-                    .child(
-                        div()
-                            .mt(SECTION_GAP)
-                            .child(settings_block("Interface", interface)),
-                    )
-                    .child(
-                        div()
-                            .mt(SECTION_GAP)
-                            .child(settings_block("Advanced", sections)),
-                    );
-                (body, Vec::new())
-            }
-            Some(section) => {
-                let (body, dialogs) = match section {
-                    SettingsSection::Network => self.render_network_settings(&inputs, window, cx),
-                    SettingsSection::Transportation => {
-                        (self.render_transport_settings(), Vec::new())
-                    }
-                };
-                let page = div()
-                    .flex()
-                    .flex_col()
-                    .child(div().flex().child(self.render_settings_back(window, cx)))
-                    .child(div().mt(BACK_GAP).child(body));
-                (page, dialogs)
+                    .child(tabs)
+                    .child(widgets::separator())
+                    .child(widgets::tab_content().child(body));
+                (body, dialog)
             }
         };
         div()
-            .id("settings-page")
-            .size_full()
-            .overflow_y_scrollbar()
-            .child(div().flex().flex_col().pr(px(12.0)).child(body))
-            .children(dialogs)
-            .into_any_element()
-    }
-
-    fn render_settings_sections(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let labels: Vec<(&str, &str)> = SettingsSection::ALL
-            .iter()
-            .map(|section| (section.icon(), section.title()))
-            .collect();
-        let width = widgets::icon_button_width(window, &labels).max(SECTION_BUTTON_WIDTH);
-        let buttons = SettingsSection::ALL.into_iter().map(|section| {
-            widgets::icon_button(
-                ("settings-section", section as usize),
-                section.icon(),
-                section.title(),
-                width,
-                true,
-                cx.listener(move |app, _: &ClickEvent, _, cx| {
-                    app.go(Page::Settings(Some(section)), None);
-                    cx.notify();
-                }),
-            )
-        });
-        div()
             .flex()
             .flex_col()
-            .gap(theme::ITEM_GAP)
-            .children(buttons)
-    }
-
-    fn render_settings_back(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        widgets::icon_button(
-            "settings-back",
-            BACK_ICON,
-            "Back",
-            widgets::icon_button_width(window, &[(BACK_ICON, "Back")]),
-            true,
-            cx.listener(|app, _: &ClickEvent, _, cx| {
-                app.go(Page::Settings(None), None);
-                cx.notify();
-            }),
-        )
+            .size_full()
+            .min_h_0()
+            .child(tabs.flex_none())
+            .child(widgets::separator().flex_none())
+            .child(
+                div()
+                    .id("settings-page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(widgets::tab_content().pr(px(12.0)).child(body)),
+            )
+            .children(dialog)
+            .into_any_element()
     }
 
     fn render_interface_settings(
@@ -425,50 +394,48 @@ impl LoaderApp {
         settings_form(rows)
     }
 
-    fn render_network_settings(
+    fn render_network(
         &mut self,
+        tab: NetworkTab,
         inputs: &Inputs,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Div, Vec<AnyElement>) {
-        if let Some(text) = self.whitelist_page.draft_input().map(str::to_owned) {
-            sync_input(&inputs.whitelist, &text, window, cx);
-        }
-        for (field, input) in crate::proxies::Field::ALL.iter().zip(&inputs.proxy) {
-            if let Some(value) = self.proxies.draft_value(*field) {
-                sync_input(input, value, window, cx);
+    ) -> (Div, Option<AnyElement>) {
+        match tab {
+            NetworkTab::Http => {
+                if let Some(text) = self.whitelist_page.draft_input().map(str::to_owned) {
+                    sync_input(&inputs.whitelist, &text, window, cx);
+                }
+                let on_click = cx.entity().downgrade();
+                self.whitelist_page.render(
+                    &crate::script::read(&self.http_whitelist),
+                    &inputs.whitelist,
+                    window,
+                    std::rc::Rc::new(move |click, window, cx| {
+                        on_click
+                            .update(cx, |app, cx| app.whitelist_click(click, window, cx))
+                            .ok();
+                    }),
+                )
+            }
+            NetworkTab::Proxies => {
+                for (field, input) in crate::proxies::Field::ALL.iter().zip(&inputs.proxy) {
+                    if let Some(value) = self.proxies.draft_value(*field) {
+                        sync_input(input, value, window, cx);
+                    }
+                }
+                let on_click = cx.entity().downgrade();
+                self.proxies.render(
+                    &inputs.proxy,
+                    window,
+                    std::rc::Rc::new(move |click, window, cx| {
+                        on_click
+                            .update(cx, |app, cx| app.proxies_click(click, window, cx))
+                            .ok();
+                    }),
+                )
             }
         }
-        let on_whitelist = cx.entity().downgrade();
-        let (whitelist, whitelist_dialog) = self.whitelist_page.render(
-            &crate::script::read(&self.http_whitelist),
-            &inputs.whitelist,
-            window,
-            std::rc::Rc::new(move |click, window, cx| {
-                on_whitelist
-                    .update(cx, |app, cx| app.whitelist_click(click, window, cx))
-                    .ok();
-            }),
-        );
-        let on_proxies = cx.entity().downgrade();
-        let (proxies, proxy_dialog) = self.proxies.render(
-            &inputs.proxy,
-            window,
-            std::rc::Rc::new(move |click, window, cx| {
-                on_proxies
-                    .update(cx, |app, cx| app.proxies_click(click, window, cx))
-                    .ok();
-            }),
-        );
-        let body = div()
-            .flex()
-            .flex_col()
-            .child(whitelist)
-            .child(div().mt(SECTION_GAP).child(proxies));
-        (
-            body,
-            whitelist_dialog.into_iter().chain(proxy_dialog).collect(),
-        )
     }
 
     fn render_transport_settings(&mut self) -> Div {
@@ -526,37 +493,27 @@ impl LoaderApp {
     }
 }
 
-const SECTION_GAP: Pixels = px(44.0);
 const FIELD_GAP: Pixels = px(16.0);
-const SECTION_BUTTON_WIDTH: Pixels = px(200.0);
-const BACK_GAP: Pixels = px(20.0);
-const BACK_ICON: &str = "\u{f060}";
-const HEADING_GAP: Pixels = px(10.0);
 
-impl SettingsSection {
-    pub(super) const ALL: [Self; 2] = [Self::Network, Self::Transportation];
+pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
+    (SettingsTab::System, ICON_SYSTEM, "System"),
+    (SettingsTab::Interface, ICON_INTERFACE, "Interface"),
+    (
+        SettingsTab::Network(NetworkTab::Http),
+        ICON_NETWORK,
+        "Network",
+    ),
+    (
+        SettingsTab::Transportation,
+        ICON_TRANSPORTATION,
+        "Transportation",
+    ),
+];
 
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Network => "network",
-            Self::Transportation => "transportation",
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Network => "Network",
-            Self::Transportation => "Transportation",
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Network => "\u{f0ac}",
-            Self::Transportation => "\u{f277}",
-        }
-    }
-}
+pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 2] = [
+    (NetworkTab::Http, ICON_HTTP, "HTTP"),
+    (NetworkTab::Proxies, ICON_PROXIES, "Proxies"),
+];
 
 fn grid_cell() -> Div {
     div().flex().items_center().h(theme::INTERACT_HEIGHT)
@@ -574,15 +531,6 @@ fn label(text: &'static str, tooltip: Option<&'static str>) -> Div {
     )
 }
 
-fn settings_block(title: &'static str, body: Div) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(HEADING_GAP)
-        .child(widgets::heading(title))
-        .child(body)
-}
-
 fn settings_form(rows: Vec<(Div, Div)>) -> Div {
     div().flex().flex_col().gap(FIELD_GAP).children(
         rows.into_iter()
@@ -593,27 +541,35 @@ fn settings_form(rows: Vec<(Div, Div)>) -> Div {
 #[cfg(test)]
 pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
-        ("settings", |app| app.page = Page::Settings(None)),
-        ("settings-network", |app| {
-            app.page = Page::Settings(Some(SettingsSection::Network))
+        ("settings", |app| {
+            app.page = Page::Settings(SettingsTab::System)
+        }),
+        ("settings-interface", |app| {
+            app.page = Page::Settings(SettingsTab::Interface)
+        }),
+        ("network-http", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Http))
+        }),
+        ("network-proxies-empty", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Proxies))
         }),
         ("settings-transportation", |app| {
-            app.page = Page::Settings(Some(SettingsSection::Transportation))
+            app.page = Page::Settings(SettingsTab::Transportation)
         }),
-        ("settings-proxies", |app| {
-            app.page = Page::Settings(Some(SettingsSection::Network));
+        ("network-proxies", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Proxies));
             app.proxies = crate::proxies::Proxies::with(snapshot_proxies());
         }),
-        ("settings-proxy-dialog", |app| {
-            app.page = Page::Settings(Some(SettingsSection::Network));
+        ("network-proxy-dialog", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Proxies));
             app.proxies = crate::proxies::Proxies::with(snapshot_proxies());
             app.proxies.click(
                 crate::proxies::Click::Edit("Residential US".into()),
                 &|_| None,
             );
         }),
-        ("settings-whitelist", |app| {
-            app.page = Page::Settings(Some(SettingsSection::Network));
+        ("network-whitelist", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Http));
             let mut list = crate::script::write(&app.http_whitelist);
             list.add("api.example.com").unwrap();
             list.add("*.example.org").unwrap();
@@ -623,8 +579,8 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
                 &mut crate::script::write(&app.http_whitelist),
             );
         }),
-        ("settings-whitelist-dialog", |app| {
-            app.page = Page::Settings(Some(SettingsSection::Network));
+        ("network-whitelist-dialog", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Http));
             let mut list = crate::script::write(&app.http_whitelist);
             app.whitelist_page
                 .click(crate::whitelist::Click::Add, &mut list);

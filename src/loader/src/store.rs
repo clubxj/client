@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use gpui_kit::{Div, FontWeight, ParentElement, Pixels, Rgba, Styled, div, px};
+use gpui_kit::{Div, FontWeight, ParentElement, Rgba, Styled, div};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{
@@ -34,9 +34,16 @@ impl Confirmed {
     }
 }
 
+pub enum Content {
+    Loading,
+    Loaded(String),
+    Failed(String),
+}
+
 #[derive(Default)]
 pub struct Store {
     pub scripts: Vec<StoreScript>,
+    pub contents: std::collections::HashMap<String, Content>,
     pub loading: bool,
     pub loaded: bool,
     pub error: Option<String>,
@@ -55,33 +62,6 @@ pub enum Action {
     Redeem(String),
     RemoveGrant(Box<StoreScript>),
     OpenSite(String),
-}
-
-const MIN_DETAILS_WIDTH: Pixels = px(240.0);
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Placement {
-    Beside,
-    Stacked,
-    Below,
-}
-
-impl Placement {
-    pub fn of(room: Pixels, buttons: usize, button_width: Pixels) -> Self {
-        let row = group_width(buttons, button_width);
-        let column = group_width(1, button_width);
-        if room - row >= MIN_DETAILS_WIDTH {
-            Self::Beside
-        } else if buttons > 1 && room - column >= MIN_DETAILS_WIDTH {
-            Self::Stacked
-        } else {
-            Self::Below
-        }
-    }
-}
-
-pub fn group_width(buttons: usize, button_width: Pixels) -> Pixels {
-    (button_width + px(1.0)) * buttons as f32 + px(1.0)
 }
 
 pub const ICON_WEBSITE: &str = "\u{f0ac}";
@@ -198,6 +178,7 @@ mod tests {
             stage: "stable".into(),
             price,
             revision: Some(1),
+            updated_at: None,
             cover_url: None,
             can_access: true,
             author: "a".into(),
@@ -259,15 +240,6 @@ mod tests {
             price_texts(&script("a", 70_000, &[])),
             Some(("0.07\u{a0}CREDIT".into(), "0.001167\u{a0}CREDIT".into()))
         );
-    }
-
-    #[test]
-    fn card_buttons_move_under_the_details_as_the_card_narrows() {
-        let width = px(80.0);
-        assert_eq!(Placement::of(px(500.0), 2, width), Placement::Beside);
-        assert_eq!(Placement::of(px(330.0), 2, width), Placement::Stacked);
-        assert_eq!(Placement::of(px(330.0), 1, width), Placement::Beside);
-        assert_eq!(Placement::of(px(300.0), 2, width), Placement::Below);
     }
 
     #[test]
