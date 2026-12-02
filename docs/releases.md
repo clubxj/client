@@ -2,7 +2,7 @@
 
 ## What a push to `main` does
 
-`.github/workflows/release.yml`: `build` + `build-loader` -> `package` (Linux tar) + `msi` -> `sign` -> `publish` -> `release`. Pull requests run build, package and the MSI test only.
+`.github/workflows/release.yml`: `build` + `build-loader` -> `package` (Linux tar) + `msi` -> `sign` -> `publish` -> `release` -> `notify`. Pull requests run build, package and the MSI test only.
 
 - Version `YYYY.MM.DD-<7-char commit>` (commit's UTC date) and build = commit Unix time, identical in every job. Manifest `build` orders releases, so an older signed manifest is never offered.
 - The injector and the loader both build `sdk/luau` in ([sdk.md](sdk.md)), so a release's SDK is exactly the one in its commit.
@@ -10,6 +10,7 @@
 - The Windows loader is built on a `windows-latest` runner (`build-loader`, MSVC target, static CRT) because GPUI compiles its HLSL shaders with the Windows SDK's `fxc.exe`, and only when the build host is Windows. A release Windows loader therefore can't be built on Linux; agent and injector still cross-compile with MinGW in `build`.
 - MinGW comes from cached `.deb`s keyed on the runner's OS release and `MINGW_PACKAGES`, because the Ubuntu mirror sometimes serves them at under 100 kB/s and stalls the build for half an hour. Only the `-win32` variants are listed: the `gcc-mingw-w64-x86-64` metapackages also pull the unused `-posix` ones.
 - A failing `installer/test-msi.ps1` stops the release before signing.
+- `notify` posts the release to the client's post in the Discord forum only after `release` succeeds, listing the commits since the previous release's tag so commits whose build failed are still announced. It needs the `DISCORD_WEBHOOK_URL` secret: the forum webhook's URL with `?thread_id=<post id>`.
 
 ## luau-analyze
 
@@ -31,7 +32,7 @@ To bump: set `LUAU_VERSION` in `release.yml` to the new tag, then set `LUAU_UBUN
 
 ## Secrets and keys
 
-- `UPDATE_SIGNING_KEY` lives only on the `release-signing` Environment (should allow only `main`). `SUPABASE_SERVICE_KEY` is only in `publish`'s upload step. `release` uses only the job token. Keeping them apart means a leaked Supabase key can't ship code.
+- `UPDATE_SIGNING_KEY` lives only on the `release-signing` Environment (should allow only `main`). `SUPABASE_SERVICE_KEY` is only in `publish`'s upload step. `release` uses only the job token, and `notify` only `DISCORD_WEBHOOK_URL`. Keeping them apart means a leaked Supabase key can't ship code.
 - The loader trusts the two minisign keys in `PUBLIC_KEYS` (`src/loader/src/update.rs`); verification can't be disabled. The second ("next") private key stays offline.
 - Never put private keys in code, docs or `.env*`.
 

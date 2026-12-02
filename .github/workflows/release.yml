@@ -538,3 +538,72 @@ jobs:
                       exit 0
                   fi
                   gh release create "$VERSION" out/* --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+
+    notify:
+        name: post the release to Discord
+        needs: [publish, release]
+        if: github.event_name == 'push'
+        runs-on: ubuntu-latest
+        env:
+            VERSION: ${{ needs.publish.outputs.version }}
+            WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+            REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+            INSTALL_URL: https://volcren.com/install
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+
+            - name: Post
+              run: |
+                  set -euo pipefail
+                  if [ -z "$WEBHOOK" ]; then
+                      echo "::error::Set the DISCORD_WEBHOOK_URL secret to the webhook URL of the client's forum post, with ?thread_id=<post id>."
+                      exit 1
+                  fi
+
+                  previous="$(git describe --tags --abbrev=0 --match '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]-*' "$GITHUB_SHA^" 2>/dev/null || true)"
+                  if [ -n "$previous" ]; then
+                      range="$previous..$GITHUB_SHA"
+                  else
+                      range="$GITHUB_SHA^!"
+                  fi
+                  mapfile -t shas < <(git rev-list "$range")
+                  [ ${#shas[@]} -gt 0 ] || shas=("$GITHUB_SHA")
+                  shown=10
+
+                  lines=""
+                  for sha in "${shas[@]:0:$shown}"; do
+                      subject="$(git show -s --format=%s "$sha")"
+                      [ ${#subject} -le 120 ] || subject="${subject:0:117}..."
+                      people="$(git show -s --format='%an%n%(trailers:key=Co-authored-by,valueonly)' "$sha" \
+                          | sed -E 's/[[:space:]]*<[^>]*>//; /^[[:space:]]*$/d' | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g')"
+                      lines+="[\`${sha:0:7}\`]($REPO_URL/commit/$sha) $subject"$'\n'"by $people"$'\n\n'
+                  done
+                  extra=$(( ${#shas[@]} - shown ))
+                  [ $extra -le 0 ] || lines+="and $extra more"$'\n\n'
+                  links="[Install]($INSTALL_URL) · [Release]($REPO_URL/releases/tag/$VERSION)"
+                  [ -z "$previous" ] || links+=" · [Changes since $previous]($REPO_URL/compare/$previous...$VERSION)"
+                  lines+="$links"
+
+                  count=${#shas[@]}
+                  jq -n \
+                      --arg title "Client $VERSION" \
+                      --arg url "$INSTALL_URL" \
+                      --arg description "$lines" \
+                      --arg footer "main · ${GITHUB_SHA:0:7} · $count commit$([ "$count" -eq 1 ] || echo s)" \
+                      --arg timestamp "$(git show -s --format=%cI "$GITHUB_SHA")" \
+                      '{
+                          allowed_mentions: {parse: []},
+                          embeds: [{
+                              title: $title,
+                              url: $url,
+                              description: ($description | .[0:4000]),
+                              color: 5763719,
+                              footer: {text: $footer},
+                              timestamp: $timestamp
+                          }]
+                      }' > payload.json
+
+                  curl -sS --fail-with-body --retry 3 -H "Content-Type: application/json" \
+                      --data-binary @payload.json "$WEBHOOK" > /dev/null
