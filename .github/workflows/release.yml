@@ -549,6 +549,7 @@ jobs:
             WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
             REPO_URL: ${{ github.server_url }}/${{ github.repository }}
             INSTALL_URL: https://volcren.com/install
+            GH_TOKEN: ${{ github.token }}
         steps:
             - uses: actions/checkout@v4
               with:
@@ -570,39 +571,48 @@ jobs:
                   fi
                   mapfile -t shas < <(git rev-list "$range")
                   [ ${#shas[@]} -gt 0 ] || shas=("$GITHUB_SHA")
-                  shown=10
+                  shown=9
 
-                  lines=""
+                  commits='[]'
                   for sha in "${shas[@]:0:$shown}"; do
-                      subject="$(git show -s --format=%s "$sha")"
-                      [ ${#subject} -le 120 ] || subject="${subject:0:117}..."
-                      people="$(git show -s --format='%an%n%(trailers:key=Co-authored-by,valueonly)' "$sha" \
-                          | sed -E 's/[[:space:]]*<[^>]*>//; /^[[:space:]]*$/d' | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g')"
-                      lines+="[\`${sha:0:7}\`]($REPO_URL/commit/$sha) $subject"$'\n'"by $people"$'\n\n'
+                      people="$(gh api graphql -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -f oid="$sha" -f query='
+                          query($owner: String!, $name: String!, $oid: GitObjectID!) {
+                              repository(owner: $owner, name: $name) {
+                                  object(oid: $oid) { ... on Commit { authors(first: 10) { nodes { name user { avatarUrl url } } } } }
+                              }
+                          }' | jq -c '.data.repository.object.authors.nodes
+                              | map({name, icon_url: .user.avatarUrl, url: .user.url} | with_entries(select(.value != null)))
+                              | reduce .[] as $person ([]; if any(.[]; .name == $person.name) then . else . + [$person] end)')"
+                      commits="$(jq -nc --argjson commits "$commits" --argjson people "$people" \
+                          --arg sha "$sha" --arg subject "$(git show -s --format=%s "$sha")" --arg url "$REPO_URL/commit/$sha" \
+                          '$commits + [{sha: $sha, subject: $subject, url: $url, people: $people}]')"
                   done
+
+                  links=""
                   extra=$(( ${#shas[@]} - shown ))
-                  [ $extra -le 0 ] || lines+="and $extra more"$'\n\n'
-                  links="[Install]($INSTALL_URL) · [Release]($REPO_URL/releases/tag/$VERSION)"
+                  [ $extra -le 0 ] || links+="and $extra more"$'\n'
+                  links+="[Install]($INSTALL_URL) · [Release]($REPO_URL/releases/tag/$VERSION)"
                   [ -z "$previous" ] || links+=" · [Changes since $previous]($REPO_URL/compare/$previous...$VERSION)"
-                  lines+="$links"
 
                   count=${#shas[@]}
                   jq -n \
                       --arg title "Client $VERSION" \
                       --arg url "$INSTALL_URL" \
-                      --arg description "$lines" \
+                      --arg description "$links" \
                       --arg footer "main · ${GITHUB_SHA:0:7} · $count commit$([ "$count" -eq 1 ] || echo s)" \
                       --arg timestamp "$(git show -s --format=%cI "$GITHUB_SHA")" \
+                      --argjson commits "$commits" \
+                      --argjson color 5763719 \
                       '{
                           allowed_mentions: {parse: []},
-                          embeds: [{
-                              title: $title,
-                              url: $url,
-                              description: ($description | .[0:4000]),
-                              color: 5763719,
-                              footer: {text: $footer},
-                              timestamp: $timestamp
-                          }]
+                          embeds: (
+                              [{title: $title, url: $url, description: $description, color: $color, footer: {text: $footer}, timestamp: $timestamp}]
+                              + [$commits[] | {
+                                  color: $color,
+                                  author: .people[0],
+                                  description: "[`\(.sha[0:7])`](\(.url)) \(.subject)"
+                              } + (.people[1:] | if length == 0 then {} else {footer: ({text: (map(.name) | join(", "))} + (.[0] | {icon_url} | with_entries(select(.value != null))))} end)]
+                          )
                       }' > payload.json
 
                   curl -sS --fail-with-body --retry 3 -H "Content-Type: application/json" \
