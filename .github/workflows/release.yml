@@ -609,9 +609,9 @@ jobs:
                               [{title: $title, url: $url, description: $description, color: $color, footer: {text: $footer}, timestamp: $timestamp}]
                               + [$commits[] | {
                                   color: $color,
-                                  author: .people[0],
+                                  author: (.people[0] | .name = "Author: \(.name)"),
                                   description: "[`\(.sha[0:7])`](\(.url)) \(.subject)"
-                              } + (.people[1:] | if length == 0 then {} else {footer: ({text: (map(.name) | join(", "))} + (.[0] | {icon_url} | with_entries(select(.value != null))))} end)]
+                              } + (.people[1:] | if length == 0 then {} else {footer: ({text: "Co-Author\(if length > 1 then "s" else "" end): \(map(.name) | join(", "))"} + (.[0] | {icon_url} | with_entries(select(.value != null))))} end)]
                           )
                       }' > payload.json
 
