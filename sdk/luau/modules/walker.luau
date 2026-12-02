@@ -902,6 +902,7 @@ Walker.FLAG_NEAR = 2
 Walker.STUCK_CLICKS = 6
 Walker.CLICK_GRACE_MS = 300
 Walker.SETTLE_MS = 250
+Walker.FLAG_STALE_MS = 1800
 Walker.SETTLE_TILES = 2
 Walker.MINIMAP_TILES = 20
 
@@ -1024,6 +1025,14 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	local zoom = home_zoom()
 	local started = time()
 	local resume_at = 0
+
+	local function live_flag(): Tile?
+		local flag = Player.destination()
+		if flag and moved_ms and time() - math.max(moved_ms :: number, clicked_ms) >= Walker.FLAG_STALE_MS then
+			return nil
+		end
+		return flag
+	end
 
 	local function make_plan(drawn: NavTile): boolean
 		local began = time()
@@ -1247,7 +1256,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 					best, progress = d, i
 				end
 			end
-			local flag = Player.destination()
+			local flag = live_flag()
 			if best > Walker.OFF_PATH and flag == nil then
 				plan = nil
 			elseif action and action_loc then
@@ -1285,7 +1294,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 			local p: NavPlan = walking
 			local last = stretch_end(p)
 			camera_aim = if DebugDraw.on() then camera_target(p.tiles, progress + 1, last, here) else nil
-			local flag = Player.destination()
+			local flag = live_flag()
 			local flag_at: number? = nil
 			if flag then
 				local nearest = Walker.FLAG_NEAR + 1
