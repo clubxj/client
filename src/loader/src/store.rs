@@ -45,6 +45,7 @@ pub struct Store {
     pub scripts: Vec<StoreScript>,
     pub contents: std::collections::HashMap<String, Content>,
     pub loading: bool,
+    pub fetch: u64,
     pub loaded: bool,
     pub error: Option<String>,
     pub search: String,

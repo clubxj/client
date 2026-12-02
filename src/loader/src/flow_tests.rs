@@ -253,19 +253,6 @@ fn free_script() -> StoreScript {
 }
 
 #[test]
-fn signing_in_loads_the_account_and_the_scripts() {
-    let fake = Server::healthy().start();
-    let account = crate::account::load(&api(&fake)).expect("load");
-    assert_eq!(account.me.username, "tester");
-    assert_eq!(account.scripts.expect("scripts").len(), 2);
-    let paths: Vec<String> = fake.requests().iter().map(|r| r.path.clone()).collect();
-    assert!(
-        paths.iter().all(|path| !path.contains("community=true")),
-        "the first list is the default one: {paths:?}"
-    );
-}
-
-#[test]
 fn a_store_script_runs_from_start_to_end() {
     let fake = Server::healthy().start();
     let api = api(&fake);
@@ -616,7 +603,7 @@ fn the_list_carries_the_community_tag_and_the_filter_asks_for_it() {
     .start();
     let api = api(&fake);
 
-    let all = api.scripts("", "", false).unwrap();
+    let all = api.scripts(false).unwrap();
     assert_eq!(all.len(), 2);
     assert!(!all[0].community && !all[0].granted);
     assert!(all[1].community && all[1].granted);
@@ -627,7 +614,7 @@ fn the_list_carries_the_community_tag_and_the_filter_asks_for_it() {
         "the default list doesn't ask for the filter"
     );
 
-    let community = api.scripts("", "", true).unwrap();
+    let community = api.scripts(true).unwrap();
     assert_eq!(
         community
             .iter()
@@ -636,6 +623,14 @@ fn the_list_carries_the_community_tag_and_the_filter_asks_for_it() {
         ["Mine"]
     );
     assert_eq!(fake.count("GET", "/launcher/scripts?community=true"), 1);
+
+    let page = api.script_page(true, crate::api::SCRIPT_PAGE).unwrap();
+    assert_eq!(page.scripts.len(), 1);
+    assert!(!page.more, "a reply without more is the last page");
+    assert_eq!(
+        fake.count("GET", "/launcher/scripts?offset=20&limit=20&community=true"),
+        1
+    );
 }
 
 #[test]

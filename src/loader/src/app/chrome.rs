@@ -379,6 +379,11 @@ impl LoaderApp {
                 node
             })
             .collect();
+        if self.store.loading {
+            let mut loading = Node::inert("Loading…");
+            loading.dim = true;
+            scripts.children.push(loading);
+        }
         let mut nodes = vec![
             accounts,
             self.client_entry(),
@@ -1244,6 +1249,10 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
         ("signed-out", |app| app.auth = Auth::SignedOut),
         ("explorer", explorer),
+        ("explorer-loading", |app| {
+            explorer(app);
+            app.store.loading = true;
+        }),
         ("drawer", |app| {
             super::sessions::populated(app);
             app.page = Page::History;

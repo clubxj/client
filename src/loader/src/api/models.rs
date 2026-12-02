@@ -162,6 +162,8 @@ impl StoreScript {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct ScriptList {
     pub scripts: Vec<StoreScript>,
+    #[serde(default)]
+    pub more: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

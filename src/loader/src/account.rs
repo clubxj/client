@@ -1,18 +1,9 @@
-use std::{
-    panic,
-    sync::{Arc, atomic::AtomicBool},
-    thread,
-};
+use std::sync::{Arc, atomic::AtomicBool};
 
 use crate::api::{
-    Api, ApiError, Me, StoreScript,
+    Api, ApiError, Me,
     auth::{self, Pkce, TokenError},
 };
-
-pub struct Account {
-    pub me: Me,
-    pub scripts: Result<Vec<StoreScript>, ApiError>,
-}
 
 pub enum Auth {
     SignedOut,
@@ -37,18 +28,7 @@ impl Auth {
     }
 }
 
-pub fn load(api: &Api) -> Result<Account, ApiError> {
-    thread::scope(|scope| {
-        let scripts = scope.spawn(|| api.scripts("", "", false));
-        let me = api.me();
-        let scripts = scripts
-            .join()
-            .unwrap_or_else(|payload| panic::resume_unwind(payload));
-        me.map(|me| Account { me, scripts })
-    })
-}
-
-pub fn sign_in(api: &Api, cancel: &AtomicBool) -> Result<Account, String> {
+pub fn sign_in(api: &Api, cancel: &AtomicBool) -> Result<Me, String> {
     let missing = api.config().missing();
     if !missing.is_empty() {
         return Err(format!(
@@ -70,12 +50,12 @@ pub fn sign_in(api: &Api, cancel: &AtomicBool) -> Result<Account, String> {
             TokenError::Other(error) => error.to_string(),
         })?;
     api.set_tokens(tokens);
-    load(api).map_err(|e| e.to_string())
+    api.me().map_err(|e| e.to_string())
 }
 
-pub fn restore(api: &Api) -> Result<Option<Account>, ApiError> {
+pub fn restore(api: &Api) -> Result<Option<Me>, ApiError> {
     if !api.config().missing().is_empty() || !api.restore()? {
         return Ok(None);
     }
-    load(api).map(Some)
+    api.me().map(Some)
 }

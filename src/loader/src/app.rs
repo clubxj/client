@@ -154,10 +154,14 @@ enum Event {
         pid: u32,
         result: Result<Option<(i32, i32)>, String>,
     },
-    Restored(Result<Option<account::Account>, ApiError>),
-    SignedIn(Result<account::Account, String>),
+    Restored(Result<Option<Me>, ApiError>),
+    SignedIn(Result<Me, String>),
     Me(Result<Me, ApiError>),
-    Scripts(Result<Vec<StoreScript>, ApiError>),
+    Scripts {
+        fetch: u64,
+        offset: usize,
+        result: Result<crate::api::models::ScriptList, ApiError>,
+    },
     ScriptContent {
         id: String,
         result: Result<crate::api::models::ScriptContent, ApiError>,
@@ -1533,26 +1537,48 @@ impl LoaderApp {
         }
     }
 
-    fn signed_in(&mut self, account: account::Account) {
-        let me = account.me;
+    fn signed_in(&mut self, me: Me) {
         self.info(format!("Signed in as {}.", me.username));
         if me.api_version > API_VERSION {
             self.error("This launcher is too old for the server. Update it to run store scripts.");
         }
         self.auth = Auth::SignedIn(me);
-        self.scripts_loaded(account.scripts);
+        self.fetch_scripts();
     }
 
-    fn scripts_loaded(&mut self, result: Result<Vec<StoreScript>, ApiError>) {
-        self.store.loading = false;
+    fn scripts_loaded(
+        &mut self,
+        offset: usize,
+        result: Result<crate::api::models::ScriptList, ApiError>,
+    ) {
         match result {
-            Ok(scripts) => {
-                self.store.scripts = scripts;
-                self.store.contents.clear();
+            Ok(list) => {
+                if offset == 0 {
+                    self.store.scripts.clear();
+                    self.store.contents.clear();
+                }
+                for script in list.scripts {
+                    if self.store.scripts.iter().all(|known| known.id != script.id) {
+                        self.store.scripts.push(script);
+                    }
+                }
+                self.store
+                    .scripts
+                    .sort_by_cached_key(|script| (script.title.to_lowercase(), script.id.clone()));
                 self.store.loaded = true;
+                self.store.loading = list.more;
+                if list.more {
+                    self.fetch_script_page(offset + crate::api::SCRIPT_PAGE);
+                }
             }
-            Err(ApiError::SignedOut(why)) => self.sign_out(Some(why)),
-            Err(error) => self.store.error = Some(format!("Couldn't load the scripts: {error}")),
+            Err(ApiError::SignedOut(why)) => {
+                self.store.loading = false;
+                self.sign_out(Some(why));
+            }
+            Err(error) => {
+                self.store.loading = false;
+                self.store.error = Some(format!("Couldn't load the scripts: {error}"));
+            }
         }
     }
 
@@ -1611,8 +1637,17 @@ impl LoaderApp {
     fn fetch_scripts(&mut self) {
         self.store.loading = true;
         self.store.error = None;
-        let community = self.store.community;
-        self.api_job(move |api| Event::Scripts(api.scripts("", "", community)));
+        self.store.fetch += 1;
+        self.fetch_script_page(0);
+    }
+
+    fn fetch_script_page(&self, offset: usize) {
+        let (community, fetch) = (self.store.community, self.store.fetch);
+        self.api_job(move |api| Event::Scripts {
+            fetch,
+            offset,
+            result: api.script_page(community, offset),
+        });
     }
 
     fn run_block(&self, target: Option<&Target>) -> Option<String> {
@@ -3068,7 +3103,7 @@ impl LoaderApp {
                     }
                 }
                 Event::Restored(result) => match result {
-                    Ok(Some(account)) => self.signed_in(account),
+                    Ok(Some(me)) => self.signed_in(me),
                     Ok(None) => self.auth = Auth::SignedOut,
                     Err(error) => {
                         self.auth = Auth::SignedOut;
@@ -3080,7 +3115,7 @@ impl LoaderApp {
                     }
                 },
                 Event::SignedIn(result) => match result {
-                    Ok(account) => self.signed_in(account),
+                    Ok(me) => self.signed_in(me),
                     Err(error) => {
                         self.auth = Auth::SignedOut;
                         self.error(error);
@@ -3123,7 +3158,11 @@ impl LoaderApp {
                     }
                     Err(error) => self.error(format!("Couldn't refresh your account: {error}")),
                 },
-                Event::Scripts(result) => self.scripts_loaded(result),
+                Event::Scripts { fetch, offset, result } => {
+                    if fetch == self.store.fetch {
+                        self.scripts_loaded(offset, result);
+                    }
+                }
                 Event::ScriptContent { id, result } => self.script_content_loaded(id, result),
                 Event::Redeemed(result) => {
                     self.store.redeeming = false;

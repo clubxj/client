@@ -170,7 +170,7 @@ pub fn restart_quote(
         let quote = scope.spawn(|| api.quote(script_id));
         let me = api.me()?;
         let Some(script) = api
-            .scripts("", "", community && me.can_browse_community())?
+            .scripts(community && me.can_browse_community())?
             .into_iter()
             .find(|s| s.id == script_id)
         else {

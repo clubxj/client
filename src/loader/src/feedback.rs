@@ -231,6 +231,11 @@ pub fn snapshot(state: &GameState, containers: &[(i32, Vec<Item>)]) -> Value {
         Ok(Value::Object(map)) => map,
         _ => Map::new(),
     };
+    if let Some(skills) = map.get_mut("skills").and_then(Value::as_array_mut) {
+        for skill in skills.iter_mut().filter_map(Value::as_object_mut) {
+            skill.remove("xp");
+        }
+    }
     let items = |id: i32| {
         containers
             .iter()
@@ -949,11 +954,17 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_drops_the_names_and_adds_the_containers() {
+    fn snapshot_drops_the_names_and_xp_and_adds_the_containers() {
         let state = GameState {
             account_name: Some("zezima".into()),
             player_name: Some("Zezima".into()),
             run_energy: Some(57),
+            skills: Some(vec![decode::Skill {
+                name: "Attack".into(),
+                level: 70,
+                real_level: 72,
+                xp: 1_000_000,
+            }]),
             ..Default::default()
         };
         let containers = vec![
@@ -985,6 +996,10 @@ mod tests {
         assert!(value.get("account_name").is_none_or(Value::is_null));
         assert!(value.get("player_name").is_none_or(Value::is_null));
         assert_eq!(value["run_energy"], 57);
+        assert_eq!(
+            value["skills"],
+            json!([{ "name": "Attack", "level": 70, "real_level": 72 }])
+        );
         assert_eq!(
             value["inventory"],
             json!([{ "slot": 0, "id": 995, "quantity": 100 }])

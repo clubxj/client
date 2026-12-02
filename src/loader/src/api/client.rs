@@ -17,6 +17,7 @@ use super::{
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub const SCRIPT_PAGE: usize = 20;
 
 #[derive(Clone)]
 pub struct Api {
@@ -235,24 +236,23 @@ impl Api {
         self.get::<Me>("/launcher/me", &[])
     }
 
-    pub fn scripts(
-        &self,
-        search: &str,
-        category: &str,
-        community: bool,
-    ) -> Result<Vec<StoreScript>, ApiError> {
-        let mut query = Vec::new();
-        if !search.is_empty() {
-            query.push(("q", search));
-        }
-        if !category.is_empty() {
-            query.push(("category", category));
-        }
+    pub fn scripts(&self, community: bool) -> Result<Vec<StoreScript>, ApiError> {
+        let query: &[(&str, &str)] = if community {
+            &[("community", "true")]
+        } else {
+            &[]
+        };
+        self.get::<ScriptList>("/launcher/scripts", query)
+            .map(|list| list.scripts)
+    }
+
+    pub fn script_page(&self, community: bool, offset: usize) -> Result<ScriptList, ApiError> {
+        let (offset, limit) = (offset.to_string(), SCRIPT_PAGE.to_string());
+        let mut query = vec![("offset", offset.as_str()), ("limit", limit.as_str())];
         if community {
             query.push(("community", "true"));
         }
-        self.get::<ScriptList>("/launcher/scripts", &query)
-            .map(|list| list.scripts)
+        self.get("/launcher/scripts", &query)
     }
 
     pub fn redeem(&self, code: &str) -> Result<Redeemed, ApiError> {

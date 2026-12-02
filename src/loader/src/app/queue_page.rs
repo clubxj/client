@@ -35,9 +35,9 @@ fn check(
     proxied: Option<&(Target, Settings)>,
 ) -> Result<Box<Check>, ApiError> {
     let me = api.me()?;
-    let mut scripts = api.scripts("", "", false)?;
+    let mut scripts = api.scripts(false)?;
     if me.can_browse_community() && ids.iter().any(|id| scripts.iter().all(|s| &s.id != id)) {
-        scripts.extend(api.scripts("", "", true)?);
+        scripts.extend(api.scripts(true)?);
     }
     let mut manifests = HashMap::new();
     let mut quotes = HashMap::new();
