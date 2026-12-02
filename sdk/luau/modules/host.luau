@@ -24,6 +24,19 @@ export type Counter = {
 	percent_of: string?,
 }
 
+export type Notification =
+	{
+		kind: "drop",
+		item: string,
+		quantity: number,
+		value: number,
+		notable: boolean?,
+	}
+	| {
+		kind: "message",
+		text: string,
+	}
+
 export type PlannedBreak = {
 	remaining: number,
 	length: number,
@@ -1079,6 +1092,7 @@ return {
 	murmur2a = g.murmur2a :: (text: string, seed: number?) -> number,
 	biometrics_profile = g.biometrics_profile :: (name: string) -> { number },
 	report_counters = g.report_counters :: (counters: { Counter }) -> (),
+	report_notification = g.report_notification :: (notification: Notification) -> (),
 	report_warning = g.report_warning :: (text: string) -> (),
 	report_breaks = g.report_breaks :: (plan: BreakPlan) -> (),
 	report_exit = g.report_exit :: (status: "done" | "blocked", reason: string?) -> (),

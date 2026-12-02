@@ -290,6 +290,14 @@ impl Accounts {
             .to_owned())
     }
 
+    pub fn name_for(&self, hash: &str) -> Option<String> {
+        self.saved()
+            .ok()?
+            .iter()
+            .find(|entry| entry.hash == hash)
+            .map(|entry| entry.name.clone())
+    }
+
     pub fn version(&self) -> u64 {
         self.version
     }

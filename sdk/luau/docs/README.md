@@ -134,6 +134,7 @@
 - [Item](item.md)
 - [ItemData](item_data.md)
 - [Log](log.md)
+- [Notify](notify.md)
 - [StatsReport](stats_report.md)
 - [Ticks](ticks.md)
 

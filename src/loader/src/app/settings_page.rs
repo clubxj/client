@@ -1,6 +1,6 @@
 use super::*;
 
-use gpui_kit::component::Sizable;
+use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{Entity, Focusable};
@@ -66,6 +66,12 @@ impl PathField {
     }
 }
 
+const MIN_LEVEL_WIDTH: Pixels = px(90.0);
+const MIN_VALUE_WIDTH: Pixels = px(150.0);
+const MIN_VALUE_STEP: f64 = 10_000.0;
+const MIN_VALUE_MAX: f64 = 2_147_483_647.0;
+const LABEL_TOOLTIP: &str = "What identifies the account in each message. The account's real name is never sent: a saved account shows the name you gave it under accounts/, and any other account the start of its hash.";
+
 const LOG_LINES_TOOLTIP: &str = "How many lines each output tab keeps. A tab lays out all of its lines again whenever one is added, so more lines cost more CPU and memory.";
 const UI_FONT_TOOLTIP: &str = "The font of the pages, buttons and labels. The output, the editor, the terminal and the inspectors stay monospace.";
 
@@ -76,6 +82,9 @@ struct Inputs {
     log_lines: Entity<InputState>,
     whitelist: Entity<InputState>,
     proxy: [Entity<InputState>; 5],
+    webhook: Entity<InputState>,
+    min_level: Entity<InputState>,
+    min_value: Entity<InputState>,
 }
 
 impl Inputs {
@@ -183,12 +192,70 @@ impl LoaderApp {
             .detach();
             input
         });
+        let webhook = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("https://discord.com/api/webhooks/…")
+        });
+        webhook.update(cx, |state, cx| state.set_masked(true, window, cx));
+        cx.subscribe_in(
+            &webhook,
+            window,
+            |app, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    app.notifier.settings.url = input.read(cx).value().trim().to_owned();
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        let number = |step: f64,
+                      range: std::ops::RangeInclusive<f64>,
+                      set: fn(&mut crate::notifications::Settings, f64),
+                      window: &mut Window,
+                      cx: &mut Context<Self>| {
+            let (min, max) = (*range.start(), *range.end());
+            let input =
+                cx.new(|cx| InputState::new(window, cx).step(step).min(min).max(max));
+            cx.subscribe_in(
+                &input,
+                window,
+                move |app, input, event: &InputEvent, _, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    if let Ok(value) = input.read(cx).value().trim().parse::<f64>()
+                        && (min..=max).contains(&value)
+                    {
+                        set(&mut app.notifier.settings, value);
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+            input
+        };
+        let min_level = number(
+            1.0,
+            1.0..=99.0,
+            |settings, value| settings.min_level = value as i64,
+            window,
+            cx,
+        );
+        let min_value = number(
+            MIN_VALUE_STEP,
+            0.0..=MIN_VALUE_MAX,
+            |settings, value| settings.min_value = value as u64,
+            window,
+            cx,
+        );
         let inputs = Inputs {
             sdk_dir,
             helper,
             log_lines,
             whitelist,
             proxy,
+            webhook,
+            min_level,
+            min_value,
         };
         self.settings_page.inputs = Some(inputs.clone());
         inputs
@@ -435,7 +502,190 @@ impl LoaderApp {
                     }),
                 )
             }
+            NetworkTab::Webhook => (self.render_notifications(inputs, window, cx), None),
         }
+    }
+
+    fn render_notifications(
+        &mut self,
+        inputs: &Inputs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::notifications::Label;
+        use crate::ui::fields;
+        let unfocused = |input: &Entity<InputState>, window: &Window, cx: &App| {
+            !input.read(cx).focus_handle(cx).is_focused(window)
+        };
+        let settings = self.notifier.settings.clone();
+        if unfocused(&inputs.webhook, window, cx) {
+            sync_input(&inputs.webhook, &settings.url, window, cx);
+        }
+        if unfocused(&inputs.min_level, window, cx) {
+            sync_input(&inputs.min_level, &settings.min_level.to_string(), window, cx);
+        }
+        if unfocused(&inputs.min_value, window, cx) {
+            sync_input(&inputs.min_value, &settings.min_value.to_string(), window, cx);
+        }
+        let app = cx.entity().downgrade();
+        let change = move |edit: fn(&mut crate::notifications::Settings, bool)| {
+            let app = app.clone();
+            move |on: bool, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    edit(&mut app.notifier.settings, on);
+                    cx.notify();
+                })
+                .ok();
+            }
+        };
+        let url_problem = crate::notifications::check_url(&settings.url).err();
+        let testing = self.notifier.testing();
+        let can_test = !testing && url_problem.is_none() && !settings.url.is_empty();
+        let status = match &self.notifier.last {
+            Some(outcome) => match &outcome.result {
+                Ok(()) if outcome.test => Some(widgets::weak("The test message was sent.")),
+                Ok(()) => Some(widgets::weak("The last notification was sent.")),
+                Err(error) => Some(widgets::error(format!(
+                    "The last notification failed: {error}"
+                ))),
+            },
+            None => None,
+        };
+        let webhook = grid_cell()
+            .gap(theme::ITEM_GAP)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(FIELD_MIN)
+                    .max_w(FIELD_MAX)
+                    .child(Input::new(&inputs.webhook).small()),
+            )
+            .child(
+                widgets::button(
+                    "notifications-test",
+                    "Send test",
+                    can_test,
+                    cx.listener(|app, _: &ClickEvent, _, cx| {
+                        if let Err(error) = app.notifier.test() {
+                            app.error(error);
+                        }
+                        cx.notify();
+                    }),
+                ),
+            )
+            .when(testing, |this| this.child(Spinner::new().small()));
+        let app = cx.entity().downgrade();
+        let labels = Label::ALL
+            .into_iter()
+            .map(|label| {
+                let app = app.clone();
+                widgets::Choice::new(label.text(), label == settings.label, move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.notifier.settings.label = label;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            })
+            .collect();
+        let threshold = |checkbox: gpui_kit::component::checkbox::Checkbox,
+                         text: &'static str,
+                         input: &Entity<InputState>,
+                         width: Pixels,
+                         enabled: bool| {
+            grid_cell()
+                .gap(theme::ITEM_GAP)
+                .child(checkbox)
+                .child(div().pl(px(12.0)).child(widgets::weak(text)))
+                .child(
+                    div()
+                        .w(width)
+                        .child(NumberInput::new(input).small().disabled(!enabled)),
+                )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(FIELD_GAP)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::LINE_GAP)
+                    .child(widgets::heading("Notifications"))
+                    .child(widgets::weak(
+                        "Messages about your runs, sent by this loader to a webhook of yours, such as a Discord channel's. The URL stays on this computer, and scripts can't reach it.",
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(label("Webhook URL:", None))
+                    .child(webhook)
+                    .when_some(
+                        url_problem.filter(|_| !settings.url.is_empty()),
+                        |this, problem| this.child(widgets::error(problem)),
+                    )
+                    .children(status),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(label("Account in messages:", Some(LABEL_TOOLTIP)))
+                    .child(grid_cell().child(widgets::combo(
+                        "notifications-label",
+                        settings.label.text(),
+                        labels,
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(label("Send:", None))
+                    .child(threshold(
+                        fields::checkbox(
+                            "notify-level-ups",
+                            "Level ups",
+                            settings.level_ups,
+                            true,
+                            change(|s, on| s.level_ups = on),
+                        ),
+                        "from level",
+                        &inputs.min_level,
+                        MIN_LEVEL_WIDTH,
+                        settings.level_ups,
+                    ))
+                    .child(threshold(
+                        fields::checkbox(
+                            "notify-drops",
+                            "Drops scripts report",
+                            settings.drops,
+                            true,
+                            change(|s, on| s.drops = on),
+                        ),
+                        "worth at least",
+                        &inputs.min_value,
+                        MIN_VALUE_WIDTH,
+                        settings.drops,
+                    ))
+                    .child(grid_cell().child(fields::checkbox(
+                        "notify-run-ended",
+                        "Runs that finish, can't go on or fail",
+                        settings.run_ended,
+                        true,
+                        change(|s, on| s.run_ended = on),
+                    )))
+                    .child(grid_cell().child(fields::checkbox(
+                        "notify-messages",
+                        "Messages from scripts",
+                        settings.messages,
+                        true,
+                        change(|s, on| s.messages = on),
+                    ))),
+            )
     }
 
     fn render_transport_settings(&mut self) -> Div {
@@ -510,9 +760,10 @@ pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
     ),
 ];
 
-pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 2] = [
+pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 3] = [
     (NetworkTab::Http, ICON_HTTP, "HTTP"),
     (NetworkTab::Proxies, ICON_PROXIES, "Proxies"),
+    (NetworkTab::Webhook, ICON_WEBHOOK, "Webhook"),
 ];
 
 fn grid_cell() -> Div {
@@ -552,6 +803,12 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         }),
         ("network-proxies-empty", |app| {
             app.page = Page::Settings(SettingsTab::Network(NetworkTab::Proxies))
+        }),
+        ("network-webhook", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Webhook));
+            app.notifier.settings.url = "https://discord.com/api/webhooks/1/token".into();
+            app.notifier.settings.min_value = 100_000;
+            app.notifier.settings.messages = false;
         }),
         ("settings-transportation", |app| {
             app.page = Page::Settings(SettingsTab::Transportation)

@@ -530,6 +530,7 @@ impl LoaderApp {
         );
         run.info("The queue is logging the account out.");
         run.injector = injector;
+        run.notify = false;
         self.runs.push(run);
         Ok(id)
     }

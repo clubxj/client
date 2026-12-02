@@ -1824,6 +1824,19 @@ Host.report_counters({
 })
 ```
 
+## Host.report_notification
+
+Definition:
+```luau
+Host.report_notification: (notification: Notification) -> ()
+```
+Asks the loader to send a notification to the user's webhook. A `drop` is `{ item, quantity, value, notable? }`, with `value` the stack's total in coins; the user's minimum value filters it unless `notable` is true. A `message` is `{ text }`, 1 to 500 characters. The loader decides whether anything is sent: the user picks which kinds they get, and it sends at most 5 a minute per run. Use [Notify](notify.md).
+
+Example:
+```luau
+Host.report_notification({ kind = "drop", item = "Dragon bones", quantity = 1, value = 2500 })
+```
+
 ## Host.report_warning
 
 Definition:

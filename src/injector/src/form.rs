@@ -87,6 +87,91 @@ pub fn parse_counters(payload: &str) -> Option<Vec<Counter>> {
     serde_json::from_str(payload).ok()
 }
 
+pub const NOTIFY_PREFIX: &str = "\u{1e}NOTIFY ";
+pub const NOTIFY_ITEM_MAX: usize = 100;
+pub const NOTIFY_TEXT_MAX: usize = 500;
+const NOTIFY_NUMBER_MAX: f64 = 9_007_199_254_740_991.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Notification {
+    Drop {
+        item: String,
+        quantity: u64,
+        value: u64,
+        #[serde(default)]
+        notable: bool,
+    },
+    Message {
+        text: String,
+    },
+}
+
+impl Notification {
+    pub fn validated(self) -> Result<Self, String> {
+        let clean = |text: &str| -> String {
+            text.chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        match self {
+            Self::Drop {
+                item,
+                quantity,
+                value,
+                notable,
+            } => {
+                let item = clean(&item);
+                if item.is_empty() || item.chars().count() > NOTIFY_ITEM_MAX {
+                    return Err(format!(
+                        "a drop's item is 1 to {NOTIFY_ITEM_MAX} characters"
+                    ));
+                }
+                if quantity == 0 {
+                    return Err("a drop's quantity is at least 1".into());
+                }
+                Ok(Self::Drop {
+                    item,
+                    quantity,
+                    value,
+                    notable,
+                })
+            }
+            Self::Message { text } => {
+                let text = clean(&text);
+                if text.is_empty() || text.chars().count() > NOTIFY_TEXT_MAX {
+                    return Err(format!("a message is 1 to {NOTIFY_TEXT_MAX} characters"));
+                }
+                Ok(Self::Message { text })
+            }
+        }
+    }
+}
+
+pub fn notify_number(value: f64, what: &str) -> Result<u64, String> {
+    if value.is_finite() && (0.0..=NOTIFY_NUMBER_MAX).contains(&value) {
+        Ok(value.round() as u64)
+    } else {
+        Err(format!("{what} must be a finite number of 0 or more"))
+    }
+}
+
+pub fn notification_line(notification: &Notification) -> String {
+    format!(
+        "{NOTIFY_PREFIX}{}",
+        serde_json::to_string(notification).unwrap_or_default()
+    )
+}
+
+pub fn parse_notification(payload: &str) -> Option<Notification> {
+    serde_json::from_str::<Notification>(payload)
+        .ok()?
+        .validated()
+        .ok()
+}
+
 static UPDATE: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 
 pub fn push_update(values: Value) {
@@ -192,7 +277,9 @@ static PAUSE_ENDED: std::sync::Condvar = std::sync::Condvar::new();
 static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn pause_state() -> std::sync::MutexGuard<'static, Pause> {
-    PAUSE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    PAUSE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub fn set_paused(on: bool) {
@@ -222,7 +309,10 @@ pub fn hold_while_paused() {
 
 pub fn paused_for() -> std::time::Duration {
     let pause = pause_state();
-    pause.total + pause.since.map_or(std::time::Duration::ZERO, |since| since.elapsed())
+    pause.total
+        + pause
+            .since
+            .map_or(std::time::Duration::ZERO, |since| since.elapsed())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

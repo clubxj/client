@@ -365,7 +365,7 @@ fn pump(mut script: Script, run: &Run, api: &Api, mut session: AgentSession) {
                     }
                     (injector::form::ExitStatus::Blocked, None) => "exit: blocked".into(),
                 }),
-                ScriptEvent::Breaks(_) | ScriptEvent::Counters(_) => {}
+                ScriptEvent::Breaks(_) | ScriptEvent::Counters(_) | ScriptEvent::Notify(_) => {}
                 ScriptEvent::Finished { result, stopped } => {
                     run.finish(match (stopped, result) {
                         (true, _) => Status::Stopped,

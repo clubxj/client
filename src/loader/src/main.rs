@@ -24,6 +24,7 @@ mod layouts;
 mod log_view;
 mod logo;
 mod mcp;
+mod notifications;
 mod packet_defs;
 mod packets;
 mod paths;

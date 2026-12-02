@@ -301,6 +301,9 @@ struct Run {
     agent: bool,
     history: bool,
     injector: Option<crate::injectors::Pinned>,
+    account: Option<String>,
+    notices: crate::notifications::Allowance,
+    notify: bool,
 }
 
 impl Run {
@@ -340,12 +343,33 @@ impl Run {
             agent: false,
             history: true,
             injector: None,
+            account: None,
+            notices: Default::default(),
+            notify: true,
         }
     }
 
     fn is_running(&self) -> bool {
         self.script.as_ref().is_some_and(Script::is_running)
             || (self.agent && self.finished.is_none())
+    }
+
+    fn ending(&self) -> Option<crate::notifications::Ending> {
+        use crate::notifications::Ending;
+        let scrub = |text: &str| feedback::scrub(text, &self.names);
+        let reason = self
+            .exit
+            .as_ref()
+            .and_then(|exit| exit.reason.as_deref())
+            .map(scrub);
+        match (self.finished.as_ref()?, self.exit.as_ref().map(|exit| &exit.status)) {
+            ((_, true), _) => None,
+            ((Err(error), false), _) => Some(Ending::Failed(scrub(error))),
+            ((Ok(()), false), Some(injector::form::ExitStatus::Blocked)) => {
+                Some(Ending::Blocked(reason))
+            }
+            ((Ok(()), false), _) => Some(Ending::Finished(reason)),
+        }
     }
 
     fn end_agent_run(&mut self, result: Result<(), String>, stopped: bool) {
@@ -501,6 +525,7 @@ const ICON_INTERFACE: &str = "\u{f1fc}";
 const ICON_TRANSPORTATION: &str = "\u{f277}";
 const ICON_HTTP: &str = "\u{f0ac}";
 const ICON_PROXIES: &str = "\u{f0ec}";
+const ICON_WEBHOOK: &str = "\u{f0f3}";
 const ICON_STOP: &str = "\u{f04d}";
 const ICON_CANCEL: &str = "\u{f00d}";
 const ICON_RESTART: &str = "\u{f01e}";
@@ -620,6 +645,7 @@ enum SettingsTab {
 enum NetworkTab {
     Http,
     Proxies,
+    Webhook,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1290,6 +1316,7 @@ pub struct LoaderApp {
     accounts: Arc<RwLock<crate::accounts::Accounts>>,
     http_whitelist: Arc<RwLock<crate::whitelist::Whitelist>>,
     whitelist_page: crate::whitelist::Page,
+    notifier: crate::notifications::Notifier,
     settings_page: settings_page::Ui,
     confirmed: Confirmed,
     warning: Option<PendingStart>,
@@ -1424,6 +1451,12 @@ impl LoaderApp {
                 &config,
             ))),
             whitelist_page: Default::default(),
+            notifier: crate::notifications::Notifier::new(
+                storage
+                    .get(crate::notifications::STORAGE_KEY)
+                    .unwrap_or_default(),
+                wake.clone(),
+            ),
             settings_page: Default::default(),
             confirmed: storage.get(CONFIRMED_KEY).unwrap_or_default(),
             warning: None,
@@ -3312,6 +3345,7 @@ impl LoaderApp {
                     result,
                 } => self.house_read(index, hash, pid, result),
                 Event::XpState { run: id, result } => {
+                    let mut levels = Vec::new();
                     if let Some(run) = self.run_by_id_mut(id) {
                         run.xp_reading = false;
                         run.xp_next = Instant::now() + XP_READ_EVERY;
@@ -3322,15 +3356,31 @@ impl LoaderApp {
                                 }
                             }
                         }
+                        let account = result
+                            .as_ref()
+                            .ok()
+                            .and_then(|state| state.account_name.as_deref())
+                            .filter(|name| !name.trim().is_empty())
+                            .map(injector::bank_pin::hash_name);
                         let skills = result.ok().and_then(|state| state.skills).filter(|skills| skills.iter().any(|s| s.xp > 0));
                         if let Some(skills) = skills.filter(|_| run.is_running()) {
-                            let skills = skills
+                            let skills: Vec<_> = skills
                                 .into_iter()
                                 .map(|s| crate::xp::SkillXp { name: s.name, level: s.real_level as i64, xp: s.xp as i64 })
                                 .collect();
+                            let switched = account.is_some() && run.account.is_some() && account != run.account;
+                            if !switched {
+                                levels = run.xp.level_ups(&skills);
+                            }
+                            if account.is_some() {
+                                run.account = account;
+                            }
                             let elapsed = run.run_time();
                             run.xp.update(skills, elapsed);
                         }
+                    }
+                    if !levels.is_empty() {
+                        self.notify(id, crate::notifications::Event::LevelUps(levels));
                     }
                 }
                 Event::RecentSessions(result) => self
@@ -3585,6 +3635,7 @@ impl LoaderApp {
                     None => continue,
                 }
             };
+            let mut notices = Vec::new();
             for event in events {
                 let finished = matches!(event, ScriptEvent::Finished { .. });
                 let run = &mut self.runs[index];
@@ -3613,6 +3664,28 @@ impl LoaderApp {
                         let elapsed = run.run_time();
                         run.counters.update(counters, elapsed);
                     }
+                    ScriptEvent::Notify(notification) => {
+                        if run.notices.take(Instant::now()) {
+                            notices.push(
+                                match crate::notifications::Event::from_script(notification) {
+                                    crate::notifications::Event::Message(text) => {
+                                        crate::notifications::Event::Message(feedback::scrub(
+                                            &text, &run.names,
+                                        ))
+                                    }
+                                    event => event,
+                                },
+                            );
+                        } else {
+                            run.log.push_tone(
+                                Tone::Warning,
+                                format!(
+                                    "Notification dropped: a script sends at most {} a minute.",
+                                    crate::notifications::SCRIPT_LIMIT
+                                ),
+                            );
+                        }
+                    }
                     ScriptEvent::Breaks(plan) => {
                         let now = Instant::now();
                         run.last_breaks = Some((plan.clone(), now));
@@ -3623,6 +3696,9 @@ impl LoaderApp {
                     ScriptEvent::Finished {
                         result: Err(error), ..
                     } => run.error(format!("Script failed: {error}")),
+                }
+                if finished && let Some(ending) = self.runs[index].ending() {
+                    notices.push(crate::notifications::Event::RunEnded(ending));
                 }
                 if finished {
                     self.runs[index].ended = Some(Instant::now());
@@ -3635,6 +3711,32 @@ impl LoaderApp {
                     }
                 }
             }
+            let id = self.runs[index].id;
+            for event in notices {
+                self.notify(id, event);
+            }
+        }
+    }
+
+    fn notify(&mut self, id: u64, event: crate::notifications::Event) {
+        let Some(run) = self.run_by_id(id).filter(|run| !run.agent && run.notify) else {
+            return;
+        };
+        let hash = run.account.clone();
+        let saved_name = hash
+            .as_deref()
+            .and_then(|hash| crate::script::read(&self.accounts).name_for(hash));
+        let notice = crate::notifications::Notice {
+            event,
+            script: Some(run.title.clone()),
+            account: crate::notifications::account_label(
+                self.notifier.settings.label,
+                hash.as_deref(),
+                saved_name,
+            ),
+        };
+        if let Err(error) = self.notifier.send(notice) {
+            self.error(error);
         }
     }
 
@@ -4454,6 +4556,9 @@ impl LoaderApp {
         self.drive_xp();
         self.rescan_when_due();
         self.watch_agent_runs();
+        for failure in self.notifier.poll() {
+            self.error(failure);
+        }
         if self.last_save.elapsed() >= SAVE_EVERY {
             self.save();
         }
@@ -4496,6 +4601,7 @@ impl LoaderApp {
             HTTP_WHITELIST_KEY,
             &crate::script::read(&self.http_whitelist).user(),
         );
+        storage.set(crate::notifications::STORAGE_KEY, &self.notifier.settings);
         storage.flush();
     }
 

@@ -153,7 +153,7 @@ pub fn names_of(state: &GameState) -> Vec<String> {
         .collect()
 }
 
-fn scrub(text: &str, names: &[String]) -> String {
+pub fn scrub(text: &str, names: &[String]) -> String {
     let mut keys: Vec<Vec<char>> = names
         .iter()
         .map(|name| normal(name))

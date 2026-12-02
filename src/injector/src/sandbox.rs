@@ -29,14 +29,14 @@ use crate::bank_pin::enter as bank_pin_enter;
 use crate::{
     ItemWatcher, PacketWatcher, cache_files, cache_locs, chat_messages, client_cycle, connection,
     draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path, game_state, game_val_names,
-    ground_items, in_instance, item_container, item_names, item_params, item_placeholder, item_stackable, landmasses,
-    loc_model, loc_shown, locs, map_regions, menu, menu_click, menu_layout, menu_open, movement,
-    nav_plan, npc_actions, npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npcs,
-    player_hitsplats, player_model, player_overhead_text, player_plane, players, project_from,
-    projectiles, raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route,
-    selected_widget, send_input, send_input_with, server_tile, spot_anims, sub_interfaces, varbit,
-    varc, varp_value, varps, wait_watchers, widget, widget_children, widget_model, world_route,
-    world_select,
+    ground_items, in_instance, item_container, item_names, item_params, item_placeholder,
+    item_stackable, landmasses, loc_model, loc_shown, locs, map_regions, menu, menu_click,
+    menu_layout, menu_open, movement, nav_plan, npc_actions, npc_hitsplats, npc_model,
+    npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats, player_model,
+    player_overhead_text, player_plane, players, project_from, projectiles, raw_packet_layouts,
+    reach_route, reach_tiles, scene_collision, scene_route, selected_widget, send_input,
+    send_input_with, server_tile, spot_anims, sub_interfaces, varbit, varc, varp_value, varps,
+    wait_watchers, widget, widget_children, widget_model, world_route, world_select,
 };
 #[cfg(not(windows))]
 use offline::*;
@@ -1432,6 +1432,26 @@ pub fn run_with_modules(
             }))
         },
     )?;
+    s.printing("report_notification", &print, |_, note: mlua::Table| {
+        let invalid =
+            |why: String| mlua::Error::RuntimeError(format!("report_notification: {why}"));
+        let kind: String = note.get("kind")?;
+        let notification = match kind.as_str() {
+            "drop" => crate::form::Notification::Drop {
+                item: note.get("item")?,
+                quantity: crate::form::notify_number(note.get("quantity")?, "quantity")
+                    .map_err(invalid)?,
+                value: crate::form::notify_number(note.get("value")?, "value").map_err(invalid)?,
+                notable: note.get::<Option<bool>>("notable")?.unwrap_or(false),
+            },
+            "message" => crate::form::Notification::Message {
+                text: note.get("text")?,
+            },
+            _ => return Err(invalid("kind is \"drop\" or \"message\"".into())),
+        };
+        let notification = notification.validated().map_err(invalid)?;
+        Ok(crate::form::notification_line(&notification))
+    })?;
     s.printing("report_warning", &print, |_, text: mlua::LuaString| {
         let text = without_separators(&String::from_utf8_lossy(&text.as_bytes()));
         Ok(format!("{}{text}", crate::form::WARN_PREFIX))
@@ -2470,6 +2490,56 @@ mod tests {
         assert_eq!(exit.reason.as_deref(), Some("out of food"));
         assert!(run_lines("report_exit('done')").1.is_ok());
         assert!(run_lines("report_exit('failed')").1.is_err());
+    }
+
+    #[test]
+    fn report_notification_writes_a_notify_line() {
+        let parsed = |source: &str| {
+            let (lines, result) = run_lines(source);
+            result.map(|()| {
+                crate::form::parse_notification(
+                    lines[0].strip_prefix(crate::form::NOTIFY_PREFIX).unwrap(),
+                )
+                .unwrap()
+            })
+        };
+        assert_eq!(
+            parsed("report_notification({ kind = 'drop', item = ' Dragon\u{1e} bones ', quantity = 3, value = 7499.6, notable = true })")
+                .unwrap(),
+            crate::form::Notification::Drop {
+                item: "Dragon bones".into(),
+                quantity: 3,
+                value: 7500,
+                notable: true,
+            }
+        );
+        assert_eq!(
+            parsed("report_notification({ kind = 'message', text = 'Got a pet' })").unwrap(),
+            crate::form::Notification::Message {
+                text: "Got a pet".into()
+            }
+        );
+        assert!(
+            parsed(
+                "report_notification({ kind = 'drop', item = 'Coins', quantity = 0, value = 0 })"
+            )
+            .is_err()
+        );
+        assert!(
+            parsed(
+                "report_notification({ kind = 'drop', item = 'Coins', quantity = 1, value = -5 })"
+            )
+            .is_err()
+        );
+        assert!(
+            parsed("report_notification({ kind = 'drop', item = '', quantity = 1, value = 1 })")
+                .is_err()
+        );
+        assert!(
+            parsed("report_notification({ kind = 'message', text = string.rep('a', 501) })")
+                .is_err()
+        );
+        assert!(parsed("report_notification({ kind = 'level', text = 'x' })").is_err());
     }
 
     #[test]

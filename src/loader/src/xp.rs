@@ -34,6 +34,17 @@ impl XpTracker {
         self.first.is_empty()
     }
 
+    pub fn level_ups(&self, skills: &[SkillXp]) -> Vec<(String, i64)> {
+        skills
+            .iter()
+            .filter_map(|skill| {
+                let before = self.latest.iter().find(|before| before.name == skill.name)?;
+                (skill.level > before.level && skill.xp > before.xp)
+                    .then(|| (skill.name.clone(), skill.level))
+            })
+            .collect()
+    }
+
     pub fn update(&mut self, skills: Vec<SkillXp>, at: Duration) {
         for skill in &skills {
             if !self.first.iter().any(|first| first.name == skill.name) {
@@ -143,6 +154,21 @@ mod tests {
         );
         tracker = Default::default();
         assert!(tracker.is_empty());
+    }
+
+    #[test]
+    fn level_ups_need_a_level_and_xp_rise_since_the_last_read() {
+        let mut tracker = XpTracker::default();
+        assert!(tracker.level_ups(&[skill("Mining", 70, 737_627)]).is_empty());
+        tracker.update(
+            vec![skill("Mining", 69, 737_000), skill("Attack", 50, 100)],
+            Duration::ZERO,
+        );
+        assert_eq!(
+            tracker.level_ups(&[skill("Mining", 70, 737_627), skill("Attack", 50, 200)]),
+            vec![("Mining".to_owned(), 70)]
+        );
+        assert!(tracker.level_ups(&[skill("Mining", 70, 737_000)]).is_empty());
     }
 
     #[test]

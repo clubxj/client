@@ -23,6 +23,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `layouts.rs` | Equipment/inventory/prayer layouts, rules, picker |
 | `breaks.rs`, `xp.rs`, `counters.rs` | Break/sleep editors, run trackers |
 | `hider.rs` | Entity hider categories and the Entity hider tab's poll state |
+| `notifications.rs` | Webhook notifications (`settings/network/webhook/`): settings, filters, the Discord body and the sender thread |
 | `proxies.rs` | Saved proxies (`settings/network/proxies/`, sealed `proxies.bin`) and each client's chosen proxy |
 | `form.rs` | Form spec rendering |
 | `queue.rs`, `app/queue_page.rs` | Queue model and pure rules (when an entry ends, what follows an exit, break carry-over); Queue page, start checks and the per-client runner |
@@ -56,7 +57,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 - Discord via Supabase, PKCE; listener on `127.0.0.1:5217`, redirect URL `http://localhost:5217/`. Login times out after 5 min.
 - Keyring service `volcren-loader`: `refresh-token` (sign-in, shared with `loader mcp`, see [mcp.md](mcp.md)), `accounts-key` (32-byte AES-256-GCM key for `accounts.bin`, `proxies.bin` and run records). Never in `app.ron`.
-- `app.ron` (`storage.rs`) is the file eframe wrote, kept so installs keep their data: in the data dir of app id `Loader` (`~/.local/share/loader`, `%APPDATA%\Loader\data`), a RON map of RON-encoded values. Keys: `app` (`Settings`), `script`, `last_script`, `forms`, `queues`, `layouts`, `cursor`, `ui_font`, `community_confirmed`, `http_whitelist`. Keys it doesn't know (eframe's `egui`, `window`) are kept. Written every 30 s and on exit, through a temporary file and a rename.
+- `app.ron` (`storage.rs`) is the file eframe wrote, kept so installs keep their data: in the data dir of app id `Loader` (`~/.local/share/loader`, `%APPDATA%\Loader\data`), a RON map of RON-encoded values. Keys: `app` (`Settings`), `script`, `last_script`, `forms`, `queues`, `layouts`, `cursor`, `ui_font`, `community_confirmed`, `http_whitelist`, `notifications`. Keys it doesn't know (eframe's `egui`, `window`) are kept. Written every 30 s and on exit, through a temporary file and a rename.
 - `accounts.bin` (data dir) is `nonce || ciphertext || tag`. If it can't be opened (no keyring, wrong key) the page refuses to save so it isn't overwritten. Only `hash_name` of the account name is kept, normalised like the client (lowercase, spaces/hyphens to `_`).
 - `layouts`: if unreadable (written by a newer loader) it is copied to `layouts-unreadable-<unix>.ron` and never saved over. Two open loaders still overwrite each other's storage.
 - Endpoints compiled from `src/loader/config.json`; `API_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SITE_URL`, `PRICES_URL` env vars override at run time. No `.env`.
@@ -170,6 +171,14 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 - The development section's Entity hider tab shows the agent's applied mask, not what was asked: the loader reads it every 2 s while that tab is open (`hider::POLL_EVERY`), so a box the agent turned off because a script reached for a hidden thing turns off here too, with a log line. A read asked before the latest change is dropped, so a poll can't undo a click.
 - Nothing is saved: a new agent starts with nothing hidden. The boxes are greyed out unless this loader's own agent is loaded, since an older one speaks another protocol.
+
+## Webhook notifications
+
+- The loader posts to the user's webhook itself, from one `notifications` thread, so a slow or failing webhook never holds up the window or a run. At most 50 wait; past that one is dropped and logged. A 429 waits for Discord's `retry_after` (at most 60 s, 3 times); any other failure is logged and the message dropped.
+- The URL is kept in `app.ron` with the other settings and never passes through the whitelist: the whitelist governs script requests, and putting the webhook's host on it would let every script post to any webhook on that host. Scripts only reach the user's channel through `NOTIFY` lines (`Host.report_notification`), and the loader decides what is sent and where. The URL is never logged.
+- Only the window's own runs notify: not MCP runs, not the queue's log-out run, and not runs the user stopped. Level-ups come from the XP tracker's reads, so a run on an older pinned agent, whose reads fail, sends none. A read whose account hash differs from the run's last one sends none, so switching accounts can't look like a level-up.
+- Script notifications are capped at `SCRIPT_LIMIT` (5) per run per minute, before the user's filters. Messages, exit reasons and errors go through `feedback::scrub` with the run's names, and every text is escaped as Discord markdown with `allowed_mentions` empty, so nothing a script sends can ping or format.
+- The account label is the saved entry's name, else the first 12 characters of its hash, never the real name: the full hash would let anyone match it to a name.
 
 ## Proxies
 

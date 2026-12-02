@@ -110,6 +110,7 @@ pub enum ScriptEvent {
     Exit(injector::form::Exit),
     Breaks(injector::form::BreakPlan),
     Counters(Vec<injector::form::Counter>),
+    Notify(injector::form::Notification),
     Finished {
         result: Result<(), String>,
         stopped: bool,
@@ -514,6 +515,14 @@ impl Script {
                         }
                     };
                 }
+                if let Some(payload) = line.strip_prefix(injector::form::NOTIFY_PREFIX) {
+                    return match injector::form::parse_notification(payload) {
+                        Some(notification) => ScriptEvent::Notify(notification),
+                        None => ScriptEvent::Output(format!(
+                            "Bad notification from the script: {payload}"
+                        )),
+                    };
+                }
                 match line.strip_prefix(injector::form::EXIT_PREFIX) {
                     Some(payload) => match injector::form::parse_exit(payload) {
                         Some(exit) => ScriptEvent::Exit(exit),
@@ -629,6 +638,9 @@ mod tests {
                     ScriptEvent::Counters(counters) => {
                         lines.push(format!("counters {}", counters.len()))
                     }
+                    ScriptEvent::Notify(notification) => {
+                        lines.push(format!("notify {notification:?}"))
+                    }
                     ScriptEvent::Finished { result, stopped } => {
                         return (lines, Some((result, stopped)));
                     }
@@ -701,6 +713,21 @@ mod tests {
         assert_eq!(lines, ["a\t1\tnil\ttrue", "5"]);
         assert_eq!(end, Some((Ok(()), false)));
         assert!(!script.is_running());
+    }
+
+    #[test]
+    fn report_notification_arrives_as_a_notification_not_output() {
+        let mut script = start(
+            "report_notification({ kind = 'message', text = 'Got a pet' })\nprint('after')",
+        );
+        let (lines, _) = wait(&mut script, Duration::from_secs(5));
+        assert_eq!(
+            lines,
+            [
+                "notify Message { text: \"Got a pet\" }".to_owned(),
+                "after".to_owned()
+            ]
+        );
     }
 
     #[test]
