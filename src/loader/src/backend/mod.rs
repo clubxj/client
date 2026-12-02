@@ -62,12 +62,17 @@ fn detect(exe_dir: &Path, name: &str) -> String {
     } else {
         let cross = exe_dir.join("../x86_64-pc-windows-gnu");
         let profile = exe_dir.file_name().map(PathBuf::from).unwrap_or_default();
-        [profile.as_path(), Path::new("fast"), Path::new("release"), Path::new("debug")]
-            .iter()
-            .map(|dir| cross.join(dir).join(name))
-            .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
-            .max_by_key(|(modified, _)| *modified)
-            .map(|(_, path)| path)
+        [
+            profile.as_path(),
+            Path::new("fast"),
+            Path::new("release"),
+            Path::new("debug"),
+        ]
+        .iter()
+        .map(|dir| cross.join(dir).join(name))
+        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
     };
     found
         .and_then(|p| p.canonicalize().ok())

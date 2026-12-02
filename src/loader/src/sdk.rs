@@ -59,7 +59,10 @@ fn unpack(root: &Path) -> Result<PathBuf, String> {
     if let Err(error) = unpacked {
         let _ = fs::remove_dir_all(&staging);
         if !dir.join(COMPLETE).is_file() {
-            return Err(format!("Couldn't unpack the SDK into {}: {error}", dir.display()));
+            return Err(format!(
+                "Couldn't unpack the SDK into {}: {error}",
+                dir.display()
+            ));
         }
     }
     prune(root);
@@ -107,7 +110,8 @@ mod tests {
 
     #[test]
     fn a_custom_folder_needs_modules() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-scratch/sdk-custom");
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-scratch/sdk-custom");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let settings = |dir: &Path| Settings {

@@ -75,7 +75,11 @@ fn sdk_files(root: &Path, path: &Path, found: &mut Vec<PathBuf>) {
             sdk_files(root, &entry, found);
         }
     } else if path.is_file() {
-        found.push(path.strip_prefix(root).expect("inside the SDK").to_path_buf());
+        found.push(
+            path.strip_prefix(root)
+                .expect("inside the SDK")
+                .to_path_buf(),
+        );
     }
 }
 

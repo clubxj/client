@@ -4,8 +4,8 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AnchoredPositionMode, AnyElement, App, Div, Entity, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, Size, StatefulInteractiveElement, Styled, Window, anchored,
-    deferred, div, point, prelude::FluentBuilder, px,
+    KeyDownEvent, ParentElement, Pixels, Size, StatefulInteractiveElement, Styled, Window,
+    anchored, deferred, div, point, prelude::FluentBuilder, px,
 };
 use injector::http;
 
@@ -276,11 +276,7 @@ impl Page {
 }
 
 fn actions_cell() -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .justify_end()
-        .w(ACTIONS_WIDTH)
+    div().flex().flex_none().justify_end().w(ACTIONS_WIDTH)
 }
 
 fn render_dialog(
@@ -305,19 +301,27 @@ fn render_dialog(
         .child(widgets::separator())
         .child("A host or URL scripts may send requests to. Use *.example.com for every subdomain.")
         .child(Input::new(input).small().w(INPUT_WIDTH))
-        .when_some(draft.error.clone(), |this, error| this.child(widgets::error(error)))
+        .when_some(draft.error.clone(), |this, error| {
+            this.child(widgets::error(error))
+        })
         .child(
             div()
                 .pt(px(6.0))
                 .flex()
                 .justify_end()
                 .gap(theme::ITEM_GAP)
-                .child(widgets::button("whitelist-cancel", "Cancel", true, move |_, window, cx| {
-                    cancel(Click::Cancel, window, cx)
-                }))
-                .child(widgets::button("whitelist-save", "Save", true, move |_, window, cx| {
-                    save(Click::Save, window, cx)
-                })),
+                .child(widgets::button(
+                    "whitelist-cancel",
+                    "Cancel",
+                    true,
+                    move |_, window, cx| cancel(Click::Cancel, window, cx),
+                ))
+                .child(widgets::button(
+                    "whitelist-save",
+                    "Save",
+                    true,
+                    move |_, window, cx| save(Click::Save, window, cx),
+                )),
         );
     deferred(
         anchored()
@@ -454,7 +458,11 @@ mod tests {
         page.click(Click::Add, &mut list);
         page.set_draft_input("not a host".into());
         page.click(Click::Save, &mut list);
-        assert!(page.draft.as_ref().is_some_and(|draft| draft.error.is_some()));
+        assert!(
+            page.draft
+                .as_ref()
+                .is_some_and(|draft| draft.error.is_some())
+        );
         page.set_draft_input("example.com".into());
         page.click(Click::Save, &mut list);
         assert!(page.draft.is_none());

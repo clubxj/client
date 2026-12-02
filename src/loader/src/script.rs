@@ -929,8 +929,9 @@ mod tests {
 
     #[test]
     fn pause_holds_a_jit_compiled_busy_loop_and_freezes_its_clock() {
-        let mut script =
-            start("local x = 0 while true do x += 1 if x % 1000000 == 0 then print(time()) end end");
+        let mut script = start(
+            "local x = 0 while true do x += 1 if x % 1000000 == 0 then print(time()) end end",
+        );
         let first = next_time(&mut script);
         script.set_paused(true).unwrap();
         thread::sleep(Duration::from_millis(100));
@@ -939,7 +940,10 @@ mod tests {
         assert!(printed_times(&mut script).is_empty(), "ran while paused");
         script.set_paused(false).unwrap();
         let next = next_time(&mut script);
-        assert!(next - last < 300.0, "clock ran while paused: {last} -> {next}");
+        assert!(
+            next - last < 300.0,
+            "clock ran while paused: {last} -> {next}"
+        );
         script.stop();
         let (_, end) = wait(&mut script, Duration::from_secs(3));
         assert_eq!(end.map(|(_, stopped)| stopped), Some(true));

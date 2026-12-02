@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, TextRun,
-    Window, div, font, prelude::FluentBuilder, px,
+    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, TextRun, Window, div, font,
+    prelude::FluentBuilder, px,
 };
 
 use super::theme;
@@ -145,7 +145,6 @@ impl Slide {
             self.since = Instant::now();
         }
     }
-
 
     fn value_at(&self, now: Instant) -> f32 {
         let t = (now.duration_since(self.since).as_secs_f32() / self.length.as_secs_f32()).min(1.0);
@@ -301,7 +300,6 @@ pub fn credits(text: impl Into<SharedString>, suffix: &str, weak: bool) -> Div {
         })
 }
 
-
 pub fn heading(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(theme::HEADING)
@@ -342,11 +340,9 @@ pub fn warning(text: impl Into<SharedString>) -> Div {
     div().text_color(theme::YELLOW).child(text.into())
 }
 
-
 pub fn separator() -> Div {
     div().h(px(1.0)).my(theme::LINE_GAP).bg(theme::BORDER)
 }
-
 
 pub fn mono_font() -> gpui_kit::Font {
     font(theme::MONO)

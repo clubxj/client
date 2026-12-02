@@ -138,9 +138,15 @@ mod tests {
     fn answers_report_the_boxes_that_turned_off() {
         let mut hiders = Hiders::default();
         let set = hiders.change();
-        assert_eq!(hiders.answered(7, set, false, Some(hide::NPCS | hide::WALLS)), 0);
+        assert_eq!(
+            hiders.answered(7, set, false, Some(hide::NPCS | hide::WALLS)),
+            0
+        );
         let polled = hiders.poll(Instant::now());
-        assert_eq!(hiders.answered(7, polled, true, Some(hide::WALLS)), hide::NPCS);
+        assert_eq!(
+            hiders.answered(7, polled, true, Some(hide::WALLS)),
+            hide::NPCS
+        );
         assert_eq!(labels(hide::NPCS), ["NPCs"]);
         assert_eq!(hiders.answered(7, polled, true, None), 0);
         assert_eq!(hiders.mask(7), None);
@@ -154,7 +160,10 @@ mod tests {
         assert_eq!(hiders.answered(7, set, false, Some(hide::NPCS)), 0);
         assert_eq!(hiders.answered(7, polled, true, Some(0)), 0);
         assert_eq!(hiders.mask(7), Some(hide::NPCS));
-        assert_eq!(hiders.due(Instant::now() + POLL_EVERY), Some(Duration::ZERO));
+        assert_eq!(
+            hiders.due(Instant::now() + POLL_EVERY),
+            Some(Duration::ZERO)
+        );
     }
 
     #[test]

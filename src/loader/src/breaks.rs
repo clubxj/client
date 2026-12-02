@@ -6,8 +6,7 @@ use std::rc::Rc;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{
     App, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div,
-    prelude::FluentBuilder, px,
+    Window, div, prelude::FluentBuilder, px,
 };
 use injector::antiban::{Break, Config, Sleep};
 use injector::form::BreakPlan;
@@ -234,17 +233,30 @@ pub fn header() -> Div {
 fn section_bar(ui: &Ui, enabled: bool, what: &str, field: fn(&mut Config) -> &mut bool) -> Div {
     let change = ui.with.clone();
     div().mb(px(4.0)).child(
-        fields::checkbox(("section-enabled", what.len()), "Enabled", enabled, true, move |on, cx| {
-            change(cx, &mut |config| *field(config) = on)
-        })
+        fields::checkbox(
+            ("section-enabled", what.len()),
+            "Enabled",
+            enabled,
+            true,
+            move |on, cx| change(cx, &mut |config| *field(config) = on),
+        )
         .tooltip(format!("Off means no {what} are taken")),
     )
 }
 
-fn reset_button(ui: &Ui, what: &'static str, enabled: bool, reset: fn(&mut Config)) -> impl IntoElement {
+fn reset_button(
+    ui: &Ui,
+    what: &'static str,
+    enabled: bool,
+    reset: fn(&mut Config),
+) -> impl IntoElement {
     let reset = ui.change(reset);
-    widgets::button(("reset", what.len()), "Reset", enabled, move |_, _, cx| reset(cx))
-        .tooltip(widgets::tooltip(format!("Put the {what} back to the defaults")))
+    widgets::button(("reset", what.len()), "Reset", enabled, move |_, _, cx| {
+        reset(cx)
+    })
+    .tooltip(widgets::tooltip(format!(
+        "Put the {what} back to the defaults"
+    )))
 }
 
 fn break_field(config: &mut Config, row: usize, column: usize) -> Option<&mut f64> {
@@ -290,10 +302,11 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
     let bar = section_bar(ui, enabled, "breaks", |config| &mut config.breaks_enabled);
     ui.numbers
         .retain(|&(row, _), _| row == SLEEP_ROW || row < config.breaks.len());
-    let head = ["Every", "Length", "Randomness", "Log out"].into_iter().fold(
-        div().flex().h(ROW_HEIGHT).items_center(),
-        |head, label| head.child(cell(widgets::strong(label))),
-    );
+    let head = ["Every", "Length", "Randomness", "Log out"]
+        .into_iter()
+        .fold(div().flex().h(ROW_HEIGHT).items_center(), |head, label| {
+            head.child(cell(widgets::strong(label)))
+        });
     let mut body = div().flex().flex_col();
     for (i, b) in config.breaks.iter().enumerate() {
         let remove = ui.change(move |config| {
@@ -306,17 +319,58 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
             .h(ROW_HEIGHT)
             .items_center()
             .when(i % 2 == 1, |this| this.bg(theme::BG_FLOAT))
-            .child(cell(number(ui, (i, 0), b.interval, INTERVAL, enabled, move |config| break_field(config, i, 0), window, cx)))
-            .child(cell(number(ui, (i, 1), b.length, LENGTH, enabled, move |config| break_field(config, i, 1), window, cx)))
-            .child(cell(auto_number(ui, (i, 2), b.randomness, 0.33, PERCENT, enabled, break_randomness, window, cx)))
-            .child(cell(auto_number(ui, (i, 3), b.logout_chance, 0.05, PERCENT, enabled, break_logout, window, cx)))
+            .child(cell(number(
+                ui,
+                (i, 0),
+                b.interval,
+                INTERVAL,
+                enabled,
+                move |config| break_field(config, i, 0),
+                window,
+                cx,
+            )))
+            .child(cell(number(
+                ui,
+                (i, 1),
+                b.length,
+                LENGTH,
+                enabled,
+                move |config| break_field(config, i, 1),
+                window,
+                cx,
+            )))
+            .child(cell(auto_number(
+                ui,
+                (i, 2),
+                b.randomness,
+                0.33,
+                PERCENT,
+                enabled,
+                break_randomness,
+                window,
+                cx,
+            )))
+            .child(cell(auto_number(
+                ui,
+                (i, 3),
+                b.logout_chance,
+                0.05,
+                PERCENT,
+                enabled,
+                break_logout,
+                window,
+                cx,
+            )))
             .child(
-                div().w(px(ACTIONS_WIDTH)).flex_none().child(widgets::button(
-                    ("remove-break", i),
-                    "Remove",
-                    enabled,
-                    move |_, _, cx| remove(cx),
-                )),
+                div()
+                    .w(px(ACTIONS_WIDTH))
+                    .flex_none()
+                    .child(widgets::button(
+                        ("remove-break", i),
+                        "Remove",
+                        enabled,
+                        move |_, _, cx| remove(cx),
+                    )),
             );
         body = body.child(row);
     }
@@ -347,7 +401,12 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(widgets::button("add-break", "Add break", enabled, move |_, _, cx| add(cx)))
+                .child(widgets::button(
+                    "add-break",
+                    "Add break",
+                    enabled,
+                    move |_, _, cx| add(cx),
+                ))
                 .child(reset_button(ui, "breaks", enabled, |config| {
                     config.breaks = Config::default().breaks
                 })),
@@ -395,16 +454,28 @@ pub fn sleeps_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
             )
     });
     let with = ui.with.clone();
-    let auto_time = fields::checkbox("sleep-auto-time", "Auto", time.is_none(), enabled, move |auto, cx| {
-        with(cx, &mut |config| {
-            if let Some(sleep) = config.sleeps.first_mut() {
-                sleep.time = if auto { None } else { Some("23:00".into()) };
-            }
-        });
-    })
+    let auto_time = fields::checkbox(
+        "sleep-auto-time",
+        "Auto",
+        time.is_none(),
+        enabled,
+        move |auto, cx| {
+            with(cx, &mut |config| {
+                if let Some(sleep) = config.sleeps.first_mut() {
+                    sleep.time = if auto { None } else { Some("23:00".into()) };
+                }
+            });
+        },
+    )
     .tooltip("The account's usual bedtime");
     let (length, randomness, logout) = (s.length, s.randomness, s.logout_chance);
-    let label = |text: &'static str| div().h(px(f32::from(theme::INTERACT_HEIGHT))).flex().items_center().child(text);
+    let label = |text: &'static str| {
+        div()
+            .h(px(f32::from(theme::INTERACT_HEIGHT)))
+            .flex()
+            .items_center()
+            .child(text)
+    };
     let grid = div()
         .grid()
         .grid_cols_max_content(2)
@@ -421,20 +492,54 @@ pub fn sleeps_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
                 .children(time_input),
         )
         .child(label("Length"))
-        .child(auto_number(ui, (SLEEP_ROW, 0), length, 8.0, SLEEP_LENGTH, enabled, sleep_length, window, cx))
+        .child(auto_number(
+            ui,
+            (SLEEP_ROW, 0),
+            length,
+            8.0,
+            SLEEP_LENGTH,
+            enabled,
+            sleep_length,
+            window,
+            cx,
+        ))
         .child(label("Randomness"))
-        .child(auto_number(ui, (SLEEP_ROW, 1), randomness, 0.1, PERCENT, enabled, sleep_randomness, window, cx))
+        .child(auto_number(
+            ui,
+            (SLEEP_ROW, 1),
+            randomness,
+            0.1,
+            PERCENT,
+            enabled,
+            sleep_randomness,
+            window,
+            cx,
+        ))
         .child(label("Log out"))
-        .child(auto_number(ui, (SLEEP_ROW, 2), logout, 0.8, PERCENT, enabled, sleep_logout, window, cx));
+        .child(auto_number(
+            ui,
+            (SLEEP_ROW, 2),
+            logout,
+            0.8,
+            PERCENT,
+            enabled,
+            sleep_logout,
+            window,
+            cx,
+        ));
     div()
         .flex()
         .flex_col()
         .items_start()
         .child(bar)
         .child(grid)
-        .child(div().mt(px(8.0)).child(reset_button(ui, "sleeps", enabled, |config| {
-            config.sleeps = Config::default().sleeps
-        })))
+        .child(
+            div()
+                .mt(px(8.0))
+                .child(reset_button(ui, "sleeps", enabled, |config| {
+                    config.sleeps = Config::default().sleeps
+                })),
+        )
 }
 
 pub fn clock(secs: u32) -> String {

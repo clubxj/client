@@ -297,7 +297,11 @@ impl Accounts {
     pub fn names(&self) -> Vec<String> {
         match self.locked {
             Some(_) => Vec::new(),
-            None => self.entries.iter().map(|entry| entry.name.clone()).collect(),
+            None => self
+                .entries
+                .iter()
+                .map(|entry| entry.name.clone())
+                .collect(),
         }
     }
 
@@ -341,7 +345,8 @@ impl Accounts {
         if self.locked.is_some() {
             return;
         }
-        let (Some(saved), Some(working)) = (self.entries.get_mut(index), self.working.get_mut(index))
+        let (Some(saved), Some(working)) =
+            (self.entries.get_mut(index), self.working.get_mut(index))
         else {
             return;
         };
@@ -868,9 +873,7 @@ fn list<V: 'static>(
             div()
                 .id("lamp-skill")
                 .child(widgets::combo(("lamp-skill", index), shown, skills))
-                .tooltip(widgets::tooltip(
-                    "What a random event's lamp is spent on.",
-                )),
+                .tooltip(widgets::tooltip("What a random event's lamp is spent on.")),
         );
         let open = {
             let on_open = on_open.clone();
@@ -1162,7 +1165,11 @@ mod tests {
         assert_eq!(accounts.lamp_skill_for("set"), Ok("Slayer".into()));
         assert_eq!(accounts.lamp_skill_for("unset"), Ok("Herblore".into()));
         assert_eq!(accounts.lamp_skill_for("nobody"), Ok("Herblore".into()));
-        assert!(Accounts::locked("no keyring").lamp_skill_for("set").is_err());
+        assert!(
+            Accounts::locked("no keyring")
+                .lamp_skill_for("set")
+                .is_err()
+        );
     }
 
     #[test]

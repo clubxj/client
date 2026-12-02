@@ -598,7 +598,12 @@ mod tests {
             let Ok(Parsed::Transports(rows, _)) = validate(file, text) else {
                 panic!("parses");
             };
-            let landing = |name: &str| rows.iter().find(|row| row.name == name).unwrap().destination;
+            let landing = |name: &str| {
+                rows.iter()
+                    .find(|row| row.name == name)
+                    .unwrap()
+                    .destination
+            };
             assert_eq!(
                 landing("Watchtower Teleport"),
                 Some(Tile {

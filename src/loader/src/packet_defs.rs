@@ -639,10 +639,17 @@ mod tests {
         moved.name = Some("TICK".into());
         let mut sound = layout(30, 5, Some(&["u16be", "u8", "u16be"]));
         sound.name = Some("SYNTH_SOUND".into());
-        sound.field_names = vec![Some("id".into()), Some("loops".into()), Some("delay".into())];
+        sound.field_names = vec![
+            Some("id".into()),
+            Some("loops".into()),
+            Some("delay".into()),
+        ];
         let table = Table::from_client(&[layout(2, 3, None), moved, sound]);
         assert_eq!(table.lookup(false, 55).unwrap().name, "TICK");
-        assert_eq!(table.lookup(false, 30).unwrap().field_names, ["id", "loops", "delay"]);
+        assert_eq!(
+            table.lookup(false, 30).unwrap().field_names,
+            ["id", "loops", "delay"]
+        );
         assert_eq!(table.lookup(false, 2).unwrap().name, "");
     }
 

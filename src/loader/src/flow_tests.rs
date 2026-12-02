@@ -1,7 +1,4 @@
-use std::{
-    fs,
-    path::PathBuf,
-};
+use std::{fs, path::PathBuf};
 
 use serde_json::json;
 
@@ -682,9 +679,16 @@ fn a_restart_ends_the_old_session_before_it_asks_for_the_quote() {
     let fake = Server::healthy().start();
     let api = api(&fake);
 
-    let restart = restart_quote(&api, std::path::Path::new(BUNDLED), "s1", SCRIPT_ID, false, Some(4))
-        .expect("quote")
-        .expect("listed");
+    let restart = restart_quote(
+        &api,
+        std::path::Path::new(BUNDLED),
+        "s1",
+        SCRIPT_ID,
+        false,
+        Some(4),
+    )
+    .expect("quote")
+    .expect("listed");
     assert_eq!(restart.script.id, SCRIPT_ID);
     assert_eq!(restart.quoted.quote.required, 30_000);
 
@@ -699,25 +703,47 @@ fn a_restart_of_a_script_no_longer_listed_finds_nothing() {
     let fake = Server::healthy().start();
     let api = api(&fake);
 
-    let found = restart_quote(&api, std::path::Path::new(BUNDLED), "s1", "not-listed", false, None).expect("quote");
+    let found = restart_quote(
+        &api,
+        std::path::Path::new(BUNDLED),
+        "s1",
+        "not-listed",
+        false,
+        None,
+    )
+    .expect("quote");
     assert_eq!(found, None);
 }
 
 #[test]
 fn a_restart_reads_the_manifest_only_when_the_live_revision_is_not_cached() {
     let fake = Server::healthy().start();
-    let cached = restart_quote(&api(&fake), std::path::Path::new(BUNDLED), "s1", SCRIPT_ID, false, Some(4))
-        .expect("quote")
-        .expect("listed");
+    let cached = restart_quote(
+        &api(&fake),
+        std::path::Path::new(BUNDLED),
+        "s1",
+        SCRIPT_ID,
+        false,
+        Some(4),
+    )
+    .expect("quote")
+    .expect("listed");
     assert_eq!(cached.manifest, None);
     assert_eq!(
         fake.count("GET", &format!("/launcher/scripts/{SCRIPT_ID}/manifest")),
         0
     );
 
-    let published = restart_quote(&api(&fake), std::path::Path::new(BUNDLED), "s1", SCRIPT_ID, false, Some(3))
-        .expect("quote")
-        .expect("listed");
+    let published = restart_quote(
+        &api(&fake),
+        std::path::Path::new(BUNDLED),
+        "s1",
+        SCRIPT_ID,
+        false,
+        Some(3),
+    )
+    .expect("quote")
+    .expect("listed");
     assert_eq!(published.manifest.expect("manifest").revision, 4);
     assert_eq!(
         fake.count("GET", &format!("/launcher/scripts/{SCRIPT_ID}/manifest")),
@@ -728,9 +754,16 @@ fn a_restart_reads_the_manifest_only_when_the_live_revision_is_not_cached() {
 #[test]
 fn a_restart_of_a_community_script_asks_for_the_list_the_account_may_read() {
     let fake = Server::healthy().start();
-    let restart = restart_quote(&api(&fake), std::path::Path::new(BUNDLED), "s1", COMMUNITY_ID, true, None)
-        .expect("quote")
-        .expect("listed");
+    let restart = restart_quote(
+        &api(&fake),
+        std::path::Path::new(BUNDLED),
+        "s1",
+        COMMUNITY_ID,
+        true,
+        None,
+    )
+    .expect("quote")
+    .expect("listed");
     assert!(restart.script.community);
     assert_eq!(fake.count("GET", "/launcher/scripts?community=true"), 0);
 
@@ -848,7 +881,11 @@ fn a_quote_names_the_injector_the_live_revision_runs_on() {
     let fake = Server::healthy().start();
     let quoted =
         session::quote(&api(&fake), std::path::Path::new(BUNDLED), SCRIPT_ID).expect("quote");
-    assert_eq!(quoted.injector, Ok(bundled()), "this release's own injector needs no download");
+    assert_eq!(
+        quoted.injector,
+        Ok(bundled()),
+        "this release's own injector needs no download"
+    );
     assert_eq!(fake.count("GET", "/storage/"), 0);
 }
 
@@ -911,7 +948,11 @@ fn the_agent_is_swapped_before_the_session_starts() {
     .err()
     .expect("refused");
     assert_eq!(error, "the client is gone");
-    assert_eq!(fake.count("POST", "/launcher/sessions"), 1, "no session for a failed swap");
+    assert_eq!(
+        fake.count("POST", "/launcher/sessions"),
+        1,
+        "no session for a failed swap"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

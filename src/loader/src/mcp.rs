@@ -488,10 +488,12 @@ fn game_state(context: &Context, args: &Value) -> Result<String, String> {
         name: text(args, "name")?
             .map(|name| name.trim().to_lowercase())
             .filter(|name| !name.is_empty()),
-        radius: integer(args, "radius")?
-            .map_or(look::RADIUS, |radius| i32::try_from(radius.min(104)).unwrap_or(104)),
-        limit: integer(args, "limit")?
-            .map_or(look::LIMIT, |limit| usize::try_from(limit.clamp(1, 200)).unwrap_or(200)),
+        radius: integer(args, "radius")?.map_or(look::RADIUS, |radius| {
+            i32::try_from(radius.min(104)).unwrap_or(104)
+        }),
+        limit: integer(args, "limit")?.map_or(look::LIMIT, |limit| {
+            usize::try_from(limit.clamp(1, 200)).unwrap_or(200)
+        }),
     };
     context.signed_in()?;
     let settings = saved().settings;
@@ -811,7 +813,10 @@ mod tests {
         let no_run = call("run_output", json!({ "run_id": 9 }));
         assert_eq!(no_run["result"]["isError"], true);
         assert_eq!(no_run["result"]["content"][0]["text"], "There's no run 9.");
-        let section = call("game_state", json!({ "pid": 1, "include": ["npcs", "bank"] }));
+        let section = call(
+            "game_state",
+            json!({ "pid": 1, "include": ["npcs", "bank"] }),
+        );
         assert_eq!(section["result"]["isError"], true);
         assert!(
             section["result"]["content"][0]["text"]

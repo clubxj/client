@@ -23,9 +23,9 @@ use gpui_kit::{
     AnyElement, App, BorderStyle, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase,
     FocusHandle, Font, FontFeatures, FontWeight, Hsla, InputHandler, InteractiveElement,
     IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, ParentElement, Pixels, Rgba, ScrollEvent, ShapedLine,
-    Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
-    Window, canvas, div, fill, font, outline, point, prelude::FluentBuilder, px, size,
+    MouseUpEvent, PaintQuad, ParentElement, Pixels, Rgba, ScrollEvent, ShapedLine, Styled,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, font, outline,
+    point, prelude::FluentBuilder, px, size,
 };
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -1442,11 +1442,14 @@ mod tests {
 
     impl gpui_kit::Render for Host {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().flex().flex_col().child(self.terminal.render(
-                |host: &mut Host| Some(&mut host.terminal),
-                window,
-                cx,
-            ))
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(
+                    self.terminal
+                        .render(|host: &mut Host| Some(&mut host.terminal), window, cx),
+                )
         }
     }
 
@@ -1486,11 +1489,7 @@ mod tests {
 
         let grid = handle.update(cx, |host, _, _| host.terminal.grid).unwrap();
         let at = |row: usize, col: f32| {
-            grid.bounds.origin
-                + point(
-                    grid.cell.width * col,
-                    grid.cell.height * (row as f32 + 0.5),
-                )
+            grid.bounds.origin + point(grid.cell.width * col, grid.cell.height * (row as f32 + 0.5))
         };
         cx.update_window(handle.into(), |_, window, cx| {
             window.drag(at(1, 14.25), at(1, 22.75), cx);
@@ -1498,7 +1497,9 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
             Some("CLAUDE.md")
         );
         assert_eq!(take(), "");

@@ -15,10 +15,7 @@ fn files(lib: &Path) -> Result<Vec<String>, String> {
     walk(lib, &lib.join("docs"), "md", &mut found);
     walk(lib, &lib.join("examples"), "luau", &mut found);
     if found.is_empty() {
-        return Err(format!(
-            "The SDK in {} has no docs.",
-            lib.display()
-        ));
+        return Err(format!("The SDK in {} has no docs.", lib.display()));
     }
     found.sort();
     Ok(found)
@@ -298,11 +295,7 @@ mod tests {
     #[test]
     fn pages_are_read_only_from_inside_the_library() {
         let lib = lib("page");
-        assert!(
-            page(&lib, "docs/bank.md")
-                .unwrap()
-                .starts_with("# Bank")
-        );
+        assert!(page(&lib, "docs/bank.md").unwrap().starts_with("# Bank"));
         assert!(page(&lib, "../secret.md").is_err());
         assert!(page(&lib, "/etc/passwd").is_err());
         assert!(index(&lib).unwrap().contains("docs/bank.md"));

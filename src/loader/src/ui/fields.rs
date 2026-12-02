@@ -362,14 +362,22 @@ mod tests {
         let cx: &mut VisualTestContext = cx;
         cx.run_until_parked();
         let state = probe.read_with(cx, |probe, _| probe.field.as_ref().unwrap().state.clone());
-        assert_eq!(state.read_with(cx, |state, _| state.value().to_string()), "9");
+        assert_eq!(
+            state.read_with(cx, |state, _| state.value().to_string()),
+            "9"
+        );
         cx.update(|window, cx| state.update(cx, |state, cx| state.focus(window, cx)));
         for _ in 0..2 {
-            state.update(cx, |_, cx| cx.emit(NumberInputEvent::Step(StepAction::Increment)));
+            state.update(cx, |_, cx| {
+                cx.emit(NumberInputEvent::Step(StepAction::Increment))
+            });
             cx.run_until_parked();
         }
         cx.update(|window, cx| assert!(state.focus_handle(cx).is_focused(window)));
         assert_eq!(*seen.borrow(), [10.0, 10.0]);
-        assert_eq!(state.read_with(cx, |state, _| state.value().to_string()), "10");
+        assert_eq!(
+            state.read_with(cx, |state, _| state.value().to_string()),
+            "10"
+        );
     }
 }
