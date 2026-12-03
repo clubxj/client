@@ -337,6 +337,18 @@ fn tools() -> Vec<Value> {
             &["run_id"],
         ),
         tool(
+            "save_layout",
+            "Saves what a client wears, carries or prays now as a script's equipment, inventory or prayer layout in the loader, the same as reading it on the layout tab. A layout of that name is replaced. The loader window takes it within a few seconds, or when it next opens.",
+            json!({
+                "pid": pid,
+                "script": { "type": "string", "description": "The script the layout is for, as the loader names it: a store script's title, or an editor script's file name such as frost_nagua.luau." },
+                "kind": { "type": "string", "enum": ["equipment", "inventory", "prayer"], "description": "Which layout: worn items, the inventory with its rune pouch, or the prayers on." },
+                "name": { "type": "string", "description": "The layout's name." },
+                "quick": { "type": "boolean", "default": false, "description": "For prayer: read the quick prayer selection instead of the prayers on." },
+            }),
+            &["pid", "script", "kind", "name"],
+        ),
+        tool(
             "sdk_docs",
             "Searches the VOLCREN SDK's docs and examples, or reads one page. With neither query nor page, lists all pages.",
             json!({
@@ -378,6 +390,7 @@ fn call(context: &Context, params: &Value) -> Result<Value, Failure> {
         "travel_plan" => travel(context, &args, true),
         "run_output" => run_output(context, &args),
         "stop_run" => stop_run(context, &args),
+        "save_layout" => save_layout(context, &args),
         "sdk_docs" => sdk_docs(&args),
         "check_luau" => check_luau(&args),
         _ => return Err((-32602, format!("Unknown tool {name}"))),
@@ -499,6 +512,46 @@ fn game_state(context: &Context, args: &Value) -> Result<String, String> {
     let settings = saved().settings;
     let target = loaded(&settings, pid(args)?)?;
     pretty(&look::read(&target, &settings, &look)?)
+}
+
+fn save_layout(context: &Context, args: &Value) -> Result<String, String> {
+    use crate::layouts::{Delivery, Kind, Sent};
+    let script = required(args, "script")?;
+    let name = required(args, "name")?;
+    let kind = match required(args, "kind")? {
+        "equipment" => Kind::Equipment,
+        "inventory" => Kind::Inventory,
+        "prayer" => Kind::Prayer,
+        other => {
+            return Err(format!(
+                "kind is equipment, inventory or prayer; got {other}."
+            ));
+        }
+    };
+    let quick = match args.get("quick") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(quick)) => *quick,
+        Some(_) => return Err("quick must be true or false.".into()),
+    };
+    context.signed_in()?;
+    let settings = saved().settings;
+    let target = loaded(&settings, pid(args)?)?;
+    let read = crate::layouts::read_client(&target, &settings, kind, quick)?;
+    let layout = Sent::from_read(kind, name.to_owned(), read);
+    let contents = layout.contents();
+    crate::layouts::send(&Delivery {
+        script: script.to_owned(),
+        layout,
+    })?;
+    let label = kind.label().to_lowercase();
+    let listed = if contents.is_empty() {
+        "nothing".to_owned()
+    } else {
+        contents.join(", ")
+    };
+    Ok(format!(
+        "Saved the {label} layout {name} for {script}: {listed}. The loader window takes it within a few seconds, or when it next opens."
+    ))
 }
 
 fn snippet_path(workspace: &Path, pid: u32, source: &str) -> Result<PathBuf, String> {

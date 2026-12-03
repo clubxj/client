@@ -753,6 +753,159 @@ pub struct ScriptLayouts {
 
 pub type AllLayouts = HashMap<String, ScriptLayouts>;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "layout", rename_all = "snake_case")]
+pub enum Sent {
+    Equipment(Equipment),
+    Inventory(Inventory),
+    Prayer(Prayer),
+}
+
+impl Sent {
+    pub fn from_read(kind: Kind, name: String, read: Read) -> Self {
+        match kind {
+            Kind::Equipment => {
+                let mut layout = Equipment {
+                    name,
+                    ..Default::default()
+                };
+                apply_equipment(&mut layout, read);
+                Sent::Equipment(layout)
+            }
+            Kind::Inventory => {
+                let mut layout = Inventory {
+                    name,
+                    ..Default::default()
+                };
+                apply_inventory(&mut layout, read);
+                Sent::Inventory(layout)
+            }
+            Kind::Prayer => {
+                let mut layout = Prayer {
+                    name,
+                    ..Default::default()
+                };
+                apply_prayers(&mut layout, read);
+                Sent::Prayer(layout)
+            }
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self {
+            Sent::Equipment(_) => Kind::Equipment,
+            Sent::Inventory(_) => Kind::Inventory,
+            Sent::Prayer(_) => Kind::Prayer,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Sent::Equipment(l) => &l.name,
+            Sent::Inventory(l) => &l.name,
+            Sent::Prayer(l) => &l.name,
+        }
+    }
+
+    pub fn contents(&self) -> Vec<String> {
+        match self {
+            Sent::Equipment(l) => l
+                .slots
+                .iter()
+                .filter_map(|slot| match slot {
+                    EquipmentSlot::Item(item) => Some(item.name.clone()),
+                    EquipmentSlot::Empty | EquipmentSlot::Any => None,
+                })
+                .collect(),
+            Sent::Inventory(l) => l
+                .slots
+                .iter()
+                .flatten()
+                .chain(l.pouch.iter().flatten())
+                .map(|item| item.name.clone())
+                .collect(),
+            Sent::Prayer(l) => l.prayers.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delivery {
+    pub script: String,
+    pub layout: Sent,
+}
+
+fn sent_dir() -> Result<std::path::PathBuf, String> {
+    crate::paths::project_dirs()
+        .map(|dirs| dirs.data_dir().join("layout-saves"))
+        .ok_or_else(|| "no data folder".to_owned())
+}
+
+pub fn send(delivery: &Delivery) -> Result<(), String> {
+    let dir = sent_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |at| at.as_nanos());
+    let stem = format!("{nanos}-{}", std::process::id());
+    let partial = dir.join(format!("{stem}.part"));
+    let text = serde_json::to_string(delivery).map_err(|e| e.to_string())?;
+    std::fs::write(&partial, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&partial, dir.join(format!("{stem}.json"))).map_err(|e| e.to_string())
+}
+
+pub fn receive() -> Vec<Result<Delivery, String>> {
+    let Ok(dir) = sent_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let read = std::fs::read_to_string(&path).map_err(|e| e.to_string());
+            std::fs::remove_file(&path).ok();
+            read.and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string()))
+                .map_err(|e| {
+                    format!(
+                        "an agent's layout in {} couldn't be read: {e}",
+                        path.display()
+                    )
+                })
+        })
+        .collect()
+}
+
+fn put<L: Layout>(layouts: &mut ScriptLayouts, layout: L) -> bool {
+    let saved = L::saved_in(layouts);
+    match saved.iter_mut().find(|l| l.name() == layout.name()) {
+        Some(existing) => {
+            *existing = layout;
+            true
+        }
+        None => {
+            saved.push(layout);
+            false
+        }
+    }
+}
+
+pub fn store(all: &mut AllLayouts, delivery: Delivery) -> bool {
+    let layouts = all.entry(delivery.script).or_default();
+    match delivery.layout {
+        Sent::Equipment(layout) => put(layouts, layout),
+        Sent::Inventory(layout) => put(layouts, layout),
+        Sent::Prayer(layout) => put(layouts, layout),
+    }
+}
+
 pub fn load(
     storage: &crate::storage::Storage,
     key: &str,
@@ -2610,6 +2763,166 @@ pub fn picker(
         )))
 }
 
+fn paired<K: Copy, V, C: FromIterator<(K, V)>>(ids: &[K], values: Vec<Option<V>>) -> C {
+    ids.iter()
+        .zip(values)
+        .filter_map(|(&id, value)| Some((id, value?)))
+        .collect()
+}
+
+pub fn item_info<N, S>(target: &Target, settings: &Settings, ids: &[i32]) -> Result<(N, S), String>
+where
+    N: FromIterator<(i32, String)>,
+    S: FromIterator<(i32, bool)>,
+{
+    let names = backend::item_names(target, settings, ids)?;
+    let stacks = backend::item_stackable(target, settings, ids)?;
+    Ok((paired(ids, names), paired(ids, stacks)))
+}
+
+pub fn read_client(
+    target: &Target,
+    settings: &Settings,
+    kind: Kind,
+    quick: bool,
+) -> Result<Read, String> {
+    let container = match kind {
+        Kind::Equipment => EQUIPMENT_CONTAINER,
+        Kind::Inventory => INVENTORY_CONTAINER,
+        Kind::Prayer => {
+            let mut keys = Vec::new();
+            if quick {
+                let mask = backend::varbit(target, settings, QUICK_SELECTED_VARBIT)?
+                    .ok_or("the client has no quick prayer selection")?;
+                let selected: Vec<&PrayerInfo> = PRAYERS
+                    .iter()
+                    .filter(|p| mask >> p.quick_bit & 1 == 1)
+                    .collect();
+                let mut unlocked = Vec::new();
+                for p in &selected {
+                    if let Some(unlock) = p.unlock
+                        && backend::varbit(target, settings, unlock)? == Some(1)
+                    {
+                        unlocked.push(p.key);
+                    }
+                }
+                for p in selected {
+                    let replaced = PRAYERS
+                        .iter()
+                        .any(|u| u.replaces == Some(p.key) && unlocked.contains(&u.key));
+                    let locked_upgrade = p.replaces.is_some() && !unlocked.contains(&p.key);
+                    if !replaced && !locked_upgrade {
+                        keys.push(p.key.to_owned());
+                    }
+                }
+            } else {
+                for p in &PRAYERS {
+                    if backend::varbit(target, settings, p.varbit)? == Some(1) {
+                        keys.push(p.key.to_owned());
+                    }
+                }
+            }
+            return Ok(Read::Prayers(keys));
+        }
+    };
+    let items = backend::item_container(target, settings, container)?
+        .ok_or("the client holds no such container")?;
+    let describe = |ids: &[i32]| -> Result<Described, String> {
+        let mut ids: Vec<i32> = ids.iter().copied().filter(|&id| id >= 0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(Default::default());
+        }
+        item_info(target, settings, &ids)
+    };
+    let ids: Vec<i32> = items.iter().map(|item| item.id).collect();
+    let (names, stackable) = describe(&ids)?;
+    let mut slots = items_of(&items, &names, &stackable);
+    let mut single: Vec<i32> = slots
+        .iter()
+        .flatten()
+        .filter(|item| !item.stackable)
+        .map(|item| item.id)
+        .collect();
+    single.sort_unstable();
+    single.dedup();
+    if !single.is_empty() {
+        let families: HashMap<i32, injector::config::ItemFamily> = single
+            .iter()
+            .copied()
+            .zip(backend::item_families(target, settings, &single)?)
+            .collect();
+        add_families(slots.iter_mut().flatten(), &families);
+    }
+    match kind {
+        Kind::Prayer => unreachable!("read above"),
+        Kind::Equipment => {
+            let mut slots: Vec<EquipmentSlot> = slots
+                .into_iter()
+                .map(|item| item.map_or(EquipmentSlot::Empty, EquipmentSlot::Item))
+                .collect();
+            slots.resize(SECONDARY_AMMO_SLOT, EquipmentSlot::Empty);
+            slots.push(match read_secondary_ammo(target, settings, &items)? {
+                None => EquipmentSlot::Any,
+                Some(None) => EquipmentSlot::Empty,
+                Some(Some((id, quantity))) => {
+                    let (names, stacks) = describe(&[id])?;
+                    EquipmentSlot::Item(Item::read(
+                        id,
+                        quantity,
+                        names.get(&id).cloned().unwrap_or_default(),
+                        stacks.get(&id).copied().unwrap_or(true),
+                    ))
+                }
+            });
+            Ok(Read::Equipment {
+                autocast: backend::varbit(target, settings, WEAPON_CATEGORY_VARBIT)?
+                    .is_some_and(|category| AUTOCAST_WEAPON_CATEGORIES.contains(&category)),
+                slots,
+            })
+        }
+        Kind::Inventory => {
+            let has_pouch = slots.iter().flatten().any(Item::is_rune_pouch);
+            let pouch = if has_pouch {
+                let runes = backend::enum_def(target, settings, POUCH_RUNES_ENUM)?
+                    .ok_or("the cache has no rune pouch enum")?;
+                let mut held = Vec::new();
+                for (rune, amount) in POUCH_RUNE_VARBITS.iter().zip(POUCH_AMOUNT_VARBITS) {
+                    let index = backend::varbit(target, settings, *rune)?.unwrap_or(0);
+                    let amount = backend::varbit(target, settings, amount)?.unwrap_or(0);
+                    let id = runes.entries.iter().find(|e| e.key == index).and_then(|e| {
+                        match &e.value {
+                            injector::config::Value::Int(id) => i32::try_from(*id).ok(),
+                            injector::config::Value::Str(_) => None,
+                        }
+                    });
+                    if let Some(id) = id.filter(|&id| id > 0 && amount > 0) {
+                        held.push((id, amount));
+                    }
+                }
+                let ids: Vec<i32> = held.iter().map(|(id, _)| *id).collect();
+                let (names, _) = describe(&ids)?;
+                Some(
+                    held.into_iter()
+                        .map(|(id, quantity)| {
+                            Item::read(
+                                id,
+                                quantity,
+                                names.get(&id).cloned().unwrap_or_default(),
+                                true,
+                            )
+                        })
+                        .collect(),
+                )
+            } else {
+                None
+            };
+            Ok(Read::Inventory { slots, pouch })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3055,6 +3368,27 @@ mod tests {
         assert_eq!(editor.index, None);
         assert_eq!(editor.draft.name, "C");
         assert!(editor.dirty(&saved));
+    }
+
+    #[test]
+    fn a_sent_layout_replaces_one_of_its_name_or_is_added() {
+        let sent = |name: &str, prayers: &[&str]| Delivery {
+            script: "frost_nagua.luau".into(),
+            layout: Sent::Prayer(Prayer {
+                name: name.into(),
+                prayers: prayers.iter().map(|&p| p.to_owned()).collect(),
+            }),
+        };
+        let text = serde_json::to_string(&sent("A", &["piety"])).unwrap();
+        let back: Delivery = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, sent("A", &["piety"]));
+        let mut all = AllLayouts::default();
+        assert!(!store(&mut all, back));
+        assert!(!store(&mut all, sent("B", &[])));
+        assert!(store(&mut all, sent("A", &["rigour"])));
+        let prayers = &all["frost_nagua.luau"].prayer;
+        assert_eq!(prayers.len(), 2);
+        assert_eq!(prayers[0].prayers, ["rigour"]);
     }
 
     #[test]

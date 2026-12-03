@@ -1074,16 +1074,6 @@ fn paired<K: Copy, V, C: FromIterator<(K, V)>>(ids: &[K], values: Vec<Option<V>>
         .collect()
 }
 
-fn item_info<N, S>(target: &Target, settings: &Settings, ids: &[i32]) -> Result<(N, S), String>
-where
-    N: FromIterator<(i32, String)>,
-    S: FromIterator<(i32, bool)>,
-{
-    let names = backend::item_names(target, settings, ids)?;
-    let stacks = backend::item_stackable(target, settings, ids)?;
-    Ok((paired(ids, names), paired(ids, stacks)))
-}
-
 fn missed(dropped: impl Into<u64>) -> String {
     let dropped = dropped.into();
     if dropped > 0 {
@@ -1402,6 +1392,7 @@ pub struct LoaderApp {
     quit: bool,
     copy: Option<String>,
     agent_watch: crate::agent_runs::Watcher,
+    layouts_checked: Instant,
     agent_files: HashMap<std::path::PathBuf, u64>,
     chrome: Chrome,
 }
@@ -1546,6 +1537,7 @@ impl LoaderApp {
             quit: false,
             copy: None,
             agent_watch: Default::default(),
+            layouts_checked: Instant::now(),
             agent_files: HashMap::new(),
             chrome,
         };
@@ -2237,6 +2229,34 @@ impl LoaderApp {
         }
     }
 
+    fn receive_layouts(&mut self) {
+        if self.layouts_unreadable || self.layouts_checked.elapsed() < crate::agent_runs::POLL_EVERY
+        {
+            return;
+        }
+        self.layouts_checked = Instant::now();
+        let mut stored = false;
+        for delivery in crate::layouts::receive() {
+            match delivery {
+                Ok(delivery) => {
+                    let kind = delivery.layout.kind().label().to_lowercase();
+                    let name = delivery.layout.name().to_owned();
+                    let script = delivery.script.clone();
+                    let replaced = crate::layouts::store(&mut self.layouts, delivery);
+                    let verb = if replaced { "replaced" } else { "saved" };
+                    self.info(format!(
+                        "An agent {verb} the {kind} layout {name} for {script}."
+                    ));
+                    stored = true;
+                }
+                Err(error) => self.error(error),
+            }
+        }
+        if stored {
+            self.save();
+        }
+    }
+
     fn agent_run(&mut self, file: &std::path::Path) -> Option<&mut Run> {
         let id = *self.agent_files.get(file)?;
         self.run_by_id_mut(id)
@@ -2865,7 +2885,7 @@ impl LoaderApp {
                 let (item_names, stackable) = if new_items.is_empty() {
                     (Vec::new(), Vec::new())
                 } else {
-                    item_info(&target, &settings, &new_items)?
+                    crate::layouts::item_info(&target, &settings, &new_items)?
                 };
                 Ok(crate::inventory::Poll {
                     page,
@@ -3928,7 +3948,6 @@ impl LoaderApp {
     }
 
     fn read_layout(&mut self, kind: crate::layouts::Kind, quick: bool) {
-        use crate::layouts::{self, Kind, Read};
         let Some(run) = self.active_run else {
             return;
         };
@@ -3940,176 +3959,10 @@ impl LoaderApp {
             }
             return;
         };
-        self.background(move |settings| {
-            let read = || -> Result<Read, String> {
-                let container = match kind {
-                    Kind::Equipment => crate::layouts::EQUIPMENT_CONTAINER,
-                    Kind::Inventory => crate::layouts::INVENTORY_CONTAINER,
-                    Kind::Prayer => {
-                        let mut keys = Vec::new();
-                        if quick {
-                            let mask = backend::varbit(
-                                &target,
-                                &settings,
-                                layouts::QUICK_SELECTED_VARBIT,
-                            )?
-                            .ok_or("the client has no quick prayer selection")?;
-                            let selected: Vec<&layouts::PrayerInfo> = layouts::PRAYERS
-                                .iter()
-                                .filter(|p| mask >> p.quick_bit & 1 == 1)
-                                .collect();
-                            let mut unlocked = Vec::new();
-                            for p in &selected {
-                                if let Some(unlock) = p.unlock
-                                    && backend::varbit(&target, &settings, unlock)? == Some(1)
-                                {
-                                    unlocked.push(p.key);
-                                }
-                            }
-                            for p in selected {
-                                let replaced = layouts::PRAYERS.iter().any(|u| {
-                                    u.replaces == Some(p.key) && unlocked.contains(&u.key)
-                                });
-                                let locked_upgrade =
-                                    p.replaces.is_some() && !unlocked.contains(&p.key);
-                                if !replaced && !locked_upgrade {
-                                    keys.push(p.key.to_owned());
-                                }
-                            }
-                        } else {
-                            for p in &layouts::PRAYERS {
-                                if backend::varbit(&target, &settings, p.varbit)? == Some(1) {
-                                    keys.push(p.key.to_owned());
-                                }
-                            }
-                        }
-                        return Ok(Read::Prayers(keys));
-                    }
-                };
-                let items = backend::item_container(&target, &settings, container)?
-                    .ok_or("the client holds no such container")?;
-                let describe = |ids: &[i32]| -> Result<crate::layouts::Described, String> {
-                    let mut ids: Vec<i32> = ids.iter().copied().filter(|&id| id >= 0).collect();
-                    ids.sort_unstable();
-                    ids.dedup();
-                    if ids.is_empty() {
-                        return Ok(Default::default());
-                    }
-                    item_info(&target, &settings, &ids)
-                };
-                let ids: Vec<i32> = items.iter().map(|item| item.id).collect();
-                let (names, stackable) = describe(&ids)?;
-                let mut slots = layouts::items_of(&items, &names, &stackable);
-                let mut single: Vec<i32> = slots
-                    .iter()
-                    .flatten()
-                    .filter(|item| !item.stackable)
-                    .map(|item| item.id)
-                    .collect();
-                single.sort_unstable();
-                single.dedup();
-                if !single.is_empty() {
-                    let families: HashMap<i32, injector::config::ItemFamily> = single
-                        .iter()
-                        .copied()
-                        .zip(backend::item_families(&target, &settings, &single)?)
-                        .collect();
-                    layouts::add_families(slots.iter_mut().flatten(), &families);
-                }
-                match kind {
-                    Kind::Prayer => unreachable!("read above"),
-                    Kind::Equipment => {
-                        let mut slots: Vec<layouts::EquipmentSlot> = slots
-                            .into_iter()
-                            .map(|item| {
-                                item.map_or(
-                                    layouts::EquipmentSlot::Empty,
-                                    layouts::EquipmentSlot::Item,
-                                )
-                            })
-                            .collect();
-                        slots.resize(layouts::SECONDARY_AMMO_SLOT, layouts::EquipmentSlot::Empty);
-                        slots.push(
-                            match layouts::read_secondary_ammo(&target, &settings, &items)? {
-                                None => layouts::EquipmentSlot::Any,
-                                Some(None) => layouts::EquipmentSlot::Empty,
-                                Some(Some((id, quantity))) => {
-                                    let (names, stacks) = describe(&[id])?;
-                                    layouts::EquipmentSlot::Item(layouts::Item::read(
-                                        id,
-                                        quantity,
-                                        names.get(&id).cloned().unwrap_or_default(),
-                                        stacks.get(&id).copied().unwrap_or(true),
-                                    ))
-                                }
-                            },
-                        );
-                        Ok(Read::Equipment {
-                            autocast: backend::varbit(
-                                &target,
-                                &settings,
-                                layouts::WEAPON_CATEGORY_VARBIT,
-                            )?
-                            .is_some_and(|category| {
-                                layouts::AUTOCAST_WEAPON_CATEGORIES.contains(&category)
-                            }),
-                            slots,
-                        })
-                    }
-                    Kind::Inventory => {
-                        let has_pouch = slots.iter().flatten().any(layouts::Item::is_rune_pouch);
-                        let pouch = if has_pouch {
-                            let runes =
-                                backend::enum_def(&target, &settings, layouts::POUCH_RUNES_ENUM)?
-                                    .ok_or("the cache has no rune pouch enum")?;
-                            let mut held = Vec::new();
-                            for (rune, amount) in layouts::POUCH_RUNE_VARBITS
-                                .iter()
-                                .zip(layouts::POUCH_AMOUNT_VARBITS)
-                            {
-                                let index =
-                                    backend::varbit(&target, &settings, *rune)?.unwrap_or(0);
-                                let amount =
-                                    backend::varbit(&target, &settings, amount)?.unwrap_or(0);
-                                let id =
-                                    runes.entries.iter().find(|e| e.key == index).and_then(|e| {
-                                        match &e.value {
-                                            injector::config::Value::Int(id) => {
-                                                i32::try_from(*id).ok()
-                                            }
-                                            injector::config::Value::Str(_) => None,
-                                        }
-                                    });
-                                if let Some(id) = id.filter(|&id| id > 0 && amount > 0) {
-                                    held.push((id, amount));
-                                }
-                            }
-                            let ids: Vec<i32> = held.iter().map(|(id, _)| *id).collect();
-                            let (names, _) = describe(&ids)?;
-                            Some(
-                                held.into_iter()
-                                    .map(|(id, quantity)| {
-                                        layouts::Item::read(
-                                            id,
-                                            quantity,
-                                            names.get(&id).cloned().unwrap_or_default(),
-                                            true,
-                                        )
-                                    })
-                                    .collect(),
-                            )
-                        } else {
-                            None
-                        };
-                        Ok(Read::Inventory { slots, pouch })
-                    }
-                }
-            };
-            Event::LayoutRead {
-                run,
-                kind,
-                result: read(),
-            }
+        self.background(move |settings| Event::LayoutRead {
+            run,
+            kind,
+            result: crate::layouts::read_client(&target, &settings, kind, quick),
         });
     }
 
@@ -4616,6 +4469,7 @@ impl LoaderApp {
         self.drive_xp();
         self.rescan_when_due();
         self.watch_agent_runs();
+        self.receive_layouts();
         for failure in self.notifier.poll() {
             self.error(failure);
         }

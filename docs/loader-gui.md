@@ -164,7 +164,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Layouts
 
-- Only items read from a client go into a layout (no item list). Item families from `injector item-families` give dose settings and `variants` so degradable/Barrows items still match after their id changes.
+- Only items read from a client go into a layout (no item list). An agent saves one with the MCP `save_layout` tool, which hands it to the window through `<data>/layout-saves/` (see [mcp.md](mcp.md)); layouts are keyed by script title, an editor script's being its file name. Item families from `injector item-families` give dose settings and `variants` so degradable/Barrows items still match after their id changes.
 - A form's `required` items and `locked` prayers (`layouts::Rules`) are fitted into every layout and the value sent, each frame a tab shows. An inventory layout with no room is unusable and sends null.
 - The secondary ammo slot is always shown since a layout can't know about a bolt pouch or quiver; the SDK ignores it without one.
 - Prayer data and upgrades come from the client's prayer objs and RuneLite's cs2 scripts; a layout is only a set, the SDK decides how to use it.
