@@ -12,6 +12,8 @@ Six sites (`BUILDABLE`) must be built before a quetzal lands there, from Renu or
 
 The client never receives the whistle's charges except as chat lines ("Your quetzal whistle has N charges remaining." after every flight or "Check", "Your whistle has no charges." when empty), so `Quetzal.charges` reads and tracks them from chat. "Last-destination" flies to the site in varbit 9950 (1 is the map's first marker), so it survives manual flights and restarts.
 
+Every whistle flight the walker takes recharges first when `recharge_due` says so (`Transports.whistle`), so no script handles charges itself. The recharge point is picked once per whistle and recharge: the basic whistle recharges at 2 charges 40% of the time, the enhanced at 2 to 5 and the perfected at 5 to 10 (`Biometrics.random_mode_integer`, so most often the low end), and all of them on the last charge. The imbued perfected whistle has no charges to track. The meat comes from the nearest bank, before the trip to Soar Leader Pitri, so the last charge flies to the Hunter Guild; an empty whistle walks there.
+
 ## Constants
 
 Definition:
@@ -42,8 +44,22 @@ Quetzal.SETTLE_MS = 150
 Quetzal.OPEN_SETTLE_MS = { 250, 500 }
 Quetzal.ASK_LIMIT = 6
 Quetzal.ASK_RANGE = 12
+Quetzal.TRANSPORT = "Quetzal whistle"
+Quetzal.CAPACITY = {
+	["Basic quetzal whistle"] = { max = 5, recharge_at = { 2, 2 }, chance = 0.4 },
+	["Enhanced quetzal whistle"] = { max = 20, recharge_at = { 2, 5 }, chance = 1 },
+	["Perfected quetzal whistle"] = { max = 50, recharge_at = { 5, 10 }, chance = 1 },
+}
+Quetzal.MEATS = { { name = "Raw dashing kebbit", charges = 3 }, ... }
+Quetzal.MEAT_NAMES = { ["Raw dashing kebbit"] = true, ... }
+Quetzal.PITRI = { id = 13135, option = "Recharge-whistle", tile = { x = 1558, y = 3046, plane = 2 } }
+Quetzal.GUILD_RADIUS = 40
+Quetzal.LAND_TIMEOUT_MS = 12000
+Quetzal.RECHARGE_SETTLE_MS = { 1200, 2000 }
 ```
 Widget ids, the NPC, whistle ids and options, the inventory container, the last-site varbit, the charge chat lines, the built-sites varp and the sites that need building, and timings. `ASK_LIMIT` and `ASK_RANGE` bound the hover search for a nameless Renu.
+
+For recharging: the whistle's name in the transport data (for `exclude`); each chargeable whistle's maximum, its recharge point range and the chance of using that range rather than the last charge; the meats Soar Leader Pitri takes and the charges each gives, best first; Pitri's NPC id, option and tile; how near Pitri's tile a whistle flight counts as landed, and how long it waits; the pause for Pitri to take the meat. `CAPACITY`, `MEATS` and `MEAT_NAMES` are frozen.
 
 ## Quetzal.is_open
 
@@ -239,7 +255,7 @@ Definition:
 ```luau
 function Quetzal.set_charges(charges: number)
 ```
-Sets the tracked count to `charges`, for changes no chat line reports, such as a recharge at Soar Leader Pitri. Chat lines seen before it no longer apply; later "Check" or flight lines replace it.
+Sets the tracked count to `charges`, for changes no chat line reports, such as a recharge at Soar Leader Pitri. Chat lines from before the call no longer apply, by their time, even if they weren't read yet; later "Check" or flight lines replace it.
 
 Example:
 ```luau
@@ -269,3 +285,47 @@ Definition:
 function Quetzal.signal_last(): boolean
 ```
 Uses "Last-destination" on the whistle and takes one off the tracked charges. True when clicked. Doesn't wait for the flight, and an empty whistle only says so in chat, so check your position.
+
+## Quetzal.whistle
+
+Definition:
+```luau
+export type Capacity = { max: number, recharge_at: { number }, chance: number }
+function Quetzal.whistle(): (string?, Capacity?)
+```
+The name of the whistle in the inventory and its `CAPACITY` entry, nil for a whistle without charges. Both nil when none is held.
+
+Example:
+```luau
+local name, capacity = Quetzal.whistle()
+print(name, capacity and capacity.max)
+```
+
+## Quetzal.recharge_due
+
+Definition:
+```luau
+function Quetzal.recharge_due(): boolean
+```
+Whether the held whistle is at or below its recharge point, picking the point first if there is none yet. May use "Check" (`Quetzal.charges(true)`). Always false after a recharge found no meat this run.
+
+Example:
+```luau
+if Quetzal.recharge_due() then
+	Quetzal.recharge()
+end
+```
+
+## Quetzal.recharge
+
+Definition:
+```luau
+function Quetzal.recharge(): (boolean, string?)
+```
+Fills the whistle up at Soar Leader Pitri. Unnoted meat already held counts first; the rest is withdrawn at the nearest bank, most charges per item first, with one more item when that falls short. When the meat needs more slots than are free, everything but the whistle is deposited first and noted. Then it flies to the Hunter Guild while a charge is left, walks to Pitri and uses `Recharge-whistle`. Afterwards a bank (the guild's, the nearest) takes back withdrawn meat Pitri didn't use and gives back what was deposited, noted items as notes. Items are withdrawn in their old slot order, a run of the same item in one withdrawal, so the bank fills the slots as they were; `InventoryLayout.reorder` then fixes any left out of place (around a slot that was empty). Walks never use the whistle. Raises when the deposited items can't be taken back. False and the reason when no bank opens, the bank has no meat (`recharge_due` is false from then on), the walk fails or Pitri takes nothing.
+
+Example:
+```luau
+local ok, why = Quetzal.recharge()
+print(ok, why)
+```

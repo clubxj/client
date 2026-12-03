@@ -3348,6 +3348,15 @@ function Transports.whistle(choice: Choice): (boolean, boolean?)
 	local label = choice.option :: string
 	local to = t.destination :: Host.TransportTile
 	log_saving(t.name, choice)
+	if Quetzal.recharge_due() then
+		local recharged, why = Quetzal.recharge()
+		if not recharged then
+			Log.log("Transports", `{t.name}: no recharge ({why or "unknown"}), flying on what's left`)
+		end
+		if within(lib("@volcren/player").position(), to, Transports.ARRIVED_NEAR) then
+			return true, nil
+		end
+	end
 	if Quetzal.is_last(label) and prefers_quick() then
 		if not Quetzal.signal_last() then
 			return false, nil

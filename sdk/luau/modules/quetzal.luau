@@ -7,8 +7,11 @@ local sleep = Host.sleep
 local time = Host.time
 type Widget = Host.Widget
 type Npc = Host.Npc
+local Bankmain = require("@volcren/bankmain")
+local Biometrics = require("@volcren/biometrics")
 local Chat = require("@volcren/chat")
 local Inventory = require("@volcren/inventory")
+local InventoryLayout = require("@volcren/inventory_layout")
 local Log = require("@volcren/log")
 local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
@@ -44,6 +47,34 @@ Quetzal.CHECK_TIMEOUT_MS = 2400
 Quetzal.POLL_MS = 50
 Quetzal.SETTLE_MS = 150
 Quetzal.OPEN_SETTLE_MS = { 250, 500 }
+
+Quetzal.TRANSPORT = "Quetzal whistle"
+Quetzal.CAPACITY = table.freeze({
+	["Basic quetzal whistle"] = { max = 5, recharge_at = { 2, 2 }, chance = 0.4 },
+	["Enhanced quetzal whistle"] = { max = 20, recharge_at = { 2, 5 }, chance = 1 },
+	["Perfected quetzal whistle"] = { max = 50, recharge_at = { 5, 10 }, chance = 1 },
+})
+Quetzal.MEATS = table.freeze({
+	{ name = "Raw dashing kebbit", charges = 3 },
+	{ name = "Raw pyre fox", charges = 2 },
+	{ name = "Raw kyatt", charges = 2 },
+	{ name = "Raw sunlight antelope", charges = 3 },
+	{ name = "Raw moonlight antelope", charges = 3 },
+	{ name = "Raw graahk", charges = 2 },
+	{ name = "Raw barb-tailed kebbit", charges = 1 },
+	{ name = "Raw larupia", charges = 1 },
+	{ name = "Quetzal feed", charges = 1 },
+	{ name = "Raw wild kebbit", charges = 1 },
+})
+Quetzal.MEAT_NAMES = {} :: { [string]: boolean }
+for _, meat in ipairs(Quetzal.MEATS) do
+	Quetzal.MEAT_NAMES[meat.name] = true
+end
+table.freeze(Quetzal.MEAT_NAMES)
+Quetzal.PITRI = { id = 13135, option = "Recharge-whistle", tile = { x = 1558, y = 3046, plane = 2 } }
+Quetzal.GUILD_RADIUS = 40
+Quetzal.LAND_TIMEOUT_MS = 12000
+Quetzal.RECHARGE_SETTLE_MS = { 1200, 2000 }
 
 export type Site =
 	"Civitas illa Fortis"
@@ -563,6 +594,10 @@ end
 
 function Quetzal.set_charges(charges: number)
 	track()
+	local now = Host.unix_time() * 1000
+	if now > tracked.time then
+		tracked.time, tracked.uid = now, -1
+	end
 	tracked.charges = charges
 end
 
@@ -597,6 +632,270 @@ function Quetzal.signal_last(): boolean
 	end
 	spend()
 	return true
+end
+
+export type Capacity = { max: number, recharge_at: { number }, chance: number }
+
+local recharge: { whistle: string?, at: number?, gave_up: boolean } = { whistle = nil, at = nil, gave_up = false }
+
+local WALK: Walker.WalkOptions = { transports = { exclude = { [Quetzal.TRANSPORT] = true } } }
+
+function Quetzal.whistle(): (string?, Capacity?)
+	for _, item in ipairs(Inventory.items() or {}) do
+		if table.find(Quetzal.WHISTLES, item.id) ~= nil then
+			return item.name, (Quetzal.CAPACITY :: { [string]: Capacity })[item.name or ""]
+		end
+	end
+	return nil, nil
+end
+
+local function recharge_point(whistle: string, capacity: Capacity): number
+	if recharge.whistle ~= whistle or recharge.at == nil then
+		local lo, hi = capacity.recharge_at[1], capacity.recharge_at[2]
+		local at = if Random.chance(capacity.chance) then Biometrics.random_mode_integer(lo, lo, hi) else 1
+		recharge.whistle, recharge.at = whistle, at
+		Log.log("Quetzal", `The {whistle} recharges at {at} charges or fewer`)
+	end
+	return recharge.at :: number
+end
+
+function Quetzal.recharge_due(): boolean
+	if recharge.gave_up then
+		return false
+	end
+	local whistle, capacity = Quetzal.whistle()
+	if whistle == nil or capacity == nil then
+		return false
+	end
+	local charges = Quetzal.charges(true)
+	return charges ~= nil and charges <= math.max(1, recharge_point(whistle, capacity))
+end
+
+local function unnoted_meat(): { [string]: number }
+	local held: { [string]: number } = {}
+	local items = Inventory.items() or {}
+	local ids: { number } = {}
+	for _, item in ipairs(items) do
+		table.insert(ids, item.id)
+	end
+	local stackable = Host.item_stackable(ids) or {}
+	for i, item in ipairs(items) do
+		local name = (item.name or "") :: string
+		if stackable[i] == false and Quetzal.MEAT_NAMES[name] then
+			held[name] = (held[name] or 0) + 1
+		end
+	end
+	return held
+end
+
+local function meat_charges(held: { [string]: number }): number
+	local total = 0
+	for _, meat in ipairs(Quetzal.MEATS) do
+		total += (held[meat.name] or 0) * meat.charges
+	end
+	return total
+end
+
+type Picks = { { name: string, count: number } }
+
+local function meat_picks(needed: number): Picks
+	local stock: { [string]: number } = {}
+	for _, meat in ipairs(Quetzal.MEATS) do
+		stock[meat.name] = Bankmain.count_ex(meat.name) or 0
+	end
+	local picks: { [string]: number } = {}
+	for _, meat in ipairs(Quetzal.MEATS) do
+		local take = math.min(stock[meat.name], needed // meat.charges)
+		picks[meat.name] = take
+		needed -= take * meat.charges
+	end
+	for i = #Quetzal.MEATS, 1, -1 do
+		local meat = Quetzal.MEATS[i]
+		if needed <= 0 then
+			break
+		elseif stock[meat.name] > picks[meat.name] then
+			picks[meat.name] += 1
+			needed -= meat.charges
+		end
+	end
+	local list: Picks = {}
+	for _, meat in ipairs(Quetzal.MEATS) do
+		if picks[meat.name] > 0 then
+			table.insert(list, { name = meat.name, count = picks[meat.name] })
+		end
+	end
+	return list
+end
+
+type Stash = { layout: InventoryLayout.Layout, runs: { { id: number, name: string, quantity: number } } }
+
+local function stash_all_but_whistle(): Stash?
+	local layout = InventoryLayout.from_client("before the whistle recharge")
+	if layout == nil or not Bankmain.deposit_different(Quetzal.WHISTLES :: { number | string }) then
+		return nil
+	end
+	local left: { [number]: number } = {}
+	for _, item in ipairs(Inventory.items() or {}) do
+		left[item.slot] = item.id
+	end
+	local stash: Stash = { layout = layout, runs = {} }
+	for _, slot in ipairs(layout.slots) do
+		if left[slot.slot] ~= slot.id then
+			local last = stash.runs[#stash.runs]
+			local amount = if slot.stackable then slot.min else 1
+			if last and last.id == slot.id and not slot.stackable then
+				last.quantity += 1
+			else
+				table.insert(stash.runs, { id = slot.id, name = slot.name, quantity = amount })
+			end
+		end
+	end
+	return stash
+end
+
+local function take_meat(picks: Picks): (Stash?, string?)
+	local slots = 0
+	for _, pick in ipairs(picks) do
+		slots += pick.count
+	end
+	local stash: Stash? = nil
+	if slots > (Inventory.free_slots() or 0) then
+		stash = stash_all_but_whistle()
+		if stash == nil then
+			return nil, "couldn't make room for the meat"
+		end
+		Log.log("Quetzal", `Deposited {#stash.runs} slots and stacks to make room for the meat`)
+	end
+	for _, pick in ipairs(picks) do
+		if Bankmain.withdraw(pick.name, pick.count, false) then
+			Log.log("Quetzal", `Withdrew {pick.count} {pick.name}`)
+		end
+	end
+	return stash, nil
+end
+
+local function fly_to_guild(): boolean
+	if (Quetzal.charges(true) or 0) < 1 then
+		return false
+	end
+	local opened, why = Quetzal.signal()
+	if not opened then
+		Log.log("Quetzal", `Couldn't fly to the Hunter Guild: {why or "the map didn't open"}`)
+		return false
+	end
+	if not Quetzal.select(Quetzal.Site.HunterGuild) then
+		Quetzal.close()
+		return false
+	end
+	return Widgets.wait_within(function(): boolean
+		local me = Walker.position()
+		return me ~= nil and Walker.distance(me, Quetzal.PITRI.tile) <= Quetzal.GUILD_RADIUS
+	end, Quetzal.LAND_TIMEOUT_MS, Quetzal.POLL_MS)
+end
+
+local function walk_to_pitri(): (boolean, string?)
+	local options = table.clone(WALK)
+	options.near, options.plane = 3, Quetzal.PITRI.tile.plane
+	local ok, walked = pcall(Walker.walk, Quetzal.PITRI.tile, options)
+	if not ok then
+		return false, tostring(walked)
+	end
+	return walked, if walked then nil else "couldn't walk to Soar Leader Pitri"
+end
+
+local function feed_pitri(max: number): (boolean, string?)
+	local me = Walker.position()
+	local pitri = if me then Npcs.nearest(Quetzal.PITRI.id, me) else nil
+	if pitri == nil then
+		return false, "Soar Leader Pitri isn't here"
+	end
+	local before = Quetzal.charges(true) or 0
+	local held = meat_charges(unnoted_meat())
+	if not Npcs.approach(pitri, Quetzal.PITRI.option) then
+		return false, `couldn't {Quetzal.PITRI.option} with Soar Leader Pitri`
+	end
+	Random.sleep(Quetzal.RECHARGE_SETTLE_MS[1], Quetzal.RECHARGE_SETTLE_MS[2])
+	local added = held - meat_charges(unnoted_meat())
+	if added <= 0 then
+		local checked = Quetzal.charges()
+		return false, `Soar Leader Pitri took no meat; the whistle has {checked or "unknown"} charges`
+	end
+	local after = math.min(before + added, max)
+	Quetzal.set_charges(after)
+	Log.log("Quetzal", `Whistle recharged: {before} -> {after}`)
+	return true, nil
+end
+
+local function restore(stash: Stash?, picks: Picks)
+	local held = unnoted_meat()
+	local leftover: Picks = {}
+	for _, pick in ipairs(picks) do
+		local count = math.min(pick.count, held[pick.name] or 0)
+		if count > 0 then
+			table.insert(leftover, { name = pick.name, count = count })
+		end
+	end
+	if stash == nil and #leftover == 0 then
+		return
+	end
+	if not Bankmain.open(nil, WALK) then
+		error("Quetzal: couldn't open a bank to put the inventory back", 0)
+	end
+	for _, meat in ipairs(leftover) do
+		Bankmain.deposit(meat.name, meat.count)
+	end
+	for _, item in ipairs(if stash then stash.runs else {}) do
+		local unnoted = (Bankmain.count_ex(item.id) or 0) > 0
+		local took = if unnoted
+			then Bankmain.withdraw(item.id, item.quantity, false)
+			else Bankmain.withdraw(item.name, item.quantity, true)
+		if not took then
+			error(`Quetzal: couldn't take back {item.quantity} {item.name} from the bank`, 0)
+		end
+	end
+	Bankmain.close()
+	if stash and not InventoryLayout.reorder(stash.layout) then
+		Log.log("Quetzal", "Couldn't put every item back in its slot")
+	end
+end
+
+function Quetzal.recharge(): (boolean, string?)
+	local whistle, capacity = Quetzal.whistle()
+	if whistle == nil or capacity == nil then
+		return false, "no whistle that takes charges is held"
+	end
+	local needed = capacity.max - (Quetzal.charges(true) or 0) - meat_charges(unnoted_meat())
+	Log.log("Quetzal", `Recharging the {whistle}`)
+	local stash: Stash? = nil
+	local picks: Picks = {}
+	if needed > 0 then
+		if not Bankmain.open(nil, WALK) then
+			return false, "couldn't open a bank"
+		end
+		picks = meat_picks(needed)
+		local why: string? = nil
+		if #picks > 0 then
+			stash, why = take_meat(picks)
+		end
+		Bankmain.close()
+		if why then
+			return false, why
+		end
+	end
+	if next(unnoted_meat()) == nil then
+		recharge.gave_up = true
+		Log.log("Quetzal", "No meat or quetzal feed in the bank, not recharging again this run")
+		return false, "no meat or quetzal feed"
+	end
+	fly_to_guild()
+	local walked, why = walk_to_pitri()
+	local fed = false
+	if walked then
+		fed, why = feed_pitri(capacity.max)
+	end
+	recharge.at = nil
+	restore(stash, picks)
+	return fed, why
 end
 
 return Quetzal
