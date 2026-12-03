@@ -8,6 +8,7 @@ local players = Host.players
 local varp = Host.varp
 type Npc = Host.Npc
 type Tile = Host.Tile
+local Combat = require("@volcren/combat")
 local Log = require("@volcren/log")
 local Npcs = require("@volcren/npcs")
 local SafeSpot = require("@volcren/safespot")
@@ -166,6 +167,9 @@ function CombatSafeSpot.weapon_range(): number?
 	end
 	if weapon == nil then
 		return 1
+	end
+	if Combat.autocast_index() > 0 and Combat.can_autocast() then
+		return CombatSafeSpot.MAX_RANGE
 	end
 	local params = item_params({ weapon })
 	local first = params and params[1]

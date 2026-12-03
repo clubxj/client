@@ -119,7 +119,7 @@ Definition:
 ```luau
 function CombatSafeSpot.weapon_range(): number?
 ```
-The worn weapon's `RANGE_PARAM`, plus `LONGRANGE_BONUS` on longrange, capped at `MAX_RANGE`; 1 unarmed, nil when unreadable. Ignores spells: pass `range = 10` when casting.
+`MAX_RANGE` while the worn weapon autocasts a spell; otherwise the weapon's `RANGE_PARAM`, plus `LONGRANGE_BONUS` on longrange, capped at `MAX_RANGE`; 1 unarmed, nil when unreadable. Manual casts aren't seen: pass `range = 10` for those.
 
 Example:
 ```luau
