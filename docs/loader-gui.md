@@ -23,7 +23,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `layouts.rs` | Equipment/inventory/prayer layouts, rules, picker |
 | `breaks.rs`, `xp.rs`, `counters.rs` | Break/sleep editors, run trackers |
 | `hider.rs` | Entity hider categories and the Entity hider tab's poll state |
-| `notifications.rs` | Webhook notifications (`settings/network/webhook/`): settings, filters, the Discord body and the sender thread |
+| `notifications.rs` | Webhook notifications (`settings/network/webhooks/`): settings, filters, the Discord body and the sender thread |
 | `proxies.rs` | Saved proxies (`settings/network/proxies/`, sealed `proxies.bin`) and each client's chosen proxy |
 | `form.rs` | Form spec rendering |
 | `queue.rs`, `app/queue_page.rs` | Queue model and pure rules (when an entry ends, what follows an exit, break carry-over); Queue page, start checks and the per-client runner |

@@ -831,7 +831,7 @@ pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
 pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 3] = [
     (NetworkTab::Http, ICON_HTTP, "HTTP"),
     (NetworkTab::Proxies, ICON_PROXIES, "Proxies"),
-    (NetworkTab::Webhook, ICON_WEBHOOK, "Webhook"),
+    (NetworkTab::Webhook, ICON_WEBHOOK, "Webhooks"),
 ];
 
 fn grid_cell() -> Div {

@@ -345,13 +345,11 @@ impl LoaderApp {
             (Page::Settings(SettingsTab::System), None),
             format!("{ICON_SETTINGS} settings/"),
         );
-        settings.folds = true;
         settings.children = settings_page::SETTINGS_TABS
             .iter()
             .map(|&(tab, icon, name)| {
                 let mut node = tab_node(tab, icon, name);
                 if let SettingsTab::Network(_) = tab {
-                    node.folds = true;
                     node.children = settings_page::NETWORK_TABS
                         .iter()
                         .map(|&(sub, icon, name)| tab_node(SettingsTab::Network(sub), icon, name))
