@@ -99,7 +99,12 @@ fn embed_sdk() {
     modules.sort();
     let entries: String = modules
         .iter()
-        .map(|(name, path)| format!("    ({name:?}, include_str!({:?})),\n", path.display().to_string()))
+        .map(|(name, path)| {
+            format!(
+                "    ({name:?}, include_str!({:?})),\n",
+                path.display().to_string()
+            )
+        })
         .collect();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     fs::write(

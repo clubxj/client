@@ -409,7 +409,8 @@ fn offset_adds(instrs: &[Instruction], tag: u32) -> Vec<(u32, u32)> {
         if x.checked_add(8).is_none_or(|y| y >= tag) {
             continue;
         }
-        let window = &instrs[n.saturating_sub(DECORATION_WINDOW)..(n + DECORATION_WINDOW + 1).min(instrs.len())];
+        let window = &instrs
+            [n.saturating_sub(DECORATION_WINDOW)..(n + DECORATION_WINDOW + 1).min(instrs.len())];
         let loaded = |register: Register| {
             window.iter().find_map(|i| {
                 (i.mnemonic() == Mnemonic::Mov
@@ -424,9 +425,7 @@ fn offset_adds(instrs: &[Instruction], tag: u32) -> Vec<(u32, u32)> {
         let Some(x_offset) = loaded(add.op0_register()) else {
             continue;
         };
-        let y_add = window
-            .iter()
-            .find(|i| adds_field(i) == Some((base, x + 8)));
+        let y_add = window.iter().find(|i| adds_field(i) == Some((base, x + 8)));
         if y_add.is_some_and(|y| loaded(y.op0_register()) == Some(x_offset + 4)) {
             found.push((x, x_offset));
         }

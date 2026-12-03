@@ -852,10 +852,18 @@ mod tests {
         let mut asked = 0;
         let points = [[0, 0, 0], [100, 0, 0], [0, 200, 0], [128, 256, -88]]
             .map(|[x, y, z]| Point::new(x, y, z));
-        let screen = project(&m, &layout, &mut terrain, &points, Viewpoint::default(), false, || {
-            asked += 1;
-            Some(Vec::new())
-        })
+        let screen = project(
+            &m,
+            &layout,
+            &mut terrain,
+            &points,
+            Viewpoint::default(),
+            false,
+            || {
+                asked += 1;
+                Some(Vec::new())
+            },
+        )
         .unwrap();
         assert_eq!(screen[0], [404.0, 302.0]);
         assert_eq!(screen[1], [454.0, 302.0]);
@@ -869,10 +877,18 @@ mod tests {
                 ((y as f32 / 2.0 + 0.5) as i32 * 2) as f32
             ]
         );
-        project(&m, &layout, &mut terrain, &points, Viewpoint::default(), false, || {
-            asked += 1;
-            Some(Vec::new())
-        })
+        project(
+            &m,
+            &layout,
+            &mut terrain,
+            &points,
+            Viewpoint::default(),
+            false,
+            || {
+                asked += 1;
+                Some(Vec::new())
+            },
+        )
         .unwrap();
         assert_eq!(
             asked, 1,
@@ -908,14 +924,21 @@ mod tests {
         let local = [[0, 0, 0], [100, 0, 0], [128, 256, -88]].map(|[x, y, z]| Point::new(x, y, z));
         let world = local.map(|p| crate::shapes::Point::from_local(p, [3200, 3136]));
         let mut terrain = None;
-        let expected = project(&m, &layout, &mut terrain, &local, Viewpoint::default(), true, || {
-            Some(Vec::new())
-        })
+        let expected = project(
+            &m,
+            &layout,
+            &mut terrain,
+            &local,
+            Viewpoint::default(),
+            true,
+            || Some(Vec::new()),
+        )
         .unwrap();
         let screen = project_world(&m, &layout, &mut terrain, &world, || Some(Vec::new())).unwrap();
         assert_eq!(screen, expected);
         let elsewhere = [crate::shapes::Point::from_local(local[0], [0, 0])];
-        let far = project_world(&m, &layout, &mut terrain, &elsewhere, || Some(Vec::new())).unwrap();
+        let far =
+            project_world(&m, &layout, &mut terrain, &elsewhere, || Some(Vec::new())).unwrap();
         assert_ne!(far, expected[..1]);
         assert_eq!(scene_base(&m, &layout), Some([3200, 3136]));
     }
@@ -956,9 +979,15 @@ mod tests {
         assert_eq!(shifted[0], camera.project(300, 200, ground - 40).0);
         assert_ne!(
             shifted,
-            project(&m, &layout, &mut terrain, &points, Viewpoint::default(), false, || Some(
-                Vec::new()
-            ))
+            project(
+                &m,
+                &layout,
+                &mut terrain,
+                &points,
+                Viewpoint::default(),
+                false,
+                || Some(Vec::new())
+            )
             .unwrap()
         );
     }

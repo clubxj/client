@@ -1,7 +1,7 @@
 use ipc::state::Layout;
 use serde::{Deserialize, Serialize};
 
-use crate::memory::{byte, read_string, Memory};
+use crate::memory::{Memory, byte, read_string};
 
 const MAX_WORLDS: i32 = 2048;
 const ENTRY_SIZE: u64 = 16;
@@ -87,7 +87,11 @@ fn panel(memory: &impl Memory, layout: &Layout, switcher: u64) -> Option<Panel> 
     let state = switcher + w.state as u64;
     let sizes = memory.ptr(switcher + w.layout as u64).filter(|&p| p != 0)?;
     let compact = byte(memory, state + w.compact as u64)? != 0;
-    let columns = if compact { w.compact_columns } else { w.columns };
+    let columns = if compact {
+        w.compact_columns
+    } else {
+        w.columns
+    };
     let list = switcher + w.list as u64;
     let shown_count = memory.i32(list + LIST_COUNT)?;
     let shown_data = memory.ptr(list + LIST_DATA).unwrap_or(0);
@@ -109,15 +113,23 @@ fn panel(memory: &impl Memory, layout: &Layout, switcher: u64) -> Option<Panel> 
 
 pub fn world_select(memory: &impl Memory, layout: &Layout, client: u64) -> Option<WorldSelect> {
     let w = &layout.world_select;
-    let switcher = memory.ptr(layout.module_base + w.switcher as u64).unwrap_or(0);
+    let switcher = memory
+        .ptr(layout.module_base + w.switcher as u64)
+        .unwrap_or(0);
     let open = switcher != 0 && byte(memory, switcher + w.open as u64)? != 0;
     let count = memory.i32(layout.module_base + w.master_count as u64)?;
-    let data = memory.ptr(layout.module_base + w.master_worlds as u64).unwrap_or(0);
+    let data = memory
+        .ptr(layout.module_base + w.master_worlds as u64)
+        .unwrap_or(0);
     Some(WorldSelect {
         open,
         current: memory.i32(client + w.current_world as u64)?,
         worlds: entries(memory, layout, count, data)?,
-        panel: if open { panel(memory, layout, switcher) } else { None },
+        panel: if open {
+            panel(memory, layout, switcher)
+        } else {
+            None
+        },
     })
 }
 
@@ -200,7 +212,11 @@ mod tests {
         assert_eq!(select.current, 304);
         assert_eq!(select.panel, None);
         assert_eq!(
-            select.worlds.iter().map(|w| (w.id, w.players, w.location)).collect::<Vec<_>>(),
+            select
+                .worlds
+                .iter()
+                .map(|w| (w.id, w.players, w.location))
+                .collect::<Vec<_>>(),
             [(301, 796, 7), (345, 59, 7)]
         );
         assert_eq!(select.worlds[1].types, 0x2000_0001);

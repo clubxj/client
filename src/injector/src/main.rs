@@ -535,7 +535,9 @@ fn main() -> ExitCode {
     if let ["check", rest @ ..] = args.as_slice() {
         return check_files(rest);
     }
-    eprintln!("injector only runs on Windows or under Wine (except `check` and `run` with no pid).");
+    eprintln!(
+        "injector only runs on Windows or under Wine (except `check` and `run` with no pid)."
+    );
     ExitCode::FAILURE
 }
 

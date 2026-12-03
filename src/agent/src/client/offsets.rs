@@ -391,8 +391,15 @@ impl<'a> Pe<'a> {
             .iter()
             .map(|&(begin, end, unwind)| (begin, end, Some(unwind)))
             .collect();
-        pe.functions = entries.iter().map(|&(begin, end, _)| (begin, end)).collect();
-        all.extend(pe.leaf_functions().into_iter().map(|(begin, end)| (begin, end, None)));
+        pe.functions = entries
+            .iter()
+            .map(|&(begin, end, _)| (begin, end))
+            .collect();
+        all.extend(
+            pe.leaf_functions()
+                .into_iter()
+                .map(|(begin, end)| (begin, end, None)),
+        );
         all.sort_unstable();
         pe.functions = all.iter().map(|&(begin, end, _)| (begin, end)).collect();
         pe.unwinds = all.iter().map(|&(_, _, unwind)| unwind).collect();
@@ -579,7 +586,10 @@ fn world_base_in(code: &[u8], rva: u32) -> Option<u32> {
                 && i.op0_kind() == OpKind::Register
                 && i.op1_kind() == OpKind::Memory
                 && i.memory_index() == Register::None
-                && !matches!(i.memory_base(), Register::None | Register::RIP | Register::RSP)
+                && !matches!(
+                    i.memory_base(),
+                    Register::None | Register::RIP | Register::RSP
+                )
         })
         .map(|i| (i.memory_base(), i.memory_displacement64() as i64))
         .collect();
@@ -2009,9 +2019,8 @@ mod tests {
         );
         let decoration = find_decoration_layout(&pe, &scene).expect("decoration layout not found");
         assert_eq!(find_item_pile(&pe, &decoration), Ok(0x120));
-        let local =
-            find_local_projection(&pe, client, interfaces.canvas, &projection, &scene)
-                .expect("local projection not found");
+        let local = find_local_projection(&pe, client, interfaces.canvas, &projection, &scene)
+            .expect("local projection not found");
         println!("{local:x?}");
         assert_eq!(
             local,
@@ -2327,7 +2336,12 @@ mod tests {
                 find_appearance_decoder(pe, names.player_name, player.player_index),
             );
             let model = found("NPC model", build, find_npc_model(pe));
-            assert_eq!(model.definition, names.npc_definition, "{}", build.display());
+            assert_eq!(
+                model.definition,
+                names.npc_definition,
+                "{}",
+                build.display()
+            );
             let vertices = found("model vertices", build, find_model_vertices(pe, &model));
             found("model faces", build, find_model_faces(pe, &vertices));
             found(

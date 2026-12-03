@@ -18,7 +18,12 @@ pub fn interface_rects(tree: &WidgetTree, [width, height]: [i32; 2]) -> Vec<Rect
         .filter_map(|tree_widget| {
             let w = &tree_widget.widget;
             clip(
-                [w.x, w.y, w.x.saturating_add(w.width), w.y.saturating_add(w.height)],
+                [
+                    w.x,
+                    w.y,
+                    w.x.saturating_add(w.width),
+                    w.y.saturating_add(w.height),
+                ],
                 [width, height],
             )
         })
@@ -38,7 +43,12 @@ fn opaque(TreeWidget { widget, detail, .. }: &TreeWidget) -> bool {
 
 fn clip([x1, y1, x2, y2]: [i32; 4], [width, height]: [i32; 2]) -> Option<Rect> {
     let fit = |v: i32, max: i32| v.clamp(0, max.clamp(0, i32::from(i16::MAX))) as i16;
-    let rect = [fit(x1, width), fit(y1, height), fit(x2, width), fit(y2, height)];
+    let rect = [
+        fit(x1, width),
+        fit(y1, height),
+        fit(x2, width),
+        fit(y2, height),
+    ];
     (area(rect) > 0).then_some(rect)
 }
 
@@ -51,7 +61,12 @@ fn contains(outer: Rect, inner: Rect) -> bool {
 }
 
 fn union(a: Rect, b: Rect) -> Rect {
-    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
 }
 
 fn simplify(mut rects: Vec<Rect>) -> Vec<Rect> {
@@ -141,7 +156,10 @@ mod tests {
             &tree(vec![widget(GRAPHIC, [0, 1563, 908, 249], 1017), filled]),
             VIEWPORT,
         );
-        assert_eq!(sorted(rects), [[0, 1563, 908, 1812], [947, 1335, 1321, 1782]]);
+        assert_eq!(
+            sorted(rects),
+            [[0, 1563, 908, 1812], [947, 1335, 1321, 1782]]
+        );
     }
 
     #[test]
@@ -158,14 +176,20 @@ mod tests {
             hidden,
             clear,
         ];
-        assert_eq!(interface_rects(&tree(widgets), VIEWPORT), Vec::<Rect>::new());
+        assert_eq!(
+            interface_rects(&tree(widgets), VIEWPORT),
+            Vec::<Rect>::new()
+        );
     }
 
     #[test]
     fn half_transparent_widgets_still_mask() {
         let mut counter = widget(GRAPHIC, [679, 0, 226, 50], 1176);
         counter.detail.opacity = 100;
-        assert_eq!(interface_rects(&tree(vec![counter]), VIEWPORT), [[679, 0, 905, 50]]);
+        assert_eq!(
+            interface_rects(&tree(vec![counter]), VIEWPORT),
+            [[679, 0, 905, 50]]
+        );
     }
 
     #[test]
@@ -174,7 +198,10 @@ mod tests {
             widget(GRAPHIC, [1321, -2, 120, 1854], 7),
             widget(GRAPHIC, [-10, -10, 1500, 1900], 8),
         ];
-        assert_eq!(interface_rects(&tree(widgets), VIEWPORT), [[1321, 0, 1420, 1852]]);
+        assert_eq!(
+            interface_rects(&tree(widgets), VIEWPORT),
+            [[1321, 0, 1420, 1852]]
+        );
     }
 
     #[test]
@@ -183,7 +210,10 @@ mod tests {
             widget(GRAPHIC, [959, 1313, 350, 492], 1),
             widget(GRAPHIC, [1017, 1390, 234, 63], 2),
         ];
-        assert_eq!(interface_rects(&tree(widgets), VIEWPORT), [[959, 1313, 1309, 1805]]);
+        assert_eq!(
+            interface_rects(&tree(widgets), VIEWPORT),
+            [[959, 1313, 1309, 1805]]
+        );
     }
 
     #[test]

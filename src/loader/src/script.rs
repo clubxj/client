@@ -717,9 +717,8 @@ mod tests {
 
     #[test]
     fn report_notification_arrives_as_a_notification_not_output() {
-        let mut script = start(
-            "report_notification({ kind = 'message', text = 'Got a pet' })\nprint('after')",
-        );
+        let mut script =
+            start("report_notification({ kind = 'message', text = 'Got a pet' })\nprint('after')");
         let (lines, _) = wait(&mut script, Duration::from_secs(5));
         assert_eq!(
             lines,

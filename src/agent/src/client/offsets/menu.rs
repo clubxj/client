@@ -776,7 +776,10 @@ fn minimenu_offset(pe: &Pe, vtable: u32) -> Result<u64, ScanError> {
             found.extend(instrs[at.saturating_sub(6)..at].iter().rev().find_map(|i| {
                 (i.mnemonic() == Mnemonic::Lea
                     && i.op0_register() == Register::RCX
-                    && !matches!(i.memory_base(), Register::RIP | Register::RSP | Register::RBP)
+                    && !matches!(
+                        i.memory_base(),
+                        Register::RIP | Register::RSP | Register::RBP
+                    )
                     && i.memory_index() == Register::None
                     && i.memory_displacement64() != 0)
                     .then(|| i.memory_displacement64())
@@ -795,7 +798,10 @@ fn sub_object_stores(pe: &Pe) -> HashMap<u64, HashSet<u64>> {
                 && i.op0_kind() == OpKind::Memory
                 && i.memory_size() == iced_x86::MemorySize::UInt64
                 && i.op1_kind() == OpKind::Register
-                && !matches!(i.memory_base(), Register::RIP | Register::RSP | Register::RBP)
+                && !matches!(
+                    i.memory_base(),
+                    Register::RIP | Register::RSP | Register::RBP
+                )
                 && i.memory_index() == Register::None
                 && (0x100..0x2000).contains(&i.memory_displacement64());
             if !field {
@@ -804,7 +810,10 @@ fn sub_object_stores(pe: &Pe) -> HashMap<u64, HashSet<u64>> {
             let view = instrs[n.saturating_sub(12)..n].iter().rev().find_map(|j| {
                 (j.op0_register() == i.op1_register()).then(|| {
                     (j.mnemonic() == Mnemonic::Lea
-                        && !matches!(j.memory_base(), Register::RIP | Register::RSP | Register::RBP)
+                        && !matches!(
+                            j.memory_base(),
+                            Register::RIP | Register::RSP | Register::RBP
+                        )
                         && j.memory_index() == Register::None
                         && (0x100..0x2000).contains(&j.memory_displacement64()))
                     .then(|| j.memory_displacement64())

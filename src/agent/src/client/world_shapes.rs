@@ -295,7 +295,13 @@ fn screen_mesh(state: &State) -> Mesh {
         } = shape
         {
             if let Some(face) = glyphs.face(*bold) {
-                mesh.label(face, text, [*x as f32, *y as f32], *color, Anchor::BottomLeft);
+                mesh.label(
+                    face,
+                    text,
+                    [*x as f32, *y as f32],
+                    *color,
+                    Anchor::BottomLeft,
+                );
             }
         }
     }
@@ -345,7 +351,8 @@ impl Mesh {
                 width,
                 closed,
             } => {
-                let ends: Vec<Option<[f32; 2]>> = screen.by_ref().take(points.len()).map(shown).collect();
+                let ends: Vec<Option<[f32; 2]>> =
+                    screen.by_ref().take(points.len()).map(shown).collect();
                 let edges = match (*closed, ends.len()) {
                     (true, n) if n > 2 => n,
                     (_, n) => n.saturating_sub(1),
@@ -582,7 +589,13 @@ mod tests {
         assert_eq!(heavy.font.max_height, 6);
         assert_ne!(heavy.places[b'A' as usize], plain.places[b'A' as usize]);
         let mut mesh = Mesh::default();
-        mesh.label(plain, "A", [100.0, 50.0], [1, 2, 3, 200], Anchor::BottomCentre);
+        mesh.label(
+            plain,
+            "A",
+            [100.0, 50.0],
+            [1, 2, 3, 200],
+            Anchor::BottomCentre,
+        );
         assert_eq!(mesh.vertices.len(), 5 * 6);
         let text = &mesh.vertices[4 * 6];
         assert_eq!(text.position, [96.0, 42.0]);
@@ -591,15 +604,34 @@ mod tests {
         assert_eq!(mesh.vertices[3 * 6].position, [98.0, 44.0]);
         assert_eq!(mesh.vertices[0].color, [0, 0, 0, 200]);
         let mut mesh = Mesh::default();
-        mesh.label(plain, "A\nAA", [100.0, 50.0], [1, 2, 3, 200], Anchor::BottomCentre);
+        mesh.label(
+            plain,
+            "A\nAA",
+            [100.0, 50.0],
+            [1, 2, 3, 200],
+            Anchor::BottomCentre,
+        );
         assert_eq!(mesh.vertices.len(), 3 * 5 * 6);
         let first = &mesh.vertices[12 * 6];
         let second = &mesh.vertices[13 * 6];
         assert_eq!(first.position, [96.0, 32.0]);
         assert_eq!(second.position, [92.0, 42.0]);
-        assert_eq!(Glyphs::new(vec![font()], 2).face(true).unwrap().font.max_height, 5);
+        assert_eq!(
+            Glyphs::new(vec![font()], 2)
+                .face(true)
+                .unwrap()
+                .font
+                .max_height,
+            5
+        );
         let mut mesh = Mesh::default();
-        mesh.label(plain, "A\nAA", [100.0, 50.0], [1, 2, 3, 200], Anchor::BottomLeft);
+        mesh.label(
+            plain,
+            "A\nAA",
+            [100.0, 50.0],
+            [1, 2, 3, 200],
+            Anchor::BottomLeft,
+        );
         assert_eq!(mesh.vertices[12 * 6].position, [100.0, 32.0]);
         assert_eq!(mesh.vertices[13 * 6].position, [100.0, 42.0]);
     }

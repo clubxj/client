@@ -152,7 +152,10 @@ mod tests {
             },
         ];
         assert_eq!(
-            shapes.iter().map(|s| s.points().count()).collect::<Vec<_>>(),
+            shapes
+                .iter()
+                .map(|s| s.points().count())
+                .collect::<Vec<_>>(),
             [2, 2, 1, 0, 0]
         );
         assert_eq!(decode(&encode(&shapes)), Some(shapes));

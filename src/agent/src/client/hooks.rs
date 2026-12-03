@@ -304,14 +304,14 @@ unsafe fn draw_frame() {
                 .unwrap_or_else(|e| e.into_inner())
                 .alive(mem_manager.overlay_writer()))
         .then(|| {
-                let serial = mem_manager.overlay_serial();
-                let slot = serial as usize & 1;
-                let size = mem_manager.overlay_size(slot);
-                (mem_manager.overlay_ptr(slot), size, serial)
-            })
-            .filter(|&(_, [painted_width, painted_height], _)| {
-                image_fits(painted_width, painted_height)
-            });
+            let serial = mem_manager.overlay_serial();
+            let slot = serial as usize & 1;
+            let size = mem_manager.overlay_size(slot);
+            (mem_manager.overlay_ptr(slot), size, serial)
+        })
+        .filter(|&(_, [painted_width, painted_height], _)| {
+            image_fits(painted_width, painted_height)
+        });
         let dest = (fits && mem_manager.capture_enabled()).then(|| mem_manager.image_ptr());
         (
             mem_manager.get_mouse_position(),

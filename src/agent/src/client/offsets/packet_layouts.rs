@@ -560,7 +560,9 @@ mod tests {
                 panic!("packet layouts not found in {}: {error:?}", build.display())
             });
             if found.sizes.len() != java.len() {
-                assert!(found.layouts.iter().filter(|l| l.is_some()).count() > found.sizes.len() / 2);
+                assert!(
+                    found.layouts.iter().filter(|l| l.is_some()).count() > found.sizes.len() / 2
+                );
                 return;
             }
             let (mut same, mut different, mut only_here, mut only_java) = (0, Vec::new(), 0, 0);

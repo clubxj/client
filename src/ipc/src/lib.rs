@@ -216,7 +216,10 @@ mod tests {
         assert_eq!(core::mem::offset_of!(Header, frame_serial), 57);
         assert_eq!(core::mem::offset_of!(Header, overlay_sizes), 61);
         assert_eq!(core::mem::offset_of!(Header, overlay_writer), 77);
-        assert_eq!(HEADER_SIZE, PREAMBLE_SIZE + 28 + 3 + 4 + 8 + 4 + 1 + 4 + 16 + 4);
+        assert_eq!(
+            HEADER_SIZE,
+            PREAMBLE_SIZE + 28 + 3 + 4 + 8 + 4 + 1 + 4 + 16 + 4
+        );
     }
 
     #[test]

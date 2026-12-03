@@ -362,7 +362,10 @@ impl Run {
             .as_ref()
             .and_then(|exit| exit.reason.as_deref())
             .map(scrub);
-        match (self.finished.as_ref()?, self.exit.as_ref().map(|exit| &exit.status)) {
+        match (
+            self.finished.as_ref()?,
+            self.exit.as_ref().map(|exit| &exit.status),
+        ) {
             ((_, true), _) => None,
             ((Err(error), false), _) => Some(Ending::Failed(scrub(error))),
             ((Ok(()), false), Some(injector::form::ExitStatus::Blocked)) => {

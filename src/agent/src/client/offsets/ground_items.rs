@@ -320,4 +320,3 @@ pub fn find_item_pile(pe: &Pe, decoration: &DecorationLayout) -> Result<u32, Sca
     }
     one(found)
 }
-

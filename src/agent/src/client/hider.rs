@@ -353,7 +353,13 @@ pub fn on_frame() {
     match layout {
         Some(layout) if walk != 0 => {
             let wanted = collect(rule, layout, mask, walk);
-            apply(&mut tracked.hidden, &wanted.hidden, rule.hider.hidden, 1, walk);
+            apply(
+                &mut tracked.hidden,
+                &wanted.hidden,
+                rule.hider.hidden,
+                1,
+                walk,
+            );
             apply(
                 &mut tracked.hidden_2d,
                 &wanted.hidden_2d,

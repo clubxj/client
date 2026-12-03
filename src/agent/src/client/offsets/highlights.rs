@@ -45,7 +45,10 @@ fn binding_at(pe: &Pe, thunk: u32) -> Option<Binding> {
         i.mnemonic() == Mnemonic::Add
             && i.op0_kind() == OpKind::Register
             && i.op0_register() == Register::RCX
-            && matches!(i.op1_kind(), OpKind::Immediate32to64 | OpKind::Immediate8to64)
+            && matches!(
+                i.op1_kind(),
+                OpKind::Immediate32to64 | OpKind::Immediate8to64
+            )
     })?;
     let manager = rest[add].immediate(1) as u32;
     let function = rest[add + 1..].iter().find_map(call_target)?;

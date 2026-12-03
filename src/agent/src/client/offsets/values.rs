@@ -145,7 +145,9 @@ pub fn find_varcs(pe: &Pe, client: u32) -> Result<Varcs, ScanError> {
     let (lookup, (begin, entry_size, kind, value)) = single(
         &call_targets(pe)
             .into_iter()
-            .filter_map(|target| Some((target, varc_lookup(&decode_at(pe, target, LOOKUP_INSTRS))?)))
+            .filter_map(|target| {
+                Some((target, varc_lookup(&decode_at(pe, target, LOOKUP_INSTRS))?))
+            })
             .collect::<Vec<_>>(),
     )?;
     let object = one(callers(pe, lookup)

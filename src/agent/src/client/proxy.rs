@@ -759,7 +759,11 @@ unsafe fn sweep(keep: Option<&[SocketAddr]>) -> u32 {
     let pending = std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()));
     let stale: Vec<(usize, SocketAddr)> = {
         let mut routed = ROUTED.lock().unwrap_or_else(|e| e.into_inner());
-        let stale = routed.iter().copied().filter(|(_, proxy)| !kept(proxy)).collect();
+        let stale = routed
+            .iter()
+            .copied()
+            .filter(|(_, proxy)| !kept(proxy))
+            .collect();
         routed.retain(|(_, proxy)| kept(proxy));
         stale
     };
