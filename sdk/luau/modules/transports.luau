@@ -82,12 +82,13 @@ Transports.RIDE_NPC_RANGE = 12
 Transports.RIDE_NPC_LOOKS = 8
 Transports.SHORTCUTS = true
 Transports.SHORTCUT_MIN_SAVING_TILES = 10
+Transports.WALK_CLIMBS = 30
 Transports.VALID_FOR_MS = 20 * 1000
 Transports.PLANE_CHANGE_TICKS = 4
 Transports.CONFIRM_WALK_TILES = 64
 Transports.CONFIRM_WALK_NEAR = 2
 Transports.PLANNED_WALK_TILES = { min = 16, max = 400 }
-Transports.PLANNED_WALK_SEARCHES = 5
+Transports.PLANNED_WALK_SEARCHES = 20
 Transports.INVENTORY = 93
 Transports.WORN = 94
 Transports.DOCK_NEAR = 3
@@ -585,6 +586,7 @@ end
 
 type Gated = { keys: { string }, across: { Transport }, by_ends: { [string]: { Transport } }, at: number }
 local gated_rows: { [boolean]: Gated } = {}
+local gated_for_held: { held: { [number]: number }, on: boolean, made: Gated }? = nil
 
 local function turned_off(): { [string]: boolean }
 	local off: { [string]: boolean } = {}
@@ -654,13 +656,18 @@ local function pass_row_ok(t: Transport, c: Check): boolean
 	return holds(t, c) and Transports.skills_met(t, c.levels) and Transports.quests_done(t, c.quests) and pass_ok(t, c)
 end
 
-local function gated(shortcuts: boolean?): Gated
+local function gated(shortcuts: boolean?, held_items: { [number]: number }?): Gated
 	local on = (if shortcuts ~= nil then shortcuts else Transports.SHORTCUTS) and not turned_off().shortcuts
 	local kept = gated_rows[on]
-	if kept ~= nil and time() - kept.at < Transports.VALID_FOR_MS then
+	if held_items == nil and kept ~= nil and time() - kept.at < Transports.VALID_FOR_MS then
 		return kept
 	end
+	local planned = gated_for_held
+	if held_items ~= nil and planned ~= nil and planned.held == held_items and planned.on == on then
+		return planned.made
+	end
 	local c = new_check()
+	c.held = held_items
 	local keys: { string } = {}
 	local across: { Transport } = {}
 	local by_ends: { [string]: { Transport } } = {}
@@ -708,7 +715,11 @@ local function gated(shortcuts: boolean?): Gated
 		end
 	end
 	local made = { keys = keys, across = across, by_ends = by_ends, at = time() }
-	gated_rows[on] = made
+	if held_items == nil then
+		gated_rows[on] = made
+	else
+		gated_for_held = { held = held_items, on = on, made = made }
+	end
 	return made
 end
 
@@ -1738,8 +1749,46 @@ end
 
 local function foot_route(from: Tile, goal: Tile, opts: Options): boolean
 	local a, b = endpoints(from, goal)
-	local route = Host.world_route(a, b, gated(opts.shortcuts).keys)
+	local route = Host.world_route(a, b, gated(opts.shortcuts, opts.held).keys)
 	return route == nil or route.reachable
+end
+
+type Climb = { over: Tile, onto: Tile }
+
+local function climb_chain(from: Tile, goal: Tile, keys: { string }): ({ Climb }?, boolean)
+	local chain: { Climb } = {}
+	local a, b = endpoints(from, goal)
+	for _ = 1, Transports.WALK_CLIMBS do
+		local route = Host.world_route(a, b, keys)
+		if route == nil or not route.known then
+			return nil, #chain > 0
+		end
+		if not route.reachable then
+			return nil, true
+		end
+		local over, onto = route.from, route.to
+		if over == nil or onto == nil then
+			return chain, true
+		end
+		table.insert(chain, { over = over, onto = onto })
+		a = { x = onto.x, y = onto.y, plane = onto.plane }
+	end
+	return nil, true
+end
+
+local function climbing_walk_ticks(from: Tile, goal: Tile, opts: Options): number?
+	local a, b = endpoints(from, goal)
+	local chain, known = climb_chain(a, b, gated(opts.shortcuts, opts.held).keys)
+	if chain == nil then
+		return if known then math.huge else nil
+	end
+	local ticks = 0
+	local at: Tile = a
+	for _, climb in chain do
+		ticks += gap(at, climb.over) * Transports.WALK_TICKS_PER_TILE + Transports.PLANE_CHANGE_TICKS
+		at = climb.onto
+	end
+	return ticks + gap(at, b) * Transports.WALK_TICKS_PER_TILE
 end
 
 local function planner_reaches(from: Tile, goal: Tile, opts: Options): boolean
@@ -1749,7 +1798,7 @@ local function planner_reaches(from: Tile, goal: Tile, opts: Options): boolean
 	local a, b = endpoints(from, goal)
 	local plan = Host.nav_plan(a, b, {
 		near = Transports.CONFIRM_WALK_NEAR,
-		allow_climbs = gated(opts.shortcuts).keys,
+		allow_climbs = gated(opts.shortcuts, opts.held).keys,
 		shortcut_saving = Transports.SHORTCUT_MIN_SAVING_TILES,
 	})
 	return plan ~= nil and plan.reached == true
@@ -1764,7 +1813,7 @@ local function planned_walk_ticks(from: Tile, goal: Tile, opts: Options): number
 	local a, b = endpoints(from, goal)
 	local plan = Host.nav_plan(a, b, {
 		near = Transports.CONFIRM_WALK_NEAR,
-		allow_climbs = gated(opts.shortcuts).keys,
+		allow_climbs = gated(opts.shortcuts, opts.held).keys,
 		shortcut_saving = Transports.SHORTCUT_MIN_SAVING_TILES,
 	})
 	if plan == nil or not plan.reached then
@@ -1848,7 +1897,7 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 		prefer_house(nodes, out, at[tile_key(House.TILE.x, House.TILE.y, House.TILE.plane)], inside)
 	end
 
-	local ways = gated(opts.shortcuts).across
+	local ways = gated(opts.shortcuts, opts.held).across
 	local points: { Tile } = table.clone(nodes) :: any
 	for _, t in ipairs(ways) do
 		table.insert(points, t.origin :: Tile)
@@ -2076,6 +2125,9 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		end
 		local a, b = nodes[u], nodes[v]
 		local ticks = if walk_ticks(a, b) == math.huge then nil else planned_walk_ticks(a, b, opts)
+		if ticks == nil and walk_ticks(a, b) ~= math.huge then
+			ticks = climbing_walk_ticks(a, b, opts)
+		end
 		remember(u, v, ticks or false)
 		return true
 	end
@@ -2087,43 +2139,65 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		and foot_route(from, goal, opts)
 	local base = if on_foot then straight_ticks(origin, target) else walk_ticks(origin, target)
 	local planned = if not inside and base ~= math.huge then planned_walk_ticks(from, goal, opts) else nil
-	local direct = planned or base
-	remember(1, 2, if planned ~= nil or on_foot then direct else false)
+	local climbing = if not inside
+			and base ~= math.huge
+			and planned == nil
+		then climbing_walk_ticks(from, goal, opts)
+		else nil
+	local direct = planned or climbing or base
+	remember(1, 2, if planned ~= nil or climbing ~= nil or on_foot then direct else false)
 
+	local best: { Step }? = nil
+	local ticks = math.huge
+	local function keep(path: { Step })
+		local total = 0
+		for _, step in ipairs(path) do
+			local edge = step.edge
+			if edge then
+				total += edge.cost
+			else
+				plan(step.from, step.to)
+				total += walked(step.from, step.to)
+			end
+		end
+		if total < ticks then
+			best, ticks = path, total
+		end
+	end
 	local search = shortest(g, legs, 1)
 	for _ = 1, Transports.PLANNED_WALK_SEARCHES do
 		if cost_to(search, 2) == math.huge then
 			break
 		end
+		local path = path_to(search, 2)
 		local fresh = false
-		for _, step in ipairs(path_to(search, 2)) do
+		for _, step in ipairs(path) do
 			if not step.edge and plan(step.from, step.to) then
 				fresh = true
 			end
 		end
+		keep(path)
 		if not fresh then
 			break
 		end
 		search = shortest(g, legs, 1)
 	end
+	if cost_to(search, 2) ~= math.huge then
+		keep(path_to(search, 2))
+	end
 
-	if cost_to(search, 2) == math.huge then
+	if best == nil or ticks == math.huge then
 		return nil
 	end
 	local first: Edge? = nil
 	local rides_carpet = false
-	local ticks = 0
-	for _, step in ipairs(path_to(search, 2)) do
+	for _, step in ipairs(best) do
 		local edge = step.edge
 		if edge then
 			first = first or edge
-			ticks += edge.cost
 			if edge.route ~= nil and edge.route.transport.kind == "magic_carpets" then
 				rides_carpet = true
 			end
-		else
-			plan(step.from, step.to)
-			ticks += walked(step.from, step.to)
 		end
 	end
 	if first == nil then
@@ -2287,6 +2361,18 @@ local function use_up(tokens: { ItemToken }, have: { [number]: number }, worn: {
 	end
 end
 
+local function walk_climbs(from: Tile, to: Tile, ways: Gated): { Transport }
+	local found: { Transport } = {}
+	for _, climb in climb_chain(from, to, ways.keys) or {} do
+		local over, onto = climb.over, climb.onto
+		local rows = ways.by_ends[`{over.x},{over.y},{over.plane}>{onto.x},{onto.y},{onto.plane}`]
+		if rows ~= nil then
+			table.insert(found, rows[1])
+		end
+	end
+	return found
+end
+
 function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ Withdrawal }?, string?)
 	if not lib("@volcren/bankmain").is_open() then
 		return nil, "the bank isn't open"
@@ -2316,6 +2402,21 @@ function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ W
 		opts.prefer_house = Walker.PREFER_HOUSE
 	end
 	local slot_of: { [number]: number } = {}
+	local function take(alternatives: { { ItemToken } }): { ItemToken }?
+		local tokens, takes = settle_tokens(alternatives, have, bank, worn)
+		for id, n in takes do
+			have[id] = (have[id] or 0) + n
+			bank[id] -= n
+			local slot = slot_of[id]
+			if slot == nil then
+				table.insert(taken, { id = id, quantity = n })
+				slot_of[id] = #taken
+			else
+				taken[slot].quantity += n
+			end
+		end
+		return tokens
+	end
 	local at: Tile = from
 	for _ = 1, Walker.TRANSPORT_HOPS do
 		local pool = table.clone(have)
@@ -2324,22 +2425,17 @@ function Transports.withdrawals(from: Tile, goal: Tile, options: Options?): ({ W
 		end
 		opts.held = pool
 		local choice = Transports.choose(at, goal, opts)
+		local walk_to = if choice == nil then goal else choice.transport.origin
+		if walk_to ~= nil then
+			for _, climb in walk_climbs(at, walk_to :: Tile, gated(opts.shortcuts, pool)) do
+				take(parse_items(climb.items))
+			end
+		end
 		if choice == nil then
 			break
 		end
 		for _, alternatives in owed(choice) do
-			local tokens, takes = settle_tokens(alternatives, have, bank, worn)
-			for id, n in takes do
-				have[id] = (have[id] or 0) + n
-				bank[id] -= n
-				local slot = slot_of[id]
-				if slot == nil then
-					table.insert(taken, { id = id, quantity = n })
-					slot_of[id] = #taken
-				else
-					taken[slot].quantity += n
-				end
-			end
+			local tokens = take(alternatives)
 			if tokens ~= nil and (choice.kind == "spell" or choice.transport.consumable) then
 				use_up(tokens, have, worn)
 			end

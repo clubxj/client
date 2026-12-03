@@ -85,6 +85,79 @@ const CORRECTIONS: &[Correction] = &[
     },
 ];
 
+const LIGHT_SOURCE: &str = "LIGHT_SOURCE";
+const SAFE_LIGHT: &str = "SAFE_LIGHT";
+
+const LIT_NAKED_FLAMES: &[u32] = &[32, 33, 594, 4524];
+const LIT_LANTERNS: &[u32] = &[4531, 4534, 4539, 4550, 4702, 9065];
+const WORN_LIGHTS: &[u32] = &[
+    5013, 9804, 9805, 13137, 13138, 13139, 13140, 13280, 13342, 20720, 29777, 26824, 26826, 26828,
+    26830, 26832, 26834, 26836, 26838, 26840, 26842, 26844, 26846, 26848,
+];
+
+struct DarkEntrance {
+    file: &'static str,
+    menu: &'static str,
+    light: &'static str,
+}
+
+const fn dark(menu: &'static str, light: &'static str) -> DarkEntrance {
+    DarkEntrance {
+        file: "transports",
+        menu,
+        light,
+    }
+}
+
+const DARK_ENTRANCES: &[DarkEntrance] = &[
+    dark("Climb-down Dark hole 5947", SAFE_LIGHT),
+    dark("Enter Tunnel 6658", SAFE_LIGHT),
+    dark("Enter Cave entrance 2805", LIGHT_SOURCE),
+    dark("Enter Cave entrance 2806", LIGHT_SOURCE),
+    dark("Enter Cave entrance 2807", LIGHT_SOURCE),
+    dark("Enter Cave entrance 2808", LIGHT_SOURCE),
+    dark("Enter Cave entrance 2809", LIGHT_SOURCE),
+    dark("Enter Cave entrance 2811", LIGHT_SOURCE),
+    dark("Enter Crypt Entrance 32403", LIGHT_SOURCE),
+    dark("Climb-down Crevice 10416", LIGHT_SOURCE),
+    dark("Enter Cave entrance 3650", LIGHT_SOURCE),
+    dark("Mines Kazgar 7301", LIGHT_SOURCE),
+    dark("Mines Dartog 7301", LIGHT_SOURCE),
+    dark("Open Bone door 22945", LIGHT_SOURCE),
+];
+
+fn light_groups() -> [ItemName; 2] {
+    let group = |name: &str, ids: Vec<u32>| ItemName {
+        name: name.to_owned(),
+        ids,
+        staves: Vec::new(),
+        offhands: WORN_LIGHTS.to_vec(),
+    };
+    [
+        group(LIGHT_SOURCE, [LIT_NAKED_FLAMES, LIT_LANTERNS].concat()),
+        group(SAFE_LIGHT, LIT_LANTERNS.to_vec()),
+    ]
+}
+
+fn add_light_groups(names: &mut Vec<ItemName>) {
+    let groups = light_groups();
+    names.retain(|name| groups.iter().all(|group| group.name != name.name));
+    names.extend(groups);
+}
+
+fn also_needing(items: &str, group: &str) -> String {
+    let need = format!("{group}=1");
+    if items.trim().is_empty() {
+        return need;
+    }
+    items
+        .split('|')
+        .filter(|alternative| !alternative.trim().is_empty())
+        .map(|alternative| format!("{alternative}&{need}"))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 fn equals(varbits: &[(u32, i64)]) -> impl Iterator<Item = Clause> + '_ {
     varbits
         .iter()
@@ -108,6 +181,14 @@ fn correct(file: &File, rows: &mut Vec<Transport>) {
         }
     }
     rows.extend(copies);
+    for entrance in DARK_ENTRANCES.iter().filter(|e| e.file == file.name) {
+        for row in rows
+            .iter_mut()
+            .filter(|row| row.menu.trim() == entrance.menu)
+        {
+            row.items = also_needing(&row.items, entrance.light);
+        }
+    }
 }
 
 macro_rules! transports_file {
@@ -306,10 +387,11 @@ fn validate(file: &File, text: &str) -> Result<Parsed, String> {
             Ok(Parsed::Transports(rows, climbs))
         }
         Kind::ItemNames => {
-            let names = transports::parse_item_variations(text)?;
+            let mut names = transports::parse_item_variations(text)?;
             if names.is_empty() {
                 return Err(format!("{}: no items", file.name));
             }
+            add_light_groups(&mut names);
             Ok(Parsed::ItemNames(names))
         }
     }
@@ -624,6 +706,54 @@ mod tests {
     }
 
     #[test]
+    fn dark_entrances_need_a_light_in_every_copy() {
+        let file = FILES.iter().find(|file| file.name == "transports").unwrap();
+        let upstream = "Origin\tDestination\tmenuOption menuTarget objectID\tItems\n3169 3171 0\t3169 9571 0\tClimb-down Dark hole 5947\t\n2562 3024 0\t2523 3070 0\tEnter Cave entrance 2805\tSKAVID_MAP=1|7=1\n3169 9571 0\t3169 3171 0\tClimb Climbing rope 5946\t\n";
+        for text in [file.bundled, upstream] {
+            let Ok(Parsed::Transports(rows, climbs)) = validate(file, text) else {
+                panic!("parses");
+            };
+            let items = |menu: &str| {
+                rows.iter()
+                    .chain(&climbs)
+                    .find(|row| row.menu == menu)
+                    .unwrap()
+                    .items
+                    .clone()
+            };
+            assert_eq!(items("Climb-down Dark hole 5947"), "SAFE_LIGHT=1");
+            assert_eq!(
+                items("Enter Cave entrance 2805"),
+                if text == upstream {
+                    "SKAVID_MAP=1&LIGHT_SOURCE=1|7=1&LIGHT_SOURCE=1"
+                } else {
+                    "SKAVID_MAP=0&LIGHT_SOURCE=1"
+                }
+            );
+            assert_eq!(items("Climb Climbing rope 5946"), "");
+        }
+    }
+
+    #[test]
+    fn the_light_groups_are_in_every_copy() {
+        let file = FILES
+            .iter()
+            .find(|file| file.name == "item-variations")
+            .unwrap();
+        let upstream = "#name\tids\nCOINS\t995\nLIGHT_SOURCE\t1\n";
+        for text in [file.bundled, upstream] {
+            let Ok(Parsed::ItemNames(names)) = validate(file, text) else {
+                panic!("parses");
+            };
+            let group = |name: &str| names.iter().filter(|n| n.name == name).collect::<Vec<_>>();
+            assert_eq!(group(LIGHT_SOURCE).len(), 1);
+            assert!(group(LIGHT_SOURCE)[0].ids.contains(&594));
+            assert!(!group(SAFE_LIGHT)[0].ids.contains(&594));
+            assert!(group(SAFE_LIGHT)[0].offhands.contains(&13137));
+        }
+    }
+
+    #[test]
     fn the_varrock_tablet_follows_the_teleport_default() {
         let file = FILES
             .iter()
@@ -687,7 +817,7 @@ mod tests {
             8,
             "always the bundled ones"
         );
-        assert_eq!(data.items.len(), 1);
+        assert_eq!(data.items.len(), 1 + light_groups().len());
         assert!(
             root.join("1".repeat(40))
                 .join("teleportation_spells.tsv")

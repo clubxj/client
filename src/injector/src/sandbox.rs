@@ -3141,7 +3141,17 @@ Host.landmasses = function(points)
     return out
 end
 Host.nav_plan = function() stage.nav_plans += 1 return { reached = stage.plan_reaches, tiles = stage.plan_tiles, actions = {} } end
-Host.world_route = function(a, b) return { known = true, reachable = (a.x >= 5000) == (b.x >= 5000) } end
+Host.world_route = function(a, b, keys)
+    local function east(x) return x >= 5000 end
+    if east(a.x) == east(b.x) then return { known = true, reachable = true } end
+    for _, key in ipairs(keys or {}) do
+        local ox, dx = string.match(key, '^(%-?%d+),%-?%d+,%d+>(%-?%d+),')
+        if ox and east(tonumber(ox)) == east(a.x) and east(tonumber(dx)) == east(b.x) then
+            return { known = true, reachable = true }
+        end
+    end
+    return { known = true, reachable = false }
+end
 local home = tile(3000, 3000)
 local far = tile(3800, 3000)
 local island = tile(5400, 3000)
@@ -3533,7 +3543,7 @@ assert(T.runners[c.kind] == T.runners.ride)
 local inside, outside = tile(4990, 3000), tile(5010, 3000)
 stage.rows = { row('teleportation_spells', 'Good Teleport', nil, outside) }
 local way_out = true
-Host.world_route = function() return { known = true, reachable = way_out } end
+Host.world_route = function(a, b) return { known = true, reachable = way_out or (a.x >= 5000) == (b.x >= 5000) } end
 assert(T.choose(inside, outside) == nil, 'the map says it can be walked, and walking is shorter')
 way_out = false
 assert(T.choose(inside, outside) ~= nil, 'with no way on foot the spell is the way')
@@ -4071,6 +4081,91 @@ items = T.withdrawals(home, far) :: any
 assert(#items == 1 and items[1].id == 3853, 'the necklace with the most charges')
 stage.inventory = { { id = 3853, quantity = 1, slot = 0 } }
 assert(#(T.withdrawals(home, far) :: any) == 0, 'one held is enough')
+"#,
+        );
+    }
+
+    #[test]
+    fn withdrawals_take_a_light_for_a_dark_climb_on_the_walk() {
+        chooser_test(
+            r#"
+local Bankmain = require('@volcren/bankmain')
+local Runepouch = require('@volcren/runepouch')
+Bankmain.is_open = function() return true end
+Runepouch.held = function() return false end
+table.insert(stage.items, { name = 'SAFE_LIGHT', ids = { 4550 }, staves = {}, offhands = { 13137 } })
+stage.rows = { row('climb_gated', '', tile(4999, 3000), tile(5001, 3000), { items = 'SAFE_LIGHT=1', menu = 'Enter Tunnel 6658' }) }
+Host.world_route = function(a, b, keys)
+    if (a.x >= 5000) == (b.x >= 5000) then return { known = true, reachable = true } end
+    for _, key in ipairs(keys or {}) do
+        if string.find(key, '4999,3000,0>5001,3000,0', 1, true) then
+            return { known = true, reachable = true, from = tile(4999, 3000), to = tile(5001, 3000) }
+        end
+    end
+    return { known = true, reachable = false }
+end
+stage.bank = { { id = 594, quantity = 1, slot = 0 } }
+assert(#(T.withdrawals(home, island) :: any) == 0, 'a lit torch is no light for this climb')
+stage.bank = { { id = 594, quantity = 1, slot = 0 }, { id = 4550, quantity = 1, slot = 1 } }
+local items = T.withdrawals(home, island) :: any
+assert(#items == 1 and items[1].id == 4550 and items[1].quantity == 1, 'the lantern for the climb on the walk')
+stage.worn = { { id = 13137, quantity = 1, slot = 0 } }
+assert(#(T.withdrawals(home, island) :: any) == 0, 'a light worn is enough')
+"#,
+        );
+    }
+
+    #[test]
+    fn a_walk_the_world_route_rules_out_is_not_taken() {
+        chooser_test(
+            r#"
+local dead_end = tile(3790, 3000)
+stage.rows = {
+    row('teleportation_spells', 'Dead End Teleport', nil, dead_end),
+    row('teleportation_spells', 'Good Teleport', nil, tile(3700, 3000)),
+}
+assert(T.choose(home, far).spell == 'Dead End Teleport', 'nearer the goal on the same landmass')
+Host.world_route = function(a, b) return { known = true, reachable = a.x ~= dead_end.x } end
+assert(T.choose(home, far).spell == 'Good Teleport', 'no way on from the dead end')
+"#,
+        );
+    }
+
+    #[test]
+    fn the_cheapest_costed_way_is_kept_when_the_searches_run_out() {
+        chooser_test(
+            r#"
+stage.rows = {
+    row('charter_ships', '1: Bay', tile(3060, 3000), tile(3795, 3000)),
+    row('teleportation_spells', 'Stay Teleport', nil, home),
+}
+stage.plan_reaches = true
+stage.plan_tiles = table.create(120, home)
+T.PLANNED_WALK_SEARCHES = 1
+local c = T.choose(home, far)
+assert(c and c.kind == 'charter', 'not a teleport to the spot it stands on, just to walk from there')
+"#,
+        );
+    }
+
+    #[test]
+    fn a_walk_out_from_underground_is_costed_along_its_climbs() {
+        chooser_test(
+            r#"
+stage.rows = {
+    row('teleportation_spells', 'Cave Teleport', nil, tile(3795, 9400)),
+    row('teleportation_spells', 'Good Teleport', nil, tile(3700, 3000)),
+}
+local exit = tile(3796, 3000)
+Host.world_route = function(a, b)
+    if a.y >= 6400 then
+        return { known = true, reachable = true, from = tile(3790, 9400), to = exit }
+    end
+    return { known = true, reachable = true }
+end
+assert(T.choose(home, far).spell == 'Cave Teleport', 'the way out comes up beside the goal')
+exit = tile(3100, 3000)
+assert(T.choose(home, far).spell == 'Good Teleport', 'the way out of the cave comes up far from the goal')
 "#,
         );
     }
