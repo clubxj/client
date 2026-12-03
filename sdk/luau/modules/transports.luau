@@ -2750,6 +2750,15 @@ function Transports.ride(choice: Choice): (boolean, boolean?)
 	end
 	local npc = Npcs.nearest(target, from)
 	local loc = if npc == nil then Objects.nearest(target, from) else nil
+	if npc == nil and loc == nil then
+		for n = #words - 1, 1, -1 do
+			local named = Objects.nearest(table.concat(words, " ", n + 1), from)
+			if named ~= nil and gap(named, from) <= Transports.RIDE_NPC_RANGE then
+				loc, options = named, { table.concat(words, " ", 1, n) }
+				break
+			end
+		end
+	end
 	local picked = false
 	if npc == nil and loc == nil then
 		local Minimenu = lib("@volcren/minimenu")
