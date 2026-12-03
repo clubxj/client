@@ -25,7 +25,7 @@ Library and CLI for everything outside the client: find clients, inject the agen
 | `manifest.rs`                              | `manifest.json`: settings spec, `queueable`, goals, finish grace; shared with the loader        |
 | `bank_pin.rs`, `bank_pin_overlay.rs`, `lamp.rs` | PIN entry and lamp skill lookups by account-name hash                                      |
 | `http.rs`, `prices.rs`                     | `http_request` wire format; `item_prices` cache                                                 |
-| `antiban.rs`, `biometrics.rs`              | Loader-owned break/sleep config; per-account biometrics profile                                 |
+| `antiban.rs`, `biometrics.rs`              | Loader-owned break/sleep config and antiban tasks turned off (`TASK_GROUPS`); per-account biometrics profile |
 | `entry_swaps.rs`                           | Parses the client's menu entry swap files                                                      |
 | `devtools.rs`                              | Pure logic for the loader's dev overlays                                                        |
 

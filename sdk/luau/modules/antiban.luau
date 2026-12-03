@@ -374,6 +374,10 @@ function Antiban.sync_config(): boolean
 	return true
 end
 
+function Antiban.task_on(id: string): boolean
+	return table.find(Host.antiban_config().tasks_off, id) == nil
+end
+
 function Antiban.lose_focus(): boolean
 	local conn = Host.connection()
 	local x = if Random.chance(0.5) then conn.width + Random.int(5, 40) else -Random.int(5, 40)

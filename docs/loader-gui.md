@@ -9,7 +9,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `app.rs` | `LoaderApp`: app state, events, jobs, run/session logic, `tick` (the per-frame logic), `save`/`on_exit` |
 | `app/chrome.rs` | Window, `Render`, the wake loop, header, sidebar tree and drawer, sign-in gate, update banner/screen, page dispatch, overlay dialogs |
 | `app/nav.rs` | Which page belongs to which client, client state (colour), page repair, the per-client inspector swaps |
-| `app/<page>.rs` | One module per page (`clients` the client page, `store_page`, `sessions` the run history, `run_page`, `editor` + `editor/code.rs`, `development`, `terminal_page`, `accounts_page`, `feedback_page`, `settings_page`, `queue_page`, `output`, `dialogs`), each with its widget state in one `Ui` field on `LoaderApp`; `shared.rs` holds what several pages use |
+| `app/<page>.rs` | One module per page (`clients` the client page, `antiban_page`, `store_page`, `sessions` the run history, `run_page`, `editor` + `editor/code.rs`, `development`, `terminal_page`, `accounts_page`, `feedback_page`, `settings_page`, `queue_page`, `output`, `dialogs`), each with its widget state in one `Ui` field on `LoaderApp`; `shared.rs` holds what several pages use |
 | `app/snapshots.rs` | Offscreen page snapshots (test only), see below |
 | `ui/` | `theme.rs` palette, sizes, fonts, gpui-component theme; `widgets.rs` and `fields.rs` shared widgets |
 | `storage.rs`, `wake.rs` | `app.ron` key/value store; `Wake`, the handle background threads use to wake the window |
@@ -100,6 +100,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - The output panel shows the run of the page's client (the open run, else its live run, else its latest) next to the Loader log; outside a client it shows the Loader log.
 - There is one editor, saved to `app.ron`. Each client has its own inspectors: the one on screen lives in `LoaderApp::dev` and the others are parked by pid (`show_dev`), so page code works on one set. Inspectors poll only for the client whose development page was opened last, so a capture keeps going while other pages are open; parked ones pause and their tiles worker stops.
 - The accounts page reads the account name from the client opened last.
+- `antiban/` turns antiban tasks off for every script (`antiban::Config::tasks_off`, saved with the breaks). A change is pushed at once to every running run, on top of the config that run was last sent, so break edits not yet sent with Update stay unsent. A task id the injector doesn't know is kept, not refused, so a newer loader's list never drops the whole config; a revision pinned to an older release ignores the list.
 - `accounts/` lists each saved account as a child page with House and Transportation tabs, which save as soon as they change. Transport types are per account only: an account that isn't saved gets every type.
 
 ## Agent runs
@@ -144,9 +145,9 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 ## Feedback
 
 - `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one score per script per account), `POST .../:id/report` (a bug report or feature request about the run's script, the SDK or the client; one of each kind per session), `POST /launcher/reports` (the client card at the top of the page, for problems with no run such as a failed injection).
-- Only bug reports carry attachments: a run's log and game state, or for the client card the loader's log. Feature requests send the description and versions alone. Testers move misfiled reports between targets on the website.
+- Only bug reports carry attachments: a run's log, game state and the settings it last sent the script (`form_sent`, kept in the run record; left out over 12 KiB), or for the client card the loader's log. Feature requests send the description and versions alone. Testers move misfiled reports between targets on the website.
 - A report's game state (`feedback::snapshot`) has no account names and no skill XP, only levels, so it can't identify the account through hiscores.
-- Account names are scrubbed (`feedback::scrub`) from logs: every name seen during the run (`App::run_names`) in any case and separator becomes `[account]`. The loader's log is scrubbed of every run's names and every saved account's.
+- Account names are scrubbed (`feedback::scrub`) from logs and from every text in the settings: every name seen during the run (`App::run_names`) in any case and separator becomes `[account]`. The loader's log is scrubbed of every run's names and every saved account's.
 - On store run end (`App::keep_run_record`, before ending the session) a record is sealed to `<data>/runs/<session id>.bin` under the accounts key, so a report on an ended session can include its log. Pruned after `KEEP` (24 h, the server's window).
 
 ## Account house

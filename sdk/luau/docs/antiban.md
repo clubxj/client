@@ -426,3 +426,18 @@ Antiban.on_start_break = function(task)
 	walk_to_safe_spot()
 end
 ```
+
+## Antiban.task_on
+
+Definition:
+```luau
+function Antiban.task_on(id: string): boolean
+```
+Whether the user left the task `id` on in the loader's `antiban/` page (`Host.antiban_config().tasks_off`). Read on every call, so a change applies to the running script. Every task in [AntibanTasks](antiban_tasks.md) checks its own id; check it yourself before a script's own antiban behaviour of the same kind.
+
+Example:
+```luau
+if Antiban.task_on("hover_random_player") then
+	print("may hover players")
+end
+```

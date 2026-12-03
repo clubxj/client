@@ -384,6 +384,7 @@ impl LoaderApp {
         }
         let mut nodes = vec![
             accounts,
+            Node::new((Page::Antiban, None), format!("{ICON_ANTIBAN} antiban/")),
             self.client_entry(),
             self.development_node(),
             Node::new((Page::Feedback, None), "\u{f075} feedback/"),
@@ -1033,7 +1034,11 @@ impl LoaderApp {
             self.followed_tab = followed;
             self.log_collapsed = matches!(
                 self.page,
-                Page::Accounts | Page::Account(..) | Page::Settings(_) | Page::Feedback
+                Page::Accounts
+                    | Page::Account(..)
+                    | Page::Settings(_)
+                    | Page::Feedback
+                    | Page::Antiban
             );
             self.log_tab = followed.1.map_or(LogTab::Loader, LogTab::Run);
         }
@@ -1092,6 +1097,7 @@ impl LoaderApp {
             Page::Accounts => self.render_accounts(window, cx),
             Page::Account(index, tab) => self.render_account_page(index, tab, window, cx),
             Page::Feedback => self.render_feedback(window, cx),
+            Page::Antiban => self.render_antiban(cx),
             Page::Settings(tab) => self.render_settings(tab, window, cx),
         }
     }

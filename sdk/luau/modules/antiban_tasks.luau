@@ -84,6 +84,9 @@ local function pick<T>(list: { T }): T
 end
 
 function Tasks.small_random_mouse()
+	if not Antiban.task_on("small_random_mouse") then
+		return
+	end
 	Log.log("Antiban", "Random Mouse (Small)")
 	local here = Mouse.position()
 	if here == nil then
@@ -97,6 +100,9 @@ function Tasks.small_random_mouse()
 end
 
 function Tasks.large_random_mouse()
+	if not Antiban.task_on("large_random_mouse") then
+		return
+	end
 	Log.log("Antiban", "Random Mouse")
 	local w, h = canvas()
 
@@ -120,6 +126,9 @@ function Tasks.large_random_mouse()
 end
 
 function Tasks.random_right_click()
+	if not Antiban.task_on("random_right_click") then
+		return
+	end
 	Log.log("Antiban", "Random Right Click")
 	local w, h = canvas()
 
@@ -170,6 +179,9 @@ local function rotate_camera(radians: number, async: boolean?)
 end
 
 function Tasks.tiny_camera_rotation()
+	if not Antiban.task_on("tiny_camera_rotation") then
+		return
+	end
 	Log.log("Antiban", "Tiny camera rotation")
 	local current = Camera.yaw_degrees()
 	if current == nil then
@@ -180,6 +192,9 @@ function Tasks.tiny_camera_rotation()
 end
 
 function Tasks.small_camera_rotation(async: boolean?)
+	if not Antiban.task_on("small_camera_rotation") then
+		return
+	end
 	Log.log("Antiban", "Small camera rotation")
 	rotate_camera(Random.gauss(math.pi / 12, math.pi / 4) * Random.int(-1, 1), async)
 end
@@ -220,6 +235,9 @@ local function tiny_target(current: number, change: number, min: number, max: nu
 end
 
 function Tasks.tiny_zoom_change()
+	if not Antiban.task_on("tiny_zoom_change") then
+		return
+	end
 	local current = Camera.zoom()
 	if current == nil then
 		Log.log("Antiban", "the zoom isn't readable")
@@ -233,6 +251,9 @@ function Tasks.tiny_zoom_change()
 end
 
 function Tasks.tiny_pitch_change()
+	if not Antiban.task_on("tiny_pitch_change") then
+		return
+	end
 	local current = Camera.pitch()
 	if current == nil then
 		Log.log("Antiban", "the pitch isn't readable")
@@ -247,12 +268,13 @@ function Tasks.tiny_pitch_change()
 end
 
 local TINY_TASKS = { Tasks.tiny_camera_rotation, Tasks.tiny_zoom_change, Tasks.tiny_pitch_change }
+local TINY_IDS = { "tiny_camera_rotation", "tiny_zoom_change", "tiny_pitch_change" }
 local tiny_ready_at: { number } = {}
 
 function Tasks.random_tiny(min_cooldown: number, max_cooldown: number): boolean
 	local ready: { number } = {}
 	for i = 1, #TINY_TASKS do
-		if Host.time() >= (tiny_ready_at[i] or 0) then
+		if Host.time() >= (tiny_ready_at[i] or 0) and Antiban.task_on(TINY_IDS[i]) then
 			table.insert(ready, i)
 		end
 	end
@@ -266,6 +288,9 @@ function Tasks.random_tiny(min_cooldown: number, max_cooldown: number): boolean
 end
 
 function Tasks.large_camera_rotation()
+	if not Antiban.task_on("large_camera_rotation") then
+		return
+	end
 	Log.log("Antiban", "Large camera rotation")
 	rotate_camera(Random.gauss(math.pi / 6, 2 * math.pi) * Random.int(-1, 1))
 end
@@ -282,6 +307,9 @@ local function spread_target(current: number, min: number, max: number, least: n
 end
 
 function Tasks.adjust_zoom()
+	if not Antiban.task_on("adjust_zoom") then
+		return
+	end
 	local zmin, zmax = Antiban.zoom.min, Antiban.zoom.max
 	local current = Camera.zoom()
 	if current == nil then
@@ -299,6 +327,9 @@ function Tasks.adjust_zoom()
 end
 
 function Tasks.adjust_minimap_zoom(async: boolean?)
+	if not Antiban.task_on("adjust_minimap_zoom") then
+		return
+	end
 	local current = Minimap.zoom()
 	if current == nil then
 		Log.log("Antiban", "the minimap zoom isn't readable")
@@ -444,6 +475,9 @@ local function swivel_near(
 end
 
 function Tasks.swivel_near_box(area: Box, radius: number, iterations: number?)
+	if not Antiban.task_on("swivel") then
+		return
+	end
 	for _ = 1, iterations or 1 do
 		swivel_near(
 			Box.random_point(area),
@@ -462,6 +496,9 @@ function Tasks.swivel_near_box(area: Box, radius: number, iterations: number?)
 end
 
 function Tasks.swivel()
+	if not Antiban.task_on("swivel") then
+		return
+	end
 	Log.log("Antiban", "Swivel")
 	for _ = 1, Random.trunc(Random.gauss(1, 4)) do
 		local here = Mouse.position()
@@ -506,6 +543,9 @@ local function random_tab(async: boolean?): number
 end
 
 function Tasks.random_tab(async: boolean?)
+	if not Antiban.task_on("random_tab") then
+		return
+	end
 	if interface_open() then
 		return
 	end
@@ -513,6 +553,9 @@ function Tasks.random_tab(async: boolean?)
 end
 
 function Tasks.toggle_tab(async: boolean?)
+	if not Antiban.task_on("toggle_tab") then
+		return
+	end
 	if interface_open() then
 		return
 	end
@@ -528,6 +571,9 @@ function Tasks.toggle_tab(async: boolean?)
 end
 
 function Tasks.hover_skills(async: boolean?)
+	if not Antiban.task_on("hover_skills") then
+		return
+	end
 	if #Tasks.skills == 0 then
 		Log.log("Antiban", "hover_skills: no skills declared")
 		return
@@ -557,10 +603,16 @@ local function random_chat_tab(async: boolean?): ChatTabs.Tab
 end
 
 function Tasks.random_chat_tab(async: boolean?)
+	if not Antiban.task_on("random_chat_tab") then
+		return
+	end
 	random_chat_tab(async)
 end
 
 function Tasks.toggle_chat_tab(async: boolean?)
+	if not Antiban.task_on("toggle_chat_tab") then
+		return
+	end
 	local active = ChatTabs.active()
 	if active == nil or active == "none" then
 		Log.log("Antiban", "the chat tabs aren't loaded")
@@ -573,6 +625,9 @@ function Tasks.toggle_chat_tab(async: boolean?)
 end
 
 function Tasks.random_chat_tab_state()
+	if not Antiban.task_on("random_chat_tab_state") then
+		return
+	end
 	local tab = pick(CHAT_TABS)
 	local state: ChatTabs.State
 	if tab == "game" then
@@ -587,6 +642,9 @@ function Tasks.random_chat_tab_state()
 end
 
 function Tasks.hover_make_item(async: boolean?)
+	if not Antiban.task_on("hover_make_item") then
+		return
+	end
 	if Make.is_open() ~= true then
 		return
 	end
@@ -599,6 +657,9 @@ function Tasks.hover_make_item(async: boolean?)
 end
 
 function Tasks.hover_make_quantity(async: boolean?)
+	if not Antiban.task_on("hover_make_quantity") then
+		return
+	end
 	if Make.is_open() ~= true then
 		return
 	end
@@ -612,6 +673,9 @@ function Tasks.hover_make_quantity(async: boolean?)
 end
 
 function Tasks.toggle_make_quantity(async: boolean?)
+	if not Antiban.task_on("toggle_make_quantity") then
+		return
+	end
 	if Make.is_open() ~= true then
 		return
 	end
@@ -651,6 +715,9 @@ function Tasks.toggle_make_quantity(async: boolean?)
 end
 
 function Tasks.hover_deposit_item(async: boolean?)
+	if not Antiban.task_on("hover_deposit_item") then
+		return
+	end
 	local boxes = DepositBox.find_item_boundaries()
 	if boxes == nil or #boxes == 0 then
 		return
@@ -661,6 +728,9 @@ function Tasks.hover_deposit_item(async: boolean?)
 end
 
 function Tasks.toggle_deposit_quantity(async: boolean?)
+	if not Antiban.task_on("toggle_deposit_quantity") then
+		return
+	end
 	local current: DepositBox.Quantity? = nil
 	for _, q in DEPOSIT_QUANTITIES do
 		if DepositBox.quantity_selected(q) == true then
@@ -709,20 +779,32 @@ local function hover_random<T>(
 end
 
 function Tasks.hover_random_npc(async: boolean?)
+	if not Antiban.task_on("hover_random_npc") then
+		return
+	end
 	hover_random(async, Npcs.find(), "NPC", Npcs.hover, function(npc: Host.Npc): boolean
 		return Npcs.hover_async(npc)
 	end)
 end
 
 function Tasks.hover_random_player(async: boolean?)
+	if not Antiban.task_on("hover_random_player") then
+		return
+	end
 	hover_random(async, Players.find(), "player", Players.hover, Players.hover_async)
 end
 
 function Tasks.hover_random_ground_item(async: boolean?)
+	if not Antiban.task_on("hover_random_ground_item") then
+		return
+	end
 	hover_random(async, GroundItems.find(), "ground item", GroundItems.hover, GroundItems.hover_async)
 end
 
 function Tasks.adjust_pitch()
+	if not Antiban.task_on("adjust_pitch") then
+		return
+	end
 	local pmin, pmax = Antiban.pitch.min, Antiban.pitch.max
 	local min_change = (pmax - pmin) / 4
 	if min_change < 1 then
@@ -756,6 +838,9 @@ function Tasks.adjust_camera()
 end
 
 function Tasks.lose_focus()
+	if not Antiban.task_on("lose_focus") then
+		return
+	end
 	Log.log("Antiban", "Losing client focus")
 	Antiban.lose_focus()
 end

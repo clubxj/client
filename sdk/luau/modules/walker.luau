@@ -743,20 +743,21 @@ end
 
 local function fidget(zoom: number?)
 	local Tasks = lazy("@volcren/antiban_tasks")
+	local Antiban = lazy("@volcren/antiban")
 	local roll = math.random(1, 4)
 	if roll == 1 then
 		Tasks.tiny_camera_rotation()
 	elseif roll == 2 then
 		local pitch = Camera.pitch()
 		local target = Random.int(Camera.PITCH_MAX - Walker.FIDGET_PITCH, Camera.PITCH_MAX)
-		if pitch and math.abs(target - pitch) > Camera.tolerance then
+		if pitch and math.abs(target - pitch) > Camera.tolerance and Antiban.task_on("tiny_pitch_change") then
 			debug(`tiny pitch change: {pitch} -> {target}`)
 			Camera.set_pitch_async(target)
 		end
 	elseif roll == 3 then
 		local current = Camera.zoom()
-		if current and zoom then
-			local range = lazy("@volcren/antiban").zoom
+		if current and zoom and Antiban.task_on("tiny_zoom_change") then
+			local range = Antiban.zoom
 			local min, max = math.max(Camera.ZOOM_MIN, range.min), math.min(Camera.ZOOM_MAX, range.max)
 			local change = (Random.weighted_index(Walker.FIDGET_ZOOM_NOTCHES) or 1)
 				* Camera.ZOOM_STEP

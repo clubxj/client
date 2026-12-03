@@ -3029,6 +3029,27 @@ mod tests {
     }
 
     #[test]
+    fn tasks_the_loader_turned_off_do_nothing_and_leave_the_breaks_alone() {
+        let (lines, result) = run_lines(
+            "local A = require('@volcren/antiban')\n\
+             local Tasks = require('@volcren/antiban_tasks')\n\
+             local function plan(json) test_set_antiban(json); assert(A.sync_config()) end\n\
+             local breaks = '\"breaks\":[{\"interval\":600000,\"length\":60000,\"randomness\":0.0,\"logout_chance\":0.0}]'\n\
+             plan('{' .. breaks .. '}')\n\
+             assert(A.task_on('swivel') and A.task_on('lose_focus'))\n\
+             local due = A.breaks[1].next\n\
+             plan('{' .. breaks .. ',\"tasks_off\":[\"swivel\",\"lose_focus\",\"tiny_zoom_change\",\"tiny_pitch_change\",\"tiny_camera_rotation\"]}')\n\
+             assert(not A.task_on('swivel') and A.task_on('random_tab'))\n\
+             assert(A.breaks[1].next == due)\n\
+             Tasks.swivel(); Tasks.lose_focus()\n\
+             assert(not Tasks.random_tiny(0, 0))\n\
+             print('ok')",
+        );
+        assert!(result.is_ok(), "{result:?} {lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("ok"), "{lines:?}");
+    }
+
+    #[test]
     fn transports_come_from_the_loader_and_spell_names_split_into_option() {
         let (lines, result) = run_lines(
             "assert(transports().source == 'none' and #transports().transports == 0)\n\

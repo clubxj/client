@@ -1763,7 +1763,7 @@ Definition:
 ```luau
 Host.antiban_config: () -> AntibanConfig
 ```
-The loader's break and sleep config (default when absent): `breaks_enabled`, `sleeps_enabled`, `breaks` (`interval`, `length`, `randomness?`, `logout_chance?`), `sleeps` (`time?`, `length?`, `randomness?`, `logout_chance?`), and `version`, bumped on each new config. Times in ms; omitted fields are Auto. Read via `Antiban.sync_config`.
+The loader's break and sleep config (default when absent): `breaks_enabled`, `sleeps_enabled`, `breaks` (`interval`, `length`, `randomness?`, `logout_chance?`), `sleeps` (`time?`, `length?`, `randomness?`, `logout_chance?`), `tasks_off` (ids of the antiban tasks the user turned off, read by `Antiban.task_on`), and `version`, bumped on each new config. Times in ms; omitted fields are Auto. Read via `Antiban.sync_config`.
 
 Example:
 ```luau

@@ -5,7 +5,6 @@ use gpui_kit::component::scroll::ScrollableElement;
 use super::*;
 use crate::ui::{theme, widgets};
 
-const TOGGLE_COLUMN: Pixels = px(240.0);
 const TABS: [(AccountTab, &str); 2] = [
     (AccountTab::House, "House"),
     (AccountTab::Transportation, "Transportation"),
@@ -23,25 +22,6 @@ enum Note {
     Read(String),
     Outside,
     Failed(String),
-}
-
-fn two_columns(cells: Vec<Checkbox>) -> Div {
-    let mut grid = div().flex().flex_col().gap(theme::LINE_GAP);
-    let mut cells = cells.into_iter();
-    while let Some(first) = cells.next() {
-        grid = grid.child(
-            div()
-                .flex()
-                .gap(theme::ITEM_GAP)
-                .child(div().w(TOGGLE_COLUMN).child(first))
-                .children(
-                    cells
-                        .next()
-                        .map(|second| div().w(TOGGLE_COLUMN).child(second)),
-                ),
-        );
-    }
-    grid
 }
 
 impl LoaderApp {
@@ -268,7 +248,7 @@ impl LoaderApp {
                     .when(self.account_page.reading, |this| this.child(Spinner::new().small())),
             )
             .children(note)
-            .child(div().mt(px(6.0)).child(two_columns(pieces)))
+            .child(div().mt(px(6.0)).child(shared::two_columns(pieces)))
     }
 
     fn render_account_transports(
@@ -297,7 +277,7 @@ impl LoaderApp {
             .child(widgets::weak(
                 "What scripts may use to get around on this account. A script that needs one that is off stops with an error saying so.",
             ))
-            .child(div().mt(px(6.0)).child(two_columns(toggles)))
+            .child(div().mt(px(6.0)).child(shared::two_columns(toggles)))
     }
 
     fn read_client_name(&mut self) {

@@ -38,6 +38,7 @@ use crate::update;
 use crate::wake::Wake;
 
 mod accounts_page;
+mod antiban_page;
 mod chrome;
 mod clients;
 mod development;
@@ -516,6 +517,7 @@ const ICON_DEVELOPMENT: &str = "\u{f126}";
 const ICON_TOOLS: &str = "\u{f0ad}";
 const ICON_INSPECTORS: &str = "\u{f002}";
 const ICON_SETTINGS: &str = "\u{f013}";
+const ICON_ANTIBAN: &str = "\u{f132}";
 const ICON_EDITOR: &str = "\u{f044}";
 const ICON_TERMINAL: &str = "\u{f120}";
 const ICON_ENTITY_HIDER: &str = "\u{f070}";
@@ -627,6 +629,7 @@ enum Page {
     Accounts,
     Account(usize, AccountTab),
     Feedback,
+    Antiban,
     Settings(SettingsTab),
 }
 
@@ -2303,6 +2306,7 @@ impl LoaderApp {
                 log: log.filter(|log| !log.is_empty()),
                 snapshot: None,
                 diagnostics: feedback::diagnostics(&versions, include_system),
+                settings: None,
             };
             let result = api
                 .report_client(&report)
@@ -2337,13 +2341,18 @@ impl LoaderApp {
             self.api.clone(),
             self.settings.clone(),
         );
-        let live = run
-            .filter(|r| bug && r.is_running())
-            .map(|r| (r.log.texts(), r.names.clone(), r.loaded_target().cloned()));
+        let live = run.filter(|r| bug && r.is_running()).map(|r| {
+            (
+                r.log.texts(),
+                r.names.clone(),
+                r.loaded_target().cloned(),
+                r.form_sent.clone(),
+            )
+        });
         thread::spawn(move || {
             let diagnostics = feedback::diagnostics(&versions, include_system);
             let report = match live {
-                Some((log, mut names, client)) => {
+                Some((log, mut names, client, values)) => {
                     let snapshot = client
                         .and_then(|client| feedback::read_snapshot(&client, &settings, &mut names));
                     feedback::report(
@@ -2352,6 +2361,7 @@ impl LoaderApp {
                         &log,
                         &names,
                         snapshot,
+                        values.as_ref(),
                         diagnostics,
                     )
                 }
@@ -2365,8 +2375,9 @@ impl LoaderApp {
                             .as_ref()
                             .map(|r| r.log.clone())
                             .filter(|log| !log.is_empty()),
-                        snapshot: record.and_then(|r| r.snapshot),
+                        snapshot: record.as_ref().and_then(|r| r.snapshot.clone()),
                         diagnostics,
+                        settings: record.and_then(|r| r.settings),
                     }
                 }
             };
@@ -2389,10 +2400,11 @@ impl LoaderApp {
             return;
         };
         let title = run.title.clone();
-        let (log, mut names, target) = (
+        let (log, mut names, target, values) = (
             run.log.texts(),
             run.names.clone(),
             run.loaded_target().cloned(),
+            run.form_sent.clone(),
         );
         self.feedback.fetched_at = None;
         self.background(move |settings| {
@@ -2404,6 +2416,7 @@ impl LoaderApp {
                 title,
                 log,
                 snapshot,
+                settings: feedback::scrubbed_settings(values.as_ref(), &names),
                 ended_at: crate::paths::unix_secs(),
             };
             Event::RunKept(feedback::store_record(&record))

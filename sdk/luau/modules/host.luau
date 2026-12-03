@@ -75,6 +75,7 @@ export type AntibanConfig = {
 	sleeps_enabled: boolean,
 	breaks: { BreakConfig },
 	sleeps: { SleepConfig },
+	tasks_off: { string },
 }
 
 export type TransportSkill = { name: string, level: number }

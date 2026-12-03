@@ -9,6 +9,66 @@ pub const SKIP_PREFIX: &str = "\u{1e}SKIP ";
 
 const MINUTE: f64 = 60_000.0;
 
+pub const TASK_GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Camera",
+        &[
+            ("tiny_camera_rotation", "Tiny rotations"),
+            ("small_camera_rotation", "Small rotations"),
+            ("large_camera_rotation", "Large rotations"),
+            ("tiny_zoom_change", "Tiny zoom changes"),
+            ("adjust_zoom", "Zoom changes"),
+            ("tiny_pitch_change", "Tiny pitch changes"),
+            ("adjust_pitch", "Pitch changes"),
+            ("adjust_minimap_zoom", "Minimap zoom changes"),
+        ],
+    ),
+    (
+        "Chat",
+        &[
+            ("random_chat_tab", "Switching chat tabs"),
+            ("toggle_chat_tab", "Peeking at chat tabs"),
+            ("random_chat_tab_state", "Changing chat filters"),
+        ],
+    ),
+    (
+        "Game tabs",
+        &[
+            ("random_tab", "Switching tabs"),
+            ("toggle_tab", "Peeking at tabs"),
+            ("hover_skills", "Hovering skills"),
+        ],
+    ),
+    (
+        "Hovering",
+        &[
+            ("hover_random_npc", "NPCs"),
+            ("hover_random_player", "Players"),
+            ("hover_random_ground_item", "Ground items"),
+        ],
+    ),
+    (
+        "Make and deposit menus",
+        &[
+            ("hover_make_item", "Hovering make options"),
+            ("hover_make_quantity", "Hovering make quantities"),
+            ("toggle_make_quantity", "Switching make quantity"),
+            ("hover_deposit_item", "Hovering deposit items"),
+            ("toggle_deposit_quantity", "Switching deposit quantity"),
+        ],
+    ),
+    (
+        "Mouse",
+        &[
+            ("small_random_mouse", "Small moves"),
+            ("large_random_mouse", "Large moves"),
+            ("swivel", "Circling"),
+            ("random_right_click", "Right-clicking"),
+            ("lose_focus", "Leaving the client"),
+        ],
+    ),
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Break {
     pub interval: f64,
@@ -38,6 +98,7 @@ pub struct Config {
     pub sleeps_enabled: bool,
     pub breaks: Vec<Break>,
     pub sleeps: Vec<Sleep>,
+    pub tasks_off: Vec<String>,
 }
 
 fn timed(minutes: f64, length: f64, randomness: f64, logout_chance: Option<f64>) -> Break {
@@ -64,11 +125,23 @@ impl Default for Config {
                 randomness: Some(0.1),
                 ..Sleep::default()
             }],
+            tasks_off: Vec::new(),
         }
     }
 }
 
 impl Config {
+    pub fn task_on(&self, id: &str) -> bool {
+        !self.tasks_off.iter().any(|off| off == id)
+    }
+
+    pub fn set_task(&mut self, id: &str, on: bool) {
+        self.tasks_off.retain(|off| off != id);
+        if !on {
+            self.tasks_off.push(id.to_owned());
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let fraction = |what: &str, value: Option<f64>| match value {
             Some(v) if !(0.0..=1.0).contains(&v) => Err(format!("{what} must be from 0 to 1")),
@@ -241,6 +314,39 @@ mod tests {
             [0, 2]
         );
         assert!(take_skips().is_empty());
+    }
+
+    #[test]
+    fn tasks_turn_off_and_on_and_survive_a_line() {
+        let mut config = Config::default();
+        config.set_task("swivel", false);
+        config.set_task("swivel", false);
+        config.set_task("random_tab", false);
+        config.set_task("random_tab", true);
+        assert_eq!(config.tasks_off, ["swivel"]);
+        assert!(!config.task_on("swivel"));
+        assert!(config.task_on("random_tab"));
+        assert_eq!(
+            parse(line(&config).strip_prefix(PREFIX).unwrap()),
+            Some(config)
+        );
+        assert_eq!(
+            parse("{\"tasks_off\":[\"not_a_task\"]}").unwrap().tasks_off,
+            ["not_a_task"]
+        );
+    }
+
+    #[test]
+    fn every_task_is_checked_by_the_sdk() {
+        let sdk = include_str!("../../../sdk/luau/modules/antiban_tasks.luau");
+        for (_, tasks) in TASK_GROUPS {
+            for (id, _) in *tasks {
+                assert!(
+                    sdk.contains(&format!("Antiban.task_on(\"{id}\")")),
+                    "{id} isn't checked in antiban_tasks.luau"
+                );
+            }
+        }
     }
 
     #[test]

@@ -24,6 +24,7 @@ use crate::ui::{theme, widgets};
 
 pub const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_LOG_BYTES: usize = 256 * 1024;
+const MAX_SETTINGS_BYTES: usize = 12 * 1024;
 pub const MAX_DESCRIPTION_CHARS: usize = 2000;
 pub const REFRESH_EVERY: Duration = Duration::from_secs(60);
 const REDACTED: &str = "[account]";
@@ -290,6 +291,8 @@ pub struct Record {
     pub title: String,
     pub log: String,
     pub snapshot: Option<Value>,
+    #[serde(default)]
+    pub settings: Option<Value>,
     pub ended_at: u64,
 }
 
@@ -895,12 +898,31 @@ fn report_form(
     (header, body)
 }
 
+pub fn scrubbed_settings(values: Option<&Value>, names: &[String]) -> Option<Value> {
+    fn scrub_strings(value: &Value, names: &[String]) -> Value {
+        match value {
+            Value::String(text) => Value::String(scrub(text, names)),
+            Value::Array(items) => items.iter().map(|v| scrub_strings(v, names)).collect(),
+            Value::Object(map) => map
+                .iter()
+                .map(|(key, v)| (key.clone(), scrub_strings(v, names)))
+                .collect(),
+            other => other.clone(),
+        }
+    }
+    let values = values.filter(|v| v.as_object().is_some_and(|map| !map.is_empty()))?;
+    let scrubbed = scrub_strings(values, names);
+    let bytes = serde_json::to_vec(&scrubbed).map_or(usize::MAX, |json| json.len());
+    (bytes <= MAX_SETTINGS_BYTES).then_some(scrubbed)
+}
+
 pub fn report(
     target: Option<ReportTarget>,
     description: String,
     log: &[String],
     names: &[String],
     snapshot: Option<Value>,
+    settings: Option<&Value>,
     diagnostics: Value,
 ) -> Report {
     Report {
@@ -910,6 +932,7 @@ pub fn report(
         log: Some(scrubbed_log(log, names)).filter(|log| !log.is_empty()),
         snapshot,
         diagnostics,
+        settings: scrubbed_settings(settings, names),
     }
 }
 
@@ -1024,10 +1047,12 @@ mod tests {
     fn report_scrubs_the_log_and_leaves_an_empty_one_out() {
         let log = vec!["hello zezima".to_owned()];
         let names = vec!["zezima".to_owned()];
-        let report = report(None, "d".into(), &log, &names, None, json!({}));
+        let settings = json!({ "mule": "Zezima" });
+        let report = report(None, "d".into(), &log, &names, None, Some(&settings), json!({}));
         assert_eq!(report.log.as_deref(), Some("hello [account]"));
+        assert_eq!(report.settings, Some(json!({ "mule": "[account]" })));
         assert_eq!(
-            super::report(None, "d".into(), &[], &names, None, json!({})).log,
+            super::report(None, "d".into(), &[], &names, None, None, json!({})).log,
             None
         );
     }
@@ -1211,10 +1236,33 @@ mod tests {
             title: "t".into(),
             log: "l".into(),
             snapshot: Some(json!({ "a": 1 })),
+            settings: Some(json!({ "food": "Shark" })),
             ended_at: 5,
         };
         let text = serde_json::to_vec(&record).unwrap();
         assert_eq!(serde_json::from_slice::<Record>(&text).unwrap(), record);
+        let older: Record = serde_json::from_str(
+            r#"{"session_id":"s","title":"t","log":"l","snapshot":null,"ended_at":5}"#,
+        )
+        .unwrap();
+        assert_eq!(older.settings, None);
+    }
+
+    #[test]
+    fn settings_are_scrubbed_and_left_out_when_empty_or_too_large() {
+        let names = vec!["Zezima".to_owned()];
+        assert_eq!(
+            scrubbed_settings(
+                Some(&json!({ "mule": "zezima", "foods": ["Shark", "Zezima"], "eat_at": 50 })),
+                &names
+            ),
+            Some(json!({ "mule": "[account]", "foods": ["Shark", "[account]"], "eat_at": 50 }))
+        );
+        assert_eq!(scrubbed_settings(Some(&json!({})), &names), None);
+        assert_eq!(scrubbed_settings(Some(&json!("text")), &names), None);
+        assert_eq!(scrubbed_settings(None, &names), None);
+        let large = json!({ "notes": "x".repeat(MAX_SETTINGS_BYTES) });
+        assert_eq!(scrubbed_settings(Some(&large), &names), None);
     }
 
     #[test]

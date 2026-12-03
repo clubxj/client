@@ -1,6 +1,6 @@
 # AntibanTasks
 
-Ready-made antiban tasks to register with [Antiban](antiban.md). Tasks taking `async` queue their input and return at once when it is `true`; the next blocking input or minimenu read cancels what is still queued. Tasks that can't read what they need (camera, tab, interface) log and do nothing. Loading this module sets `Camera.face_task = Tasks.adjust_camera`.
+Ready-made antiban tasks to register with [Antiban](antiban.md). Tasks taking `async` queue their input and return at once when it is `true`; the next blocking input or minimenu read cancels what is still queued. Tasks that can't read what they need (camera, tab, interface) log and do nothing. Each task does nothing while the user has it off on the loader's `antiban/` page (`Antiban.task_on` with its function name; `swivel_near_box` counts as `swivel`, composite tasks only pick, and `apply_zoom_range`, `apply_pitch_range` and `handle_randoms` can't be turned off), and `random_tiny` picks only tasks that are on. The ids are listed in `injector::antiban::TASK_GROUPS`, and a test fails when one isn't checked here. Loading this module sets `Camera.face_task = Tasks.adjust_camera`.
 
 ```luau
 local Tasks = require("@volcren/antiban_tasks")
