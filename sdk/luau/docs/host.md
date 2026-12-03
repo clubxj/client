@@ -1856,11 +1856,11 @@ Definition:
 ```luau
 Host.report_warning: (text: string) -> ()
 ```
-Writes a yellow line to the loader log as given; `Log.warn` adds the `[tag][time]:` prefix.
+Writes a yellow line to the loader log as given; `Log.warn` adds the `[time][tag]:` prefix.
 
 Example:
 ```luau
-Host.report_warning("[Bank][00:01:02:003]: the bank is nearly full")
+Host.report_warning("[00:01:02:003][Bank]: the bank is nearly full")
 ```
 
 ## Host.report_breaks

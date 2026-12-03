@@ -8,7 +8,7 @@ local function timestamp(): string
 end
 
 local function line(tag: string, ...: any): string
-	local parts = { `[{tag}][{timestamp()}]:` }
+	local parts = { `[{timestamp()}][{tag}]:` }
 	for i = 1, select("#", ...) do
 		table.insert(parts, tostring((select(i, ...))))
 	end
@@ -64,7 +64,7 @@ function Log.block(tag: string, title: string, rows: { Row })
 			width = math.max(width, #row.label)
 		end
 	end
-	local lines = { `[{tag}][{timestamp()}]: {title}` }
+	local lines = { `[{timestamp()}][{tag}]: {title}` }
 	for _, row in ipairs(rows) do
 		if row.value == nil then
 			table.insert(lines, `  {row.label}`)

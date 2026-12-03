@@ -53,6 +53,10 @@ impl Log {
         self.view.get(entry).map(|&index| &self.lines[index])
     }
 
+    fn entry_text(&self, entry: usize) -> Option<&str> {
+        self.entry(entry).map(|line| line.shown(self.stamps))
+    }
+
     fn appended(&self, revision: u64, entries: usize) -> Option<Range<usize>> {
         let added = self.view.len().checked_sub(entries)?;
         (self.revision.checked_sub(revision)? == added as u64).then_some(entries..self.view.len())
@@ -61,7 +65,7 @@ impl Log {
     fn selected_text(&self, from: Spot, to: Spot) -> String {
         (from.entry..=to.entry)
             .filter_map(|entry| {
-                let text = &self.entry(entry)?.text;
+                let text = self.entry_text(entry)?;
                 let end = if entry == to.entry {
                     to.byte.min(text.len())
                 } else {
@@ -208,11 +212,11 @@ impl LogView {
             .text_system()
             .line_wrapper(widgets::mono_font(), theme::BODY);
         for entry in from..log.view.len() {
-            let Some(line) = log.entry(entry) else {
+            let Some(text) = log.entry_text(entry) else {
                 continue;
             };
             let mut start = 0;
-            for paragraph in line.text.split('\n') {
+            for paragraph in text.split('\n') {
                 let mut row_start = start;
                 let first = start == 0;
                 if width > px(0.0) && !paragraph.is_empty() {
@@ -248,7 +252,7 @@ impl LogView {
 
     fn spot_at(&self, log: &Log, position: Point<Pixels>, window: &Window) -> Option<Spot> {
         let row = self.rows[self.row_at(position.y)?];
-        let text = log.entry(row.entry)?.text.get(row.start..row.end)?;
+        let text = log.entry_text(row.entry)?.get(row.start..row.end)?;
         let run = TextRun {
             len: text.len(),
             font: widgets::mono_font(),
@@ -280,7 +284,7 @@ impl LogView {
         };
         self.selecting = true;
         self.stepped = None;
-        let text = log.entry(spot.entry).map_or("", |line| line.text.as_str());
+        let text = log.entry_text(spot.entry).unwrap_or_default();
         let at = |byte| Spot {
             entry: spot.entry,
             byte,
@@ -343,7 +347,7 @@ impl LogView {
                 Spot { entry: 0, byte: 0 },
                 Spot {
                     entry: last,
-                    byte: log.entry(last).map_or(0, |line| line.text.len()),
+                    byte: log.entry_text(last).map_or(0, str::len),
                 },
             )
         });
@@ -378,7 +382,8 @@ impl LogView {
             .filter_map(|index| {
                 let row = *self.rows.get(index)?;
                 let line = log.entry(row.entry)?;
-                let text = line.text.get(row.start..row.end)?;
+                let shown = line.shown(log.stamps);
+                let text = shown.get(row.start..row.end)?;
                 let hovered = self.hovered == Some(row.entry);
                 let highlights = self.selected_bytes(row).map(|range| {
                     (
@@ -403,7 +408,7 @@ impl LogView {
                                 .with_highlights(highlights),
                         )
                         .when(hovered && row.first, |this| {
-                            this.child(line_copy_button(index, line.text.clone()))
+                            this.child(line_copy_button(index, shown.to_owned()))
                         })
                         .into_any_element(),
                 )
@@ -611,7 +616,7 @@ pub(super) struct Ui {
     height: Option<Pixels>,
     resize: Option<Resize>,
     bottom: Rc<Cell<Pixels>>,
-    slides: [widgets::Slide; 4],
+    slides: [widgets::Slide; 5],
     view: LogView,
 }
 
@@ -649,8 +654,17 @@ const CLEAR: usize = 0;
 const COPY_ALL: usize = 1;
 const SAVE: usize = 2;
 const PIPE: usize = 3;
+const TIMESTAMPS: usize = 4;
 
 impl LoaderApp {
+    fn set_log_timestamps(&mut self, stamps: bool) {
+        self.settings.log_timestamps = stamps;
+        self.loader_log.set_stamps(stamps);
+        for run in &mut self.runs {
+            run.log.set_stamps(stamps);
+        }
+    }
+
     fn shown_log_tab(&self) -> LogTab {
         match self.log_tab {
             LogTab::Run(id) if self.context_run() == Some(id) => LogTab::Run(id),
@@ -665,15 +679,17 @@ impl LoaderApp {
             (LogTab::Run(_), Some((_, title))) => title.clone(),
             _ => "Loader".to_owned(),
         };
-        let (text, tone) = self
-            .log_ref(tab)
-            .last()
-            .map_or((String::new(), Tone::Normal), |line| {
-                (
-                    line.text.lines().last().unwrap_or_default().to_owned(),
-                    line.tone,
-                )
-            });
+        let log = self.log_ref(tab);
+        let (text, tone) = log.last().map_or((String::new(), Tone::Normal), |line| {
+            (
+                line.shown(log.stamps)
+                    .lines()
+                    .last()
+                    .unwrap_or_default()
+                    .to_owned(),
+                line.tone,
+            )
+        });
         let app = cx.entity().downgrade();
         let picker = match shown_run {
             Some((id, run_title)) => div()
@@ -825,6 +841,13 @@ impl LoaderApp {
                 selected,
             },
         };
+        let stamps = self.settings.log_timestamps;
+        let timestamps = self.render_log_slide(
+            control(TIMESTAMPS, ICON_CLOCK, "Timestamps", true, stamps),
+            window,
+            cx,
+            move |app, _, _| app.set_log_timestamps(!stamps),
+        );
         let clear = self.render_log_slide(
             control(CLEAR, ICON_CLEAR, "Clear", filled, false),
             window,
@@ -874,6 +897,7 @@ impl LoaderApp {
             });
         let buttons = widgets::button_group(false)
             .flex_none()
+            .child(timestamps)
             .child(clear)
             .child(copy)
             .child(save)
@@ -1109,20 +1133,25 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         );
         for i in 0..120 {
             let (tone, text) = match i % 5 {
-                0 => (Tone::Normal, format!("[walker] Walking to obstacle {i}")),
+                0 => (Tone::Normal, format!("[walker]: Walking to obstacle {i}")),
                 1 => (
                     Tone::Normal,
-                    format!("[agility] Crossed obstacle {i}, +12 xp"),
+                    format!("[agility]: Crossed obstacle {i}, +12 xp"),
                 ),
                 2 => (
                     Tone::Warning,
-                    format!("[antiban] Taking a short break of {i} s"),
+                    format!("[antiban]: Taking a short break of {i} s"),
                 ),
                 3 => (Tone::Normal, format!("Lap {i} done")),
                 _ => (
                     Tone::Error,
-                    format!("[walker] Path to obstacle {i} is blocked, trying the next one"),
+                    format!("[walker]: Path to obstacle {i} is blocked, trying the next one"),
                 ),
+            };
+            let text = if i % 5 == 3 {
+                text
+            } else {
+                format!("[00:{:02}:{:02}:{:03}]{text}", i / 60, i % 60, i * 7 % 1000)
             };
             run.log.push_tone(tone, text);
         }
@@ -1152,6 +1181,11 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.runs[0].log.set_filter(Some(0));
             app.output_ui.height = Some(px(300.0));
         }),
+        ("output-run-no-timestamps", |app| {
+            run_with_log(app);
+            app.set_log_timestamps(false);
+            app.output_ui.height = Some(px(300.0));
+        }),
         ("output-empty", |_| {}),
     ]
 }
@@ -1178,11 +1212,32 @@ mod tests {
     }
 
     fn log_of(texts: &[(Tone, &str)]) -> Log {
-        let mut log = Log::new(*backend::LOG_LINES.start());
+        let mut log = Log::new(*backend::LOG_LINES.start(), true);
         for (tone, text) in texts {
             log.push_tone(*tone, (*text).into());
         }
         log
+    }
+
+    #[test]
+    fn hidden_timestamps_leave_the_tag_and_keep_the_filter() {
+        let mut log = log_of(&[
+            (Tone::Normal, "[01:02:03:004][Bank]: open"),
+            (Tone::Normal, "[100:00:00:000][Walk]: far"),
+            (Tone::Normal, "[Bank]: no stamp"),
+            (Tone::Normal, "[1:2:3]: not a stamp"),
+        ]);
+        assert_eq!(log.tags, ["Bank", "Walk", "1:2:3"]);
+        log.set_filter(Some(0));
+        log.set_stamps(false);
+        assert_eq!(log.text, "[Bank]: open\n[Bank]: no stamp");
+        log.set_filter(None);
+        assert_eq!(
+            log.text,
+            "[Bank]: open\n[Walk]: far\n[Bank]: no stamp\n[1:2:3]: not a stamp"
+        );
+        log.set_stamps(true);
+        assert!(log.text.starts_with("[01:02:03:004][Bank]: open\n"));
     }
 
     #[test]
@@ -1249,7 +1304,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_selection_dragged_above_the_output_keeps_scrolling_up(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let mut log = Log::new(*backend::LOG_LINES.start());
+        let mut log = Log::new(*backend::LOG_LINES.start(), true);
         for i in 0..500 {
             log.push(false, format!("line {i}"));
         }

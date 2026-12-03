@@ -12,7 +12,7 @@ Definition:
 ```luau
 function Log.log(tag: string, ...: any)
 ```
-Prints `[tag][hh:mm:ss:ms]: ...` with the arguments joined by spaces.
+Prints `[hh:mm:ss:ms][tag]: ...` with the arguments joined by spaces.
 
 Example:
 ```luau
@@ -46,7 +46,7 @@ Definition:
 ```luau
 function Log.block(tag: string, title: string, rows: { Row })
 ```
-Prints a `[tag][time]: title` line followed by indented rows with aligned values.
+Prints a `[time][tag]: title` line followed by indented rows with aligned values.
 
 Example:
 ```luau

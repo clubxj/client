@@ -35,6 +35,7 @@ pub struct Settings {
     pub antiban: injector::antiban::Config,
     pub include_system_info: bool,
     pub log_lines: usize,
+    pub log_timestamps: bool,
     pub script_debugging: bool,
 }
 
@@ -50,6 +51,7 @@ impl Default for Settings {
             antiban: Default::default(),
             include_system_info: true,
             log_lines: *LOG_LINES.start(),
+            log_timestamps: true,
             script_debugging: false,
         }
     }

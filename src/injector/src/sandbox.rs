@@ -2923,8 +2923,8 @@ mod tests {
              print(Players.distance({ x = 0, y = 0 }, { x = 3, y = -5 }))",
         );
         assert!(
-            lines[0].starts_with("[SidePanels][")
-                && lines[0].ends_with("]: unknown side panel: bank"),
+            lines[0].starts_with('[')
+                && lines[0].ends_with("][SidePanels]: unknown side panel: bank"),
             "{lines:?}"
         );
         assert_eq!(

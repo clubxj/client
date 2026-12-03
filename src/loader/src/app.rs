@@ -331,7 +331,7 @@ impl Run {
             exit: None,
             finished: None,
             antiban_sent: settings.antiban.clone(),
-            log: Log::new(settings.log_lines),
+            log: Log::new(settings.log_lines, settings.log_timestamps),
             xp: Default::default(),
             breaks: Default::default(),
             counters: Default::default(),
@@ -538,6 +538,7 @@ const ICON_UPDATE: &str = "\u{f021}";
 const ICON_EXPAND: &str = "\u{f077}";
 const ICON_COLLAPSE: &str = "\u{f078}";
 const ICON_CLEAR: &str = "\u{f1f8}";
+const ICON_CLOCK: &str = "\u{f017}";
 const ICON_COPY: &str = "\u{f0c5}";
 const ICON_SAVE: &str = "\u{f0c7}";
 const ICON_SAVE_AS: &str = "\u{f0cfb}";
@@ -1142,6 +1143,17 @@ struct LogLine {
     tone: Tone,
     text: String,
     tag: Option<usize>,
+    stamp: usize,
+}
+
+impl LogLine {
+    fn shown(&self, stamps: bool) -> &str {
+        if stamps {
+            &self.text
+        } else {
+            &self.text[self.stamp..]
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1150,6 +1162,7 @@ struct Log {
     tags: Vec<String>,
     tag_index: HashMap<String, usize>,
     filter: Option<usize>,
+    stamps: bool,
     view: Vec<usize>,
     text: String,
     revision: u64,
@@ -1158,9 +1171,10 @@ struct Log {
 }
 
 impl Log {
-    fn new(keep: usize) -> Self {
+    fn new(keep: usize, stamps: bool) -> Self {
         Self {
             keep,
+            stamps,
             ..Self::default()
         }
     }
@@ -1178,7 +1192,8 @@ impl Log {
     }
 
     fn push_tone(&mut self, tone: Tone, text: String) {
-        let tag = line_tag(&text).map(|name| match self.tag_index.get(name) {
+        let stamp = stamp_len(&text);
+        let tag = line_tag(&text[stamp..]).map(|name| match self.tag_index.get(name) {
             Some(&index) => index,
             None => {
                 let index = self.tags.len();
@@ -1187,11 +1202,17 @@ impl Log {
                 index
             }
         });
+        let line = LogLine {
+            tone,
+            text,
+            tag,
+            stamp,
+        };
         if self.filter.is_none() || self.filter == tag {
-            self.show(self.lines.len(), &text);
+            self.show(self.lines.len(), line.shown(self.stamps));
         }
-        let piped = crate::pipe::write(&mut self.pipe, [text.as_str()]);
-        self.lines.push(LogLine { tone, text, tag });
+        let piped = crate::pipe::write(&mut self.pipe, [line.text.as_str()]);
+        self.lines.push(line);
         if self.lines.len() > self.keep + self.keep / 4 {
             self.lines.drain(..self.lines.len() - self.keep);
             self.rebuild();
@@ -1226,6 +1247,14 @@ impl Log {
         self.rebuild();
     }
 
+    fn set_stamps(&mut self, stamps: bool) {
+        if self.stamps == stamps {
+            return;
+        }
+        self.stamps = stamps;
+        self.rebuild();
+    }
+
     fn rebuild(&mut self) {
         self.view.clear();
         self.text.clear();
@@ -1233,7 +1262,7 @@ impl Log {
         let lines = std::mem::take(&mut self.lines);
         for (index, line) in lines.iter().enumerate() {
             if self.filter.is_none() || self.filter == line.tag {
-                self.show(index, &line.text);
+                self.show(index, line.shown(self.stamps));
             }
         }
         self.lines = lines;
@@ -1243,13 +1272,28 @@ impl Log {
         *self = Self {
             revision: self.revision + 1,
             pipe: self.pipe.take(),
-            ..Self::new(self.keep)
+            ..Self::new(self.keep, self.stamps)
         };
     }
 
     fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
+}
+
+fn stamp_len(text: &str) -> usize {
+    let Some(rest) = text.strip_prefix('[') else {
+        return 0;
+    };
+    let Some(end) = rest.find(']') else {
+        return 0;
+    };
+    let fields: Vec<&str> = rest[..end].split(':').collect();
+    let stamp = fields.len() == 4
+        && fields
+            .iter()
+            .all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()));
+    if stamp { end + 2 } else { 0 }
 }
 
 fn line_tag(text: &str) -> Option<&str> {
@@ -1413,7 +1457,7 @@ impl LoaderApp {
         let (layouts, layouts_unreadable) =
             crate::layouts::load(&storage, LAYOUTS_KEY, data_dir.as_deref());
         let (tx, rx) = channel();
-        let loader_log = Log::new(settings.log_lines);
+        let loader_log = Log::new(settings.log_lines, settings.log_timestamps);
         let mut app = Self {
             settings,
             page: Page::NoClient,
@@ -4674,7 +4718,7 @@ mod tests {
     #[test]
     fn the_log_keeps_the_newest_lines_and_its_filter() {
         let keep = *backend::LOG_LINES.start() * 2;
-        let mut log = Log::new(keep);
+        let mut log = Log::new(keep, true);
         for i in 0..keep + keep / 4 + 1 {
             log.push(
                 false,
