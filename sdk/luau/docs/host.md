@@ -690,6 +690,19 @@ Example:
 print((Host.item_placeholder({ 29471, 29470 }) or {})[1]) -- true
 ```
 
+## Host.item_two_handed
+
+Definition:
+```luau
+Host.item_two_handed: (ids: { number }) -> { boolean? }?
+```
+Whether each item is a weapon that also takes the shield slot, from the cache; nil for unknown ids. Wielding one with a shield worn moves both to the inventory, so it needs a free slot.
+
+Example:
+```luau
+print((Host.item_two_handed({ 25867, 20714 }) or {})[1]) -- true
+```
+
 ## Host.npcs
 
 Definition:

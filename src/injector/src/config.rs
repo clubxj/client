@@ -133,6 +133,7 @@ pub struct ObjDef {
     pub stackable: bool,
     pub copy: bool,
     pub placeholder: bool,
+    pub two_handed: bool,
     pub named_after: Option<u16>,
 }
 
@@ -247,9 +248,13 @@ pub fn decode_obj_params(data: &[u8]) -> Option<BTreeMap<u32, Value>> {
     decode_obj(data).map(|def| def.params)
 }
 
+pub const WEAPON_SLOT: u8 = 3;
+pub const SHIELD_SLOT: u8 = 5;
+
 pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
     let mut r = Reader::new(data);
     let mut def = ObjDef::default();
+    let mut wear = [None; 2];
     let mut links = [None; 3];
     let mut templated = [false; 3];
     let slot = |op: u8| match op {
@@ -261,10 +266,13 @@ pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
         match r.u8()? {
             0 => {
                 def.named_after = (0..3).find(|&i| templated[i]).and_then(|i| links[i]);
+                def.two_handed = wear == [Some(WEAPON_SLOT), Some(SHIELD_SLOT)];
                 return Some(def);
             }
             2 => def.name = Some(r.string()?),
             11 => def.stackable = true,
+            13 => wear[0] = Some(r.u8()?),
+            14 => wear[1] = Some(r.u8()?),
             op @ (97 | 139 | 148) => links[slot(op)] = Some(r.u16()?),
             op @ (98 | 140 | 149) => {
                 let copy = r.u16()? != 0;
@@ -279,7 +287,7 @@ pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
             }
             15 | 16 | 65 | 160 | 251 => {}
             12 | 44 | 46 | 47 | 49..=54 | 100..=109 => r.skip(4)?,
-            13 | 14 | 27 | 42 | 113..=115 => r.skip(1)?,
+            27 | 42 | 113..=115 => r.skip(1)?,
             23 | 25 => r.skip(3)?,
             45 | 48 => r.skip(5)?,
             40 | 41 => {
@@ -412,6 +420,13 @@ mod tests {
         assert!(!decode_obj(&hex("02580000")).unwrap().stackable);
         assert!(decode_obj(&hex("62031f00")).unwrap().stackable);
         assert!(!decode_obj(&hex("62000000")).unwrap().stackable);
+    }
+
+    #[test]
+    fn reads_whether_a_weapon_is_two_handed() {
+        assert!(decode_obj(&hex("0d030e0500")).unwrap().two_handed);
+        assert!(!decode_obj(&hex("0d0300")).unwrap().two_handed);
+        assert!(!decode_obj(&hex("0d040e0600")).unwrap().two_handed);
     }
 
     #[test]

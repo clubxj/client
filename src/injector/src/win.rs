@@ -1736,6 +1736,12 @@ pub fn item_placeholder(pid: u32, ids: &[i32]) -> Result<Vec<Option<bool>>, Stri
     })
 }
 
+pub fn item_two_handed(pid: u32, ids: &[i32]) -> Result<Vec<Option<bool>>, String> {
+    item_defs(pid, ids, |data| {
+        crate::config::decode_obj(data).map(|def| def.two_handed)
+    })
+}
+
 pub fn item_families(pid: u32, ids: &[i32]) -> Result<Vec<crate::config::ItemFamily>, String> {
     let decode = |data: Option<Vec<u8>>| {
         data.and_then(|data| crate::config::decode_obj(&data))
