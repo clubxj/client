@@ -3140,6 +3140,7 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 	local ChatOptions = lib("@volcren/chat_options")
 	local Interact = lib("@volcren/interact")
 	local Mounted = lib("@volcren/mounted")
+	local Ates = lib("@volcren/ates")
 	local Toplevel = lib("@volcren/toplevel")
 	local t = choice.transport
 	local to = t.destination :: Host.TransportTile
@@ -3236,10 +3237,11 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 			close_dialogue()
 			return false, true
 		end
-		if label ~= nil and Mounted.is_open() then
+		local listed = if Mounted.is_open() then Mounted elseif Ates.is_open() then Ates else nil
+		if label ~= nil and listed ~= nil then
 			seen_dialogue = true
 			local names: { string } = {}
-			local destinations: { { name: string } } = Mounted.destinations() or {}
+			local destinations: { { name: string } } = listed.destinations() or {}
 			for _, d in ipairs(destinations) do
 				table.insert(names, d.name)
 			end
@@ -3249,7 +3251,7 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 				Toplevel.escape_clear()
 				return false, true
 			end
-			if not Mounted.select(name) then
+			if not listed.select(name) then
 				Toplevel.escape_clear()
 				return false, nil
 			end

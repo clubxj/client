@@ -91,6 +91,7 @@
 ## Main / Interfaces / Mainscreen
 
 - [Anvil](anvil.md)
+- [Ates](ates.md)
 - [Balloon](balloon.md)
 - [Bankmain](bankmain.md)
 - [BankList](bank_list.md)
