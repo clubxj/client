@@ -57,7 +57,11 @@ if not Transports.walkable(at, goal) then
 	print(`No way on foot from {tile(at)}: the goal can't be reached with what this account can use.`)
 	return
 end
-local plan, why = Host.nav_plan(at, goal, { near = near })
+local plan, why = Host.nav_plan(at, goal, {
+	near = near,
+	allow_climbs = Transports.allowed_climbs(),
+	shortcut_saving = Transports.SHORTCUT_MIN_SAVING_TILES,
+})
 if plan == nil then
 	print(`Walk from {tile(at)}: the planner found no route ({why or "no reason given"}).`)
 else

@@ -1048,7 +1048,15 @@ mod tests {
         let log = vec!["hello zezima".to_owned()];
         let names = vec!["zezima".to_owned()];
         let settings = json!({ "mule": "Zezima" });
-        let report = report(None, "d".into(), &log, &names, None, Some(&settings), json!({}));
+        let report = report(
+            None,
+            "d".into(),
+            &log,
+            &names,
+            None,
+            Some(&settings),
+            json!({}),
+        );
         assert_eq!(report.log.as_deref(), Some("hello [account]"));
         assert_eq!(report.settings, Some(json!({ "mule": "[account]" })));
         assert_eq!(
