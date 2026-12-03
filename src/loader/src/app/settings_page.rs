@@ -1,8 +1,8 @@
 use super::*;
 
-use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::{Entity, Focusable};
 
 use crate::ui::{theme, widgets};
@@ -67,6 +67,7 @@ impl PathField {
 }
 
 const MIN_LEVEL_WIDTH: Pixels = px(90.0);
+const KIND_URL_INDENT: Pixels = px(28.0);
 const MIN_VALUE_WIDTH: Pixels = px(150.0);
 const MIN_VALUE_STEP: f64 = 10_000.0;
 const MIN_VALUE_MAX: f64 = 2_147_483_647.0;
@@ -83,6 +84,7 @@ struct Inputs {
     whitelist: Entity<InputState>,
     proxy: [Entity<InputState>; 5],
     webhook: Entity<InputState>,
+    kind_webhooks: [Entity<InputState>; 4],
     min_level: Entity<InputState>,
     min_value: Entity<InputState>,
 }
@@ -92,6 +94,13 @@ impl Inputs {
         match field {
             PathField::SdkDir => &self.sdk_dir,
             PathField::Helper => &self.helper,
+        }
+    }
+
+    fn webhook(&self, kind: Option<crate::notifications::Kind>) -> &Entity<InputState> {
+        match kind {
+            None => &self.webhook,
+            Some(kind) => &self.kind_webhooks[kind as usize],
         }
     }
 }
@@ -192,29 +201,39 @@ impl LoaderApp {
             .detach();
             input
         });
-        let webhook = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("https://discord.com/api/webhooks/…")
-        });
-        webhook.update(cx, |state, cx| state.set_masked(true, window, cx));
-        cx.subscribe_in(
-            &webhook,
-            window,
-            |app, input, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    app.notifier.settings.url = input.read(cx).value().trim().to_owned();
-                    cx.notify();
-                }
-            },
-        )
-        .detach();
+        let webhook = |kind: Option<crate::notifications::Kind>,
+                       window: &mut Window,
+                       cx: &mut Context<Self>| {
+            let placeholder = match kind {
+                None => "https://discord.com/api/webhooks/…",
+                Some(_) => "empty: the webhook URL above",
+            };
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            input.update(cx, |state, cx| state.set_masked(true, window, cx));
+            cx.subscribe_in(
+                &input,
+                window,
+                move |app, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        *app.notifier.settings.url_mut(kind) =
+                            input.read(cx).value().trim().to_owned();
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+            input
+        };
+        let kind_webhooks =
+            crate::notifications::Kind::ALL.map(|kind| webhook(Some(kind), window, cx));
+        let webhook = webhook(None, window, cx);
         let number = |step: f64,
                       range: std::ops::RangeInclusive<f64>,
                       set: fn(&mut crate::notifications::Settings, f64),
                       window: &mut Window,
                       cx: &mut Context<Self>| {
             let (min, max) = (*range.start(), *range.end());
-            let input =
-                cx.new(|cx| InputState::new(window, cx).step(step).min(min).max(max));
+            let input = cx.new(|cx| InputState::new(window, cx).step(step).min(min).max(max));
             cx.subscribe_in(
                 &input,
                 window,
@@ -254,6 +273,7 @@ impl LoaderApp {
             whitelist,
             proxy,
             webhook,
+            kind_webhooks,
             min_level,
             min_value,
         };
@@ -512,20 +532,33 @@ impl LoaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        use crate::notifications::Label;
+        use crate::notifications::{Kind, Label};
         use crate::ui::fields;
         let unfocused = |input: &Entity<InputState>, window: &Window, cx: &App| {
             !input.read(cx).focus_handle(cx).is_focused(window)
         };
         let settings = self.notifier.settings.clone();
-        if unfocused(&inputs.webhook, window, cx) {
-            sync_input(&inputs.webhook, &settings.url, window, cx);
+        for kind in std::iter::once(None).chain(Kind::ALL.map(Some)) {
+            let input = inputs.webhook(kind);
+            if unfocused(input, window, cx) {
+                sync_input(input, settings.url(kind), window, cx);
+            }
         }
         if unfocused(&inputs.min_level, window, cx) {
-            sync_input(&inputs.min_level, &settings.min_level.to_string(), window, cx);
+            sync_input(
+                &inputs.min_level,
+                &settings.min_level.to_string(),
+                window,
+                cx,
+            );
         }
         if unfocused(&inputs.min_value, window, cx) {
-            sync_input(&inputs.min_value, &settings.min_value.to_string(), window, cx);
+            sync_input(
+                &inputs.min_value,
+                &settings.min_value.to_string(),
+                window,
+                cx,
+            );
         }
         let app = cx.entity().downgrade();
         let change = move |edit: fn(&mut crate::notifications::Settings, bool)| {
@@ -538,9 +571,6 @@ impl LoaderApp {
                 .ok();
             }
         };
-        let url_problem = crate::notifications::check_url(&settings.url).err();
-        let testing = self.notifier.testing();
-        let can_test = !testing && url_problem.is_none() && !settings.url.is_empty();
         let status = match &self.notifier.last {
             Some(outcome) => match &outcome.result {
                 Ok(()) if outcome.test => Some(widgets::weak("The test message was sent.")),
@@ -551,29 +581,6 @@ impl LoaderApp {
             },
             None => None,
         };
-        let webhook = grid_cell()
-            .gap(theme::ITEM_GAP)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(FIELD_MIN)
-                    .max_w(FIELD_MAX)
-                    .child(Input::new(&inputs.webhook).small()),
-            )
-            .child(
-                widgets::button(
-                    "notifications-test",
-                    "Send test",
-                    can_test,
-                    cx.listener(|app, _: &ClickEvent, _, cx| {
-                        if let Err(error) = app.notifier.test() {
-                            app.error(error);
-                        }
-                        cx.notify();
-                    }),
-                ),
-            )
-            .when(testing, |this| this.child(Spinner::new().small()));
         let app = cx.entity().downgrade();
         let labels = Label::ALL
             .into_iter()
@@ -614,7 +621,7 @@ impl LoaderApp {
                     .gap(theme::LINE_GAP)
                     .child(widgets::heading("Notifications"))
                     .child(widgets::weak(
-                        "Messages about your runs, sent by this loader to a webhook of yours, such as a Discord channel's. The URL stays on this computer, and scripts can't reach it.",
+                        "Messages about your runs, sent by this loader to a webhook of yours, such as a Discord channel's. Each kind can go to its own webhook. The URLs stay on this computer, and scripts can't reach them.",
                     )),
             )
             .child(
@@ -622,11 +629,7 @@ impl LoaderApp {
                     .flex()
                     .flex_col()
                     .child(label("Webhook URL:", None))
-                    .child(webhook)
-                    .when_some(
-                        url_problem.filter(|_| !settings.url.is_empty()),
-                        |this, problem| this.child(widgets::error(problem)),
-                    )
+                    .child(self.webhook_field(inputs, None, cx))
                     .children(status),
             )
             .child(
@@ -658,6 +661,7 @@ impl LoaderApp {
                         MIN_LEVEL_WIDTH,
                         settings.level_ups,
                     ))
+                    .child(self.webhook_field(inputs, Some(Kind::LevelUps), cx))
                     .child(threshold(
                         fields::checkbox(
                             "notify-drops",
@@ -671,6 +675,7 @@ impl LoaderApp {
                         MIN_VALUE_WIDTH,
                         settings.drops,
                     ))
+                    .child(self.webhook_field(inputs, Some(Kind::Drops), cx))
                     .child(grid_cell().child(fields::checkbox(
                         "notify-run-ended",
                         "Runs that finish, can't go on or fail",
@@ -678,14 +683,77 @@ impl LoaderApp {
                         true,
                         change(|s, on| s.run_ended = on),
                     )))
+                    .child(self.webhook_field(inputs, Some(Kind::RunEnded), cx))
                     .child(grid_cell().child(fields::checkbox(
                         "notify-messages",
                         "Messages from scripts",
                         settings.messages,
                         true,
                         change(|s, on| s.messages = on),
-                    ))),
+                    )))
+                    .child(self.webhook_field(inputs, Some(Kind::Messages), cx)),
             )
+    }
+
+    fn webhook_field(
+        &self,
+        inputs: &Inputs,
+        kind: Option<crate::notifications::Kind>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::notifications::Kind;
+        let settings = &self.notifier.settings;
+        let enabled = kind.is_none_or(|kind| settings.enabled(kind));
+        let own = settings.url(kind);
+        let problem = crate::notifications::check_url(own).err();
+        let target = settings.target(kind);
+        let can_test = enabled
+            && !self.notifier.testing()
+            && !target.is_empty()
+            && crate::notifications::check_url(target).is_ok();
+        let id = match kind {
+            None => "notifications-test",
+            Some(Kind::LevelUps) => "notifications-test-level-ups",
+            Some(Kind::Drops) => "notifications-test-drops",
+            Some(Kind::RunEnded) => "notifications-test-run-ended",
+            Some(Kind::Messages) => "notifications-test-messages",
+        };
+        let cell = grid_cell()
+            .gap(theme::ITEM_GAP)
+            .when(kind.is_some(), |this| {
+                this.pl(KIND_URL_INDENT).child(widgets::weak("URL:"))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(FIELD_MIN)
+                    .max_w(FIELD_MAX)
+                    .child(Input::new(inputs.webhook(kind)).small().disabled(!enabled)),
+            )
+            .child(widgets::button(
+                id,
+                if kind.is_none() { "Send test" } else { "Test" },
+                can_test,
+                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    if let Err(error) = app.notifier.test(kind) {
+                        app.error(error);
+                    }
+                    cx.notify();
+                }),
+            ))
+            .when(self.notifier.testing_for(kind), |this| {
+                this.child(Spinner::new().small())
+            });
+        div().flex().flex_col().child(cell).when_some(
+            problem.filter(|_| enabled),
+            |this, problem| {
+                this.child(
+                    div()
+                        .when(kind.is_some(), |this| this.pl(KIND_URL_INDENT))
+                        .child(widgets::error(problem)),
+                )
+            },
+        )
     }
 
     fn render_transport_settings(&mut self) -> Div {
@@ -808,6 +876,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.page = Page::Settings(SettingsTab::Network(NetworkTab::Webhook));
             app.notifier.settings.url = "https://discord.com/api/webhooks/1/token".into();
             app.notifier.settings.min_value = 100_000;
+            app.notifier.settings.drops_url = "https://discord.com/api/webhooks/2/token".into();
             app.notifier.settings.messages = false;
         }),
         ("settings-transportation", |app| {

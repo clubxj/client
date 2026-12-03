@@ -48,17 +48,42 @@ impl Label {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    LevelUps,
+    Drops,
+    RunEnded,
+    Messages,
+}
+
+impl Kind {
+    pub const ALL: [Self; 4] = [Self::LevelUps, Self::Drops, Self::RunEnded, Self::Messages];
+
+    fn noun(self) -> &'static str {
+        match self {
+            Self::LevelUps => "Level ups",
+            Self::Drops => "Drops",
+            Self::RunEnded => "Run endings",
+            Self::Messages => "Script messages",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub url: String,
     pub label: Label,
     pub level_ups: bool,
+    pub level_ups_url: String,
     pub min_level: i64,
     pub drops: bool,
+    pub drops_url: String,
     pub min_value: u64,
     pub run_ended: bool,
+    pub run_ended_url: String,
     pub messages: bool,
+    pub messages_url: String,
 }
 
 impl Default for Settings {
@@ -67,16 +92,54 @@ impl Default for Settings {
             url: String::new(),
             label: Label::default(),
             level_ups: true,
+            level_ups_url: String::new(),
             min_level: 1,
             drops: true,
+            drops_url: String::new(),
             min_value: 0,
             run_ended: true,
+            run_ended_url: String::new(),
             messages: true,
+            messages_url: String::new(),
         }
     }
 }
 
 impl Settings {
+    pub fn url_mut(&mut self, kind: Option<Kind>) -> &mut String {
+        match kind {
+            None => &mut self.url,
+            Some(Kind::LevelUps) => &mut self.level_ups_url,
+            Some(Kind::Drops) => &mut self.drops_url,
+            Some(Kind::RunEnded) => &mut self.run_ended_url,
+            Some(Kind::Messages) => &mut self.messages_url,
+        }
+    }
+
+    pub fn url(&self, kind: Option<Kind>) -> &str {
+        match kind {
+            None => &self.url,
+            Some(Kind::LevelUps) => &self.level_ups_url,
+            Some(Kind::Drops) => &self.drops_url,
+            Some(Kind::RunEnded) => &self.run_ended_url,
+            Some(Kind::Messages) => &self.messages_url,
+        }
+    }
+
+    pub fn enabled(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::LevelUps => self.level_ups,
+            Kind::Drops => self.drops,
+            Kind::RunEnded => self.run_ended,
+            Kind::Messages => self.messages,
+        }
+    }
+
+    pub fn target(&self, kind: Option<Kind>) -> &str {
+        let own = self.url(kind).trim();
+        if own.is_empty() { self.url.trim() } else { own }
+    }
+
     fn wants(&self, event: Event) -> Option<Event> {
         match event {
             Event::LevelUps(levels) if self.level_ups => {
@@ -93,7 +156,7 @@ impl Settings {
             }
             Event::Message(_) if self.messages => Some(event),
             Event::RunEnded(_) if self.run_ended => Some(event),
-            Event::Test => Some(event),
+            Event::Test(_) => Some(event),
             _ => None,
         }
     }
@@ -152,10 +215,20 @@ pub enum Event {
     },
     Message(String),
     RunEnded(Ending),
-    Test,
+    Test(Option<Kind>),
 }
 
 impl Event {
+    pub fn kind(&self) -> Option<Kind> {
+        match self {
+            Self::LevelUps(_) => Some(Kind::LevelUps),
+            Self::Drop { .. } => Some(Kind::Drops),
+            Self::RunEnded(_) => Some(Kind::RunEnded),
+            Self::Message(_) => Some(Kind::Messages),
+            Self::Test(kind) => *kind,
+        }
+    }
+
     pub fn from_script(notification: injector::form::Notification) -> Self {
         match notification {
             injector::form::Notification::Drop {
@@ -298,9 +371,12 @@ pub fn body(notice: &Notice) -> Value {
             with_reason("The script failed.", Some(error)),
             RED,
         ),
-        Event::Test => (
+        Event::Test(kind) => (
             "Test".to_owned(),
-            "Notifications from the VOLCREN loader reach this channel.".to_owned(),
+            format!(
+                "{} from the VOLCREN loader reach this channel.",
+                kind.map_or("Notifications", Kind::noun)
+            ),
             BLUE,
         ),
     };
@@ -339,7 +415,7 @@ pub struct Notifier {
     jobs: Option<SyncSender<Job>>,
     outcomes: Receiver<Outcome>,
     pub last: Option<Outcome>,
-    testing: bool,
+    testing: Option<Option<Kind>>,
 }
 
 impl Notifier {
@@ -374,46 +450,48 @@ impl Notifier {
             jobs: started.then_some(jobs),
             outcomes,
             last: None,
-            testing: false,
+            testing: None,
         }
-    }
-
-    pub fn configured(&self) -> bool {
-        !self.settings.url.trim().is_empty() && check_url(&self.settings.url).is_ok()
     }
 
     pub fn testing(&self) -> bool {
-        self.testing
+        self.testing.is_some()
+    }
+
+    pub fn testing_for(&self, kind: Option<Kind>) -> bool {
+        self.testing == Some(kind)
     }
 
     pub fn send(&mut self, notice: Notice) -> Result<(), String> {
-        if !self.configured() {
-            return Ok(());
-        }
         let Some(event) = self.settings.wants(notice.event.clone()) else {
             return Ok(());
         };
-        self.queue(Notice { event, ..notice }, false)
+        let url = self.settings.target(event.kind()).to_owned();
+        if url.is_empty() || check_url(&url).is_err() {
+            return Ok(());
+        }
+        self.queue(url, Notice { event, ..notice }, false)
     }
 
-    pub fn test(&mut self) -> Result<(), String> {
-        check_url(&self.settings.url)?;
-        if self.settings.url.trim().is_empty() {
+    pub fn test(&mut self, kind: Option<Kind>) -> Result<(), String> {
+        let url = self.settings.target(kind).to_owned();
+        check_url(&url)?;
+        if url.is_empty() {
             return Err("Enter a webhook URL first.".into());
         }
         let notice = Notice {
-            event: Event::Test,
+            event: Event::Test(kind),
             script: None,
             account: None,
         };
-        self.queue(notice, true)?;
-        self.testing = true;
+        self.queue(url, notice, true)?;
+        self.testing = Some(kind);
         Ok(())
     }
 
-    fn queue(&mut self, notice: Notice, test: bool) -> Result<(), String> {
+    fn queue(&mut self, url: String, notice: Notice, test: bool) -> Result<(), String> {
         let job = Job {
-            url: self.settings.url.trim().to_owned(),
+            url,
             body: body(&notice),
             test,
         };
@@ -435,7 +513,7 @@ impl Notifier {
         let mut failures = Vec::new();
         while let Ok(outcome) = self.outcomes.try_recv() {
             if outcome.test {
-                self.testing = false;
+                self.testing = None;
             }
             if let Err(error) = &outcome.result {
                 failures.push(format!("Couldn't send a notification: {error}"));
@@ -600,7 +678,7 @@ mod tests {
     #[test]
     fn a_notice_without_account_or_script_has_no_footer() {
         let body = body(&Notice {
-            event: Event::Test,
+            event: Event::Test(None),
             script: None,
             account: None,
         });
@@ -633,7 +711,38 @@ mod tests {
     fn nothing_is_queued_without_a_url() {
         let mut notifier = Notifier::new(Settings::default(), Wake::default());
         assert!(notifier.send(notice(Event::Message("hi".into()))).is_ok());
-        assert!(notifier.test().is_err());
+        assert!(notifier.test(None).is_err());
+        assert!(notifier.test(Some(Kind::Drops)).is_err());
         assert!(!notifier.testing());
+    }
+
+    #[test]
+    fn a_kind_without_its_own_url_uses_the_main_one() {
+        let settings = Settings {
+            url: "https://discord.com/api/webhooks/1/main".into(),
+            drops_url: " https://discord.com/api/webhooks/2/loot ".into(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            settings.target(Some(Kind::Drops)),
+            "https://discord.com/api/webhooks/2/loot"
+        );
+        assert_eq!(
+            settings.target(Some(Kind::LevelUps)),
+            "https://discord.com/api/webhooks/1/main"
+        );
+        assert_eq!(
+            settings.target(None),
+            "https://discord.com/api/webhooks/1/main"
+        );
+        let only_drops = Settings {
+            drops_url: "https://discord.com/api/webhooks/2/loot".into(),
+            ..Settings::default()
+        };
+        assert_eq!(only_drops.target(Some(Kind::Messages)), "");
+        assert_eq!(
+            only_drops.target(Some(Kind::Drops)),
+            "https://discord.com/api/webhooks/2/loot"
+        );
     }
 }
