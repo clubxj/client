@@ -1826,8 +1826,7 @@ fn item_ui<L: Holds>(
             let (with_min, with_max) = (with.clone(), with.clone());
             let min = NumberField::new(
                 range,
-                true,
-                move |value, cx| {
+                move |value, _, cx| {
                     with_min(cx, &mut |editor, _| {
                         if let Some(item) = editor.draft.item_at(slot, pouch) {
                             item.min = value as i32;
@@ -1842,10 +1841,12 @@ fn item_ui<L: Holds>(
             );
             let max = NumberField::new(
                 range,
-                true,
-                move |value, cx| {
+                move |value, settled, cx| {
                     with_max(cx, &mut |editor, _| {
                         if let Some(item) = editor.draft.item_at(slot, pouch) {
+                            if !settled && value > 0.0 && (value as i32) < item.min {
+                                return;
+                            }
                             item.max = value as i32;
                             if item.max == 0 || item.max < item.min {
                                 item.min = item.min.min(item.max);

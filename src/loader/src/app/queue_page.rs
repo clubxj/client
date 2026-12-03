@@ -778,7 +778,7 @@ impl Limits {
         let app = cx.entity().downgrade();
         let number = |change: fn(&mut Entry, f64)| {
             let app = app.clone();
-            move |value: f64, cx: &mut App| {
+            move |value: f64, _: bool, cx: &mut App| {
                 app.update(cx, |app, cx| {
                     if let Some(entry) = app.queues.current.entries.get_mut(index) {
                         change(entry, value);
@@ -793,7 +793,6 @@ impl Limits {
             index,
             goal: NumberField::new(
                 Range::new(1.0..=1e9),
-                false,
                 number(|entry, value| {
                     if let Some(goal) = entry.goal.as_mut() {
                         goal.target = value;
@@ -804,7 +803,6 @@ impl Limits {
             ),
             min: NumberField::new(
                 minutes,
-                false,
                 number(|entry, value| {
                     if entry.min_minutes.is_some() {
                         entry.min_minutes = Some(value as u32);
@@ -815,7 +813,6 @@ impl Limits {
             ),
             max: NumberField::new(
                 minutes,
-                false,
                 number(|entry, value| {
                     if entry.max_minutes.is_some() {
                         entry.max_minutes = Some(value as u32);

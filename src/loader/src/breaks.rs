@@ -151,8 +151,7 @@ fn number(
     let input = ui.numbers.entry(at).or_insert_with(|| {
         NumberField::new(
             number.range,
-            false,
-            move |shown, cx| {
+            move |shown, _, cx| {
                 with(cx, &mut |config| {
                     if let Some(value) = field(config) {
                         *value = shown * number.scale;

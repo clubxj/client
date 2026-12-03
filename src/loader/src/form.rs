@@ -555,8 +555,7 @@ fn field_ui(
             let input = place.ui.numbers.entry(key.to_owned()).or_insert_with(|| {
                 NumberField::new(
                     range,
-                    false,
-                    move |shown, cx| {
+                    move |shown, _, cx| {
                         change(cx, &mut |value| {
                             if let FieldValue::Number(n) = value {
                                 *n = shown;

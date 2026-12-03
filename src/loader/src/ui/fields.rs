@@ -77,7 +77,7 @@ fn show(state: &Entity<InputState>, window: AnyWindowHandle, text: String, cx: &
         .ok();
 }
 
-type OnNumber = Rc<dyn Fn(f64, &mut App)>;
+type OnNumber = Rc<dyn Fn(f64, bool, &mut App)>;
 
 pub struct NumberField {
     state: Entity<InputState>,
@@ -89,8 +89,7 @@ pub struct NumberField {
 impl NumberField {
     pub fn new(
         range: Range,
-        commit_on_blur: bool,
-        on_change: impl Fn(f64, &mut App) + 'static,
+        on_change: impl Fn(f64, bool, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -110,11 +109,11 @@ impl NumberField {
                 let range = range.get();
                 let text = state.read(cx).value();
                 match event {
-                    InputEvent::Change if !commit_on_blur => {
+                    InputEvent::Change => {
                         if let Some(value) = parse(&text) {
                             let value = range.fit(value);
                             shown.set(value);
-                            on_change(value, cx);
+                            on_change(value, false, cx);
                         }
                     }
                     InputEvent::Blur | InputEvent::PressEnter { .. } => {
@@ -122,7 +121,7 @@ impl NumberField {
                         if value.is_finite() {
                             shown.set(value);
                             show(&state, handle, range.format(value), cx);
-                            on_change(value, cx);
+                            on_change(value, true, cx);
                         }
                     }
                     _ => {}
@@ -143,7 +142,7 @@ impl NumberField {
                 });
                 shown.set(value);
                 show(&state, handle, range.format(value), cx);
-                on_change(value, cx);
+                on_change(value, true, cx);
             })
         };
         Self {
@@ -339,8 +338,7 @@ mod tests {
             let field = self.field.get_or_insert_with(|| {
                 NumberField::new(
                     Range::new(0.0..=10.0).integer(),
-                    false,
-                    move |value, _| seen.borrow_mut().push(value),
+                    move |value, _, _| seen.borrow_mut().push(value),
                     window,
                     cx,
                 )
