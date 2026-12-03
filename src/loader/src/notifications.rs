@@ -140,7 +140,7 @@ impl Settings {
         if own.is_empty() { self.url.trim() } else { own }
     }
 
-    fn wants(&self, event: Event) -> Option<Event> {
+    pub fn wants(&self, event: Event) -> Option<Event> {
         match event {
             Event::LevelUps(levels) if self.level_ups => {
                 let levels: Vec<_> = levels

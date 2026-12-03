@@ -3745,18 +3745,18 @@ impl LoaderApp {
                         run.counters.update(counters, elapsed);
                     }
                     ScriptEvent::Notify(notification) => {
-                        if run.notices.take(Instant::now()) {
-                            notices.push(
-                                match crate::notifications::Event::from_script(notification) {
-                                    crate::notifications::Event::Message(text) => {
-                                        crate::notifications::Event::Message(feedback::scrub(
-                                            &text, &run.names,
-                                        ))
-                                    }
-                                    event => event,
-                                },
-                            );
-                        } else {
+                        let event = match crate::notifications::Event::from_script(notification) {
+                            crate::notifications::Event::Message(text) => {
+                                crate::notifications::Event::Message(feedback::scrub(
+                                    &text, &run.names,
+                                ))
+                            }
+                            event => event,
+                        };
+                        let sent = self.notifier.settings.wants(event.clone()).is_some();
+                        if sent && run.notices.take(Instant::now()) {
+                            notices.push(event);
+                        } else if sent {
                             run.log.push_tone(
                                 Tone::Warning,
                                 format!(
