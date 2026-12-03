@@ -87,6 +87,12 @@ impl LoaderApp {
         let listed = self.listed_clients();
         self.focus_client
             .filter(|pid| listed.contains(pid))
+            .or_else(|| {
+                listed
+                    .iter()
+                    .copied()
+                    .find(|&pid| self.target_of(pid).is_some_and(|t| t.client.is_64bit))
+            })
             .or_else(|| listed.first().copied())
     }
 

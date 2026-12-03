@@ -1413,7 +1413,7 @@ impl LoaderApp {
         let loader_log = Log::new(settings.log_lines);
         let mut app = Self {
             settings,
-            page: Page::Store,
+            page: Page::NoClient,
             focus_client: None,
             sidebar_open: false,
             terminal: None,
@@ -1479,7 +1479,7 @@ impl LoaderApp {
             busy: false,
             log_tab: LogTab::Loader,
             log_collapsed: false,
-            followed_tab: (Page::Store, None),
+            followed_tab: (Page::NoClient, None),
             breaks_tab: BreaksTab::Breaks,
             icons: Default::default(),
             layouts,
