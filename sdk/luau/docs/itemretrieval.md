@@ -1,12 +1,12 @@
 # Itemretrieval
 
-The item retrieval interface (group 602): items a death left with a keeper, opened by "Collect" on Priestess Zul-Gwenwynig after a Zulrah death (find her by NPC id 2124; she has no name in the NPC list).
+The item retrieval interface (group 602) every deathbank uses: items a death in an instance left with that instance's keeper, opened by the keeper's option (such as "Collect"). Priestess Zul-Gwenwynig after a Zulrah death is one keeper (find her by NPC id 2124; she has no name in the NPC list). Only Zulrah's keeper has been seen on the client; the others are assumed to open the same interface.
 
 ```luau
 local ItemRetrieval = require("@volcren/itemretrieval")
 ```
 
-Kept stacks are item container 525, one grid cell per slot. Until the keeper's fee is paid, the Take-All button offers the fee option first (paid from the bank). **"Discard-All" (child 10) deletes the items; nothing here clicks it.** With nothing kept, "Collect" opens nothing. Behaviour with fewer free slots than stacks hasn't been observed.
+Kept stacks are item container 525, one grid cell per slot; the gravestone interface (672) shares it, so the stacks are this interface's only while it is open. Until the keeper's fee is paid, the Take-All button offers the fee option first (paid from the bank). **"Discard-All" (child 10) deletes the items; nothing here clicks it.** With nothing kept, "Collect" opens nothing.
 
 ## Constants
 
@@ -20,6 +20,7 @@ ItemRetrieval.CLOSE_INDEX = 11
 ItemRetrieval.GRID = 3
 ItemRetrieval.TAKE_ALL = 6
 ItemRetrieval.SUMMARY = 14
+ItemRetrieval.FEE = 15
 ItemRetrieval.TAKE_OPTION = "Take-All"
 ItemRetrieval.OPEN_TIMEOUT_MS = 3000
 ItemRetrieval.HOVER_TIMEOUT_MS = 800
@@ -28,7 +29,7 @@ ItemRetrieval.UNLOCK_TIMEOUT_MS = 4000
 ItemRetrieval.POLL_MS = 50
 ItemRetrieval.SETTLE_MS = 150
 ```
-Group and container; frame plus the title and close button's child indices; grid, Take-All button and summary text components; the take option; and wait lengths.
+Group and container; frame plus the title and close button's child indices; grid, Take-All button, summary and fee text components; the take option; and wait lengths.
 
 ## ItemRetrieval.is_open
 
@@ -62,7 +63,7 @@ Definition:
 ```luau
 function ItemRetrieval.title(): string?
 ```
-The title (`Zul-Gwenwynig's Item Retrieval Service`), nil when the interface isn't open.
+The title (such as `Zul-Gwenwynig's Item Retrieval Service`), nil when the interface isn't open.
 
 Example:
 ```luau
@@ -110,6 +111,19 @@ Example:
 print(ItemRetrieval.value())
 ```
 
+## ItemRetrieval.fee
+
+Definition:
+```luau
+function ItemRetrieval.fee(): number?
+```
+The keeper's fee shown by the fee text (child 15), nil when it is hidden, shows no number or the interface isn't open. This child hasn't been checked on the client.
+
+Example:
+```luau
+print(ItemRetrieval.fee())
+```
+
 ## ItemRetrieval.cell
 
 Definition:
@@ -140,14 +154,14 @@ print(ItemRetrieval.slot("Rune platebody"))
 
 Definition:
 ```luau
-function ItemRetrieval.take_all(): boolean
+function ItemRetrieval.take_all(max_fee: number?): boolean
 ```
-Clicks the Take-All button. If it offers an option containing "unlock" or "pay", clicks that first (spending coins) and waits for Take-All; any other option is logged and not clicked. True once fewer stacks are kept, or at once when none are.
+Clicks the Take-All button. If it offers an option containing "unlock" or "pay", clicks that first (spending coins) only when `fee()` is at or below `max_fee` (default 0, so nothing is paid unless the caller asks) and waits for Take-All. A fee above `max_fee`, a fee that can't be read, or any other option is logged and returns false without clicking. True once fewer stacks are kept, or at once when none are.
 
 Example:
 ```luau
 if ItemRetrieval.wait_open() then
-	ItemRetrieval.take_all()
+	ItemRetrieval.take_all(100000)
 end
 ```
 

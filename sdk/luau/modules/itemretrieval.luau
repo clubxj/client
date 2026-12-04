@@ -24,6 +24,7 @@ ItemRetrieval.CLOSE_INDEX = 11
 ItemRetrieval.GRID = 3
 ItemRetrieval.TAKE_ALL = 6
 ItemRetrieval.SUMMARY = 14
+ItemRetrieval.FEE = 15
 ItemRetrieval.TAKE_OPTION = "Take-All"
 
 ItemRetrieval.OPEN_TIMEOUT_MS = 3000
@@ -81,6 +82,16 @@ function ItemRetrieval.value(): number?
 		return nil
 	end
 	local digits = string.match(summary.text, "Guide value: <col=%x+>([%d,]+)</col>")
+	return if digits then tonumber((string.gsub(digits, ",", ""))) else nil
+end
+
+function ItemRetrieval.fee(): number?
+	local fee = widget(ItemRetrieval.GROUP, ItemRetrieval.FEE)
+	if fee == nil or fee.hidden or fee.text == nil or not ItemRetrieval.is_open() then
+		return nil
+	end
+	local plain = string.gsub(fee.text, "<[^>]*>", "")
+	local digits = string.match(plain, "%d[%d,]*")
 	return if digits then tonumber((string.gsub(digits, ",", ""))) else nil
 end
 
@@ -157,7 +168,7 @@ local function take(target: Widget, before: number, what: string): boolean
 	return false
 end
 
-function ItemRetrieval.take_all(): boolean
+function ItemRetrieval.take_all(max_fee: number?): boolean
 	local before = ItemRetrieval.count()
 	if before == nil then
 		return false
@@ -177,7 +188,17 @@ function ItemRetrieval.take_all(): boolean
 			Log.log("ItemRetrieval", `the button offers "{option}", not {ItemRetrieval.TAKE_OPTION} or a fee`)
 			return false
 		end
-		Log.log("ItemRetrieval", `paying the fee: "{option}"`)
+		local fee = ItemRetrieval.fee()
+		if fee == nil then
+			Log.log("ItemRetrieval", `the button offers "{option}" but the fee can't be read`)
+			return false
+		end
+		local limit = max_fee or 0
+		if fee > limit then
+			Log.log("ItemRetrieval", `the fee {fee} is above max_fee {limit}`)
+			return false
+		end
+		Log.log("ItemRetrieval", `paying the fee {fee}: "{option}"`)
 		Mouse.click()
 		local deadline = time() + ItemRetrieval.UNLOCK_TIMEOUT_MS
 		while not offers(ItemRetrieval.TAKE_OPTION) do
