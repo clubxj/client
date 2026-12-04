@@ -22,6 +22,7 @@
 - [InventoryLayout](inventory_layout.md)
 - [LayoutItem](layout_item.md)
 - [OccultAltar](occult_altar.md)
+- [Pillory](pillory.md)
 - [Pinball](pinball.md)
 - [Player](player.md)
 - [Position](position.md)
@@ -91,6 +92,7 @@
 ## Main / Interfaces / Mainscreen
 
 - [Anvil](anvil.md)
+- [AstralContact](astral_contact.md)
 - [Ates](ates.md)
 - [Balloon](balloon.md)
 - [Bankmain](bankmain.md)

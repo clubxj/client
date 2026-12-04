@@ -3,11 +3,13 @@ local Host = require("@volcren/host")
 local sleep = Host.sleep
 local time = Host.time
 type Npc = Host.Npc
+local Biometrics = require("@volcren/biometrics")
 local Certer = require("@volcren/certer")
 local ChatOptions = require("@volcren/chat_options")
 local Lamp = require("@volcren/lamp")
 local Log = require("@volcren/log")
 local Npcs = require("@volcren/npcs")
+local Pillory = require("@volcren/pillory")
 local Pinball = require("@volcren/pinball")
 local Stats = require("@volcren/stats")
 local SurpriseExam = require("@volcren/surprise_exam")
@@ -25,6 +27,12 @@ Randoms.MILES = 5437
 Randoms.GILES = 5438
 Randoms.COUNT_CHECK = 12551
 Randoms.COUNT_CHECK_UNDERWATER = 12552
+Randoms.DRUNKEN_DWARF = 322
+Randoms.DISMISS_OPTION = "Dismiss"
+Randoms.DISMISS_CHANCE = 0.7
+Randoms.DECISION_MS = 180000
+Randoms.DECISION_MIN_MS = 150000
+Randoms.DECISION_MAX_MS = 240000
 Randoms.GENIE_TIMEOUT_MS = 8000
 Randoms.GENIE_SETTLE_MS = 600
 Randoms.POLL_MS = 100
@@ -152,15 +160,52 @@ local function handle_certer(npc: Npc): boolean
 	return ok
 end
 
+type Decision = { dismiss: boolean, until_ms: number }
+
+local decisions: { [number]: Decision } = {}
+
+local function current_decision(id: number): Decision?
+	local decision = decisions[id]
+	if decision ~= nil and time() < decision.until_ms then
+		return decision
+	end
+	return nil
+end
+
+local function ignoring(id: number): boolean
+	local decision = current_decision(id)
+	return decision ~= nil and not decision.dismiss
+end
+
+local function dismiss_or_ignore(npc: Npc): boolean
+	local decision = current_decision(npc.id)
+	if decision == nil then
+		local held_ms =
+			Biometrics.random_mode_integer(Randoms.DECISION_MS, Randoms.DECISION_MIN_MS, Randoms.DECISION_MAX_MS)
+		decision = { dismiss = Biometrics.random_boolean(Randoms.DISMISS_CHANCE), until_ms = time() + held_ms }
+		decisions[npc.id] = decision
+		Log.log(
+			"Randoms",
+			`{if decision.dismiss then "dismissing" else "ignoring"} {npc.name} for {math.floor(held_ms / 1000)} s`
+		)
+	end
+	if not (decision :: Decision).dismiss then
+		return true
+	end
+	return Npcs.interact(npc, Randoms.DISMISS_OPTION)
+end
+
 Randoms.HANDLERS = {
 	[Randoms.GENIE] = talk_for_lamp,
 	[Randoms.COUNT_CHECK] = talk_for_lamp,
 	[Randoms.COUNT_CHECK_UNDERWATER] = talk_for_lamp,
 	[SurpriseExam.DUNCE] = SurpriseExam.accept,
 	[Pinball.FLIPPA] = Pinball.accept,
+	[Pillory.GUARD] = Pillory.accept,
 	[Randoms.NILES] = handle_certer,
 	[Randoms.MILES] = handle_certer,
 	[Randoms.GILES] = handle_certer,
+	[Randoms.DRUNKEN_DWARF] = dismiss_or_ignore,
 } :: { [number]: Handler }
 
 Randoms.LAMP_EVENTS = {
@@ -173,7 +218,7 @@ Randoms.LAMP_EVENTS = {
 function Randoms.find(): Npc?
 	local me: number? = nil
 	for _, npc in ipairs(Host.npcs() or {}) do
-		if Randoms.HANDLERS[npc.id] ~= nil then
+		if Randoms.HANDLERS[npc.id] ~= nil and not ignoring(npc.id) then
 			me = me or own_index()
 			if me ~= nil and npc.interacting_player == me then
 				return npc
@@ -195,6 +240,10 @@ function Randoms.handle(): boolean
 	if Pinball.inside() then
 		Log.log("Randoms", "in the pinball game")
 		return Pinball.complete()
+	end
+	if Pillory.inside() then
+		Log.log("Randoms", "locked in the pillory")
+		return Pillory.complete()
 	end
 	local npc = Randoms.find()
 	if npc == nil then

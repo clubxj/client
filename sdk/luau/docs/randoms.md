@@ -12,6 +12,8 @@ Handled events:
 - **Certers** (Niles, Miles, Giles): open the quiz and answer it with `Certer.solve`; if no answer fits, it is closed unanswered and logged.
 - **Dunce**: accept the exam (`SurpriseExam.accept`); `handle` finishes an exam already under way first (`SurpriseExam.complete`), then `use_lamps` on the Book of Knowledge.
 - **Flippa** (pinball): accept the game (`Pinball.accept`), tag the lit post until the score is 10, then leave by the cave exit; `handle` finishes a game already under way first (`Pinball.complete`).
+- **Pillory Guard**: go quietly (`Pillory.accept`) and pick the key that fits each lock; `handle` finishes a pillory already under way first (`Pillory.complete`).
+- **Drunken Dwarf**: `Dismiss` with a `DISMISS_CHANCE` biometric chance, otherwise ignore him. The choice holds for about `DECISION_MS` (between `DECISION_MIN_MS` and `DECISION_MAX_MS`) so a dwarf who keeps following isn't re-rolled on every check; while ignored, `find` skips him. The choice lives for the run only.
 
 Lamps can't be banked and break deposit-all restocks, so lamp events always spend them on the skill set on the loader's Accounts page. `handle` has only run against a stubbed game; events can't be triggered on demand.
 
@@ -28,6 +30,12 @@ Randoms.MILES = 5437
 Randoms.GILES = 5438
 Randoms.COUNT_CHECK = 12551
 Randoms.COUNT_CHECK_UNDERWATER = 12552
+Randoms.DRUNKEN_DWARF = 322
+Randoms.DISMISS_OPTION = "Dismiss"
+Randoms.DISMISS_CHANCE = 0.7
+Randoms.DECISION_MS = 180000
+Randoms.DECISION_MIN_MS = 150000
+Randoms.DECISION_MAX_MS = 240000
 Randoms.GENIE_TIMEOUT_MS = 8000
 Randoms.GENIE_SETTLE_MS = 600
 Randoms.POLL_MS = 100
@@ -35,7 +43,7 @@ Randoms.LAMP_WAIT_MS = 3000
 Randoms.LAMP_ATTEMPTS = 3
 ```
 
-NPC and item ids; the lamp timeout and settle time after it arrives, for the genie and Count Check alike; the poll interval; the wait for a lamp to appear or leave the inventory; and consecutive failed tries before a lamp is kept.
+NPC and item ids; the Drunken Dwarf's dismiss option, the chance to dismiss rather than ignore him, and how long that choice holds; the lamp timeout and settle time after it arrives, for the genie and Count Check alike; the poll interval; the wait for a lamp to appear or leave the inventory; and consecutive failed tries before a lamp is kept.
 
 Example:
 
@@ -86,7 +94,7 @@ Definition:
 function Randoms.find(): Npc?
 ```
 
-The first known event NPC interacting with you, or nil. One NPC read; cheap to call often.
+The first known event NPC interacting with you, or nil, skipping one `handle` chose to ignore. One NPC read; cheap to call often.
 
 Example:
 
@@ -102,7 +110,7 @@ Definition:
 function Randoms.handle(): boolean
 ```
 
-Finishes an exam or a pinball game in progress, or handles the event interacting with you, spending lamps afterwards for lamp events. Returns true when one was dealt with.
+Finishes an exam, a pinball game or a pillory in progress, or handles the event interacting with you, spending lamps afterwards for lamp events. Returns true when one was dealt with, including a Drunken Dwarf it chose to ignore.
 
 Example:
 
