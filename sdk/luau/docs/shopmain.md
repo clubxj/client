@@ -268,7 +268,7 @@ Definition:
 ```luau
 function Shopmain.buy(item: Item, amount: number?, overshoot: boolean?): number
 ```
-Buys `amount` (default 1), each click the largest of `QUANTITIES` that fits what is left, since the game caps a click at the stock, free space and coins (`overshoot` always uses 50, possibly buying more), waiting up to 2400 ms for the inventory after each. Stops when sold out, the inventory is full (unless adding to a held stack) or a click gains nothing. Returns how many were bought.
+Buys `amount` (default 1), each click the largest of `QUANTITIES` that fits what is left, since the game caps a click at the stock, free space and coins (`overshoot` always uses 50, possibly buying more), waiting up to 2400 ms for the inventory after each. A purchase is counted by the stock item's id or name, because some shops list a different id from the item they hand over (Prospector Percy's coal bag is 764 in the shop and 12019 in the inventory). Stops when sold out, the inventory is full (unless adding to a held stack) or a click gains nothing. Returns how many were bought.
 
 Example:
 ```luau

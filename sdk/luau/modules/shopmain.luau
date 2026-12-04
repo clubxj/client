@@ -292,10 +292,20 @@ function Shopmain.interact_slot(slot: number, option: string): boolean
 	return (Interact.with(w, option, stock_owns(slot), false))
 end
 
-local function held(id: number): number
+local function held(items: Item | { Item }): number
+	local matcher = Item.matcher(items)
+	local slots: { Host.ItemSlot } = item_container(INVENTORY_CONTAINER) or {}
+	local names: { string? } = {}
+	if Item.needs_names(matcher) then
+		local ids: { number } = {}
+		for i, s in ipairs(slots) do
+			ids[i] = s.id
+		end
+		names = Item.names(ids) or {}
+	end
 	local total = 0
-	for _, s in ipairs(item_container(INVENTORY_CONTAINER) or {}) do
-		if s.id == id then
+	for i, s in ipairs(slots) do
+		if s.id ~= -1 and Item.matches(matcher, s.id, names[i]) then
 			total += s.quantity
 		end
 	end
@@ -312,10 +322,10 @@ local function free_slots(): number
 	return INVENTORY_SIZE - used
 end
 
-local function wait_held_change(id: number, before: number, timeout_ms: number): number
+local function wait_held_change(items: Item | { Item }, before: number, timeout_ms: number): number
 	local now = before
 	Widgets.wait_within(function(): boolean
-		now = held(id)
+		now = held(items)
 		return now ~= before
 	end, timeout_ms, POLL_MS)
 	return now
@@ -338,7 +348,13 @@ function Shopmain.buy(item: Item, amount: number?, overshoot: boolean?): number
 			break
 		end
 		local id = w.item_id
-		local held_before = held(id)
+		local delivered: { Item } = { id }
+		local names = Item.names({ id })
+		local name = if names then names[1] else nil
+		if name ~= nil then
+			table.insert(delivered, name)
+		end
+		local held_before = held(delivered)
 		if free_slots() == 0 and (held_before == 0 or (Host.item_stackable({ id }) or {})[1] ~= true) then
 			break
 		end
@@ -353,7 +369,7 @@ function Shopmain.buy(item: Item, amount: number?, overshoot: boolean?): number
 		if not Shopmain.buy_slot(slot, step) then
 			break
 		end
-		local after = wait_held_change(id, held_before, TRANSFER_TIMEOUT_MS)
+		local after = wait_held_change(delivered, held_before, TRANSFER_TIMEOUT_MS)
 		if after <= held_before then
 			break
 		end
