@@ -177,29 +177,37 @@ pub fn is_far_hop(t: &Transport) -> bool {
             }
 }
 
-pub fn is_gated_door(t: &Transport) -> bool {
-    gated(t) && !changes_plane(t) && hop(t) == Some(1) && t.menu.starts_with("Open ")
+const GATE_OPTIONS: [&str; 2] = ["Open ", GUARD_OPTION];
+const GUARD_OPTION: &str = "Talk-to ";
+
+fn opens_like_a_gate(t: &Transport) -> bool {
+    hop(t) == Some(1) && GATE_OPTIONS.iter().any(|o| t.menu.starts_with(o))
+}
+
+pub fn is_gate(t: &Transport) -> bool {
+    gated(t) && !changes_plane(t) && opens_like_a_gate(t)
+}
+
+pub fn is_guard(t: &Transport) -> bool {
+    is_gate(t) && t.menu.starts_with(GUARD_OPTION)
 }
 
 pub fn is_link(t: &Transport) -> bool {
     !changes_plane(t)
-        && hop(t).is_some_and(|hop| {
-            (1..=MAX_LINK_HOP).contains(&hop) && !(hop == 1 && t.menu.starts_with("Open "))
-        })
+        && hop(t).is_some_and(|hop| (1..=MAX_LINK_HOP).contains(&hop))
+        && !opens_like_a_gate(t)
         && clicks_object(t)
         && !t.menu.starts_with("Pay-toll")
 }
 
 pub fn is_climb(t: &Transport) -> bool {
-    (changes_plane(t) && !is_far_hop(t) && !t.menu.contains(" -> "))
-        || is_link(t)
-        || is_gated_door(t)
+    (changes_plane(t) && !is_far_hop(t) && !t.menu.contains(" -> ")) || is_link(t) || is_gate(t)
 }
 
 pub fn gated_kind(t: &Transport) -> &'static str {
     if t.kind == SHORTCUT_KIND {
         SHORTCUT_GATED_KIND
-    } else if is_link(t) || is_gated_door(t) {
+    } else if is_link(t) || is_gate(t) {
         LINK_GATED_KIND
     } else {
         GATED_KIND
@@ -630,6 +638,16 @@ mod tests {
             ..rows[1].clone()
         };
         assert_eq!(gated_kind(&shortcut), SHORTCUT_GATED_KIND);
+    }
+
+    #[test]
+    fn a_guard_is_a_gate_not_a_link() {
+        let text = "Origin\tDestination\tmenuOption menuTarget objectID\tQuests\n1 2 0\t1 3 0\tTalk-to Guard 7\tA Quest\n1 2 0\t1 3 0\tTalk-to Guard 7\t\n1 2 0\t1 5 0\tTalk-to Elder 8\tA Quest\n";
+        let (rows, _) = parse_file("transports", text).unwrap();
+        assert!(is_gate(&rows[0]) && is_guard(&rows[0]) && !is_link(&rows[0]));
+        assert_eq!(gated_kind(&rows[0]), LINK_GATED_KIND);
+        assert!(!is_gate(&rows[1]) && !is_link(&rows[1]), "a guard that asks for nothing is plain ground");
+        assert!(!is_guard(&rows[2]) && is_link(&rows[2]));
     }
 
     #[test]

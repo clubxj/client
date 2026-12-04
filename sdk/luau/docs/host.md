@@ -1106,7 +1106,7 @@ Plans a walk across all planes, through closed doors and climbs. A tile without 
 
 - **Doors**: closed, clickable, blocking walls with one of `door_options`; passing costs `door_cost`.
 - **Climbs**: plane changes from the Shortest Path `transports.tsv` (stairs, ladders, ropes, caves; may land on any plane or underground, 6400 tiles north), tied to the clickable object offering the row's option (row id first, else nearest within 2 tiles); cost `climb_cost`. Gated rows need their name in `allow_climbs`.
-- **Links**: same-plane rows up to 15 tiles (stiles, object doors), treated as climbs. A one-tile "Open" hop is a wall door. Longer rows are `Transports.ride`. Wilderness rows are used only when the plan starts or ends there.
+- **Links**: same-plane rows up to 15 tiles (stiles, object doors), treated as climbs. A one-tile "Open" hop is a wall door. A one-tile "Talk-to" hop is a guard: the step is walkable when the row is allowed, closed otherwise, and never an action (`Transports.GUARDS`). Longer rows are `Transports.ride`. Wilderness rows are used only when the plan starts or ends there.
 - **Agility shortcuts**: `agility_shortcuts.tsv` rows, costing `climb_cost` + 4 per tick of `Duration` + `shortcut_saving`.
 - **Blocking NPCs**: the few NPCs the server won't let you walk through (`BLOCKING_NPCS` in the injector's `win.rs`) are planned round. `npc_blocks` lists the tiles they stand on, because the server's own route for a click goes straight through them.
 

@@ -84,6 +84,8 @@ Usable means the row's varbit tests hold and its skills, quests and items are me
 
 **Doors that ask for something.** A row of one tile with "Open" and a requirement (a guild's door, a locked gate) goes one way, and a guild's often only asks on the way in. When the player doesn't meet it, the planner won't step through that way, though it can still walk out the other way. On the world map these doors split the landmasses, so a goal behind one has no way on foot until the row is allowed. The other one-tile rows (`Pick-lock`, `Slash Web`, `Jump-over`) are links, as stiles are.
 
+**Guards.** Some NPCs push the player back out of an area that has no wall until they have been talked to once. The loader adds a one-tile `Talk-to` row for each step in past one (`GUARDS` in its `transports.rs`), asking for what the guard asks for before he lets anyone in, so the planner treats it like a door that asks for something. `Transports.GUARDS` names, by the row's menu, the varbit that reads `open` once the guard has let the account in and the dialogue option that asks. While the account meets the row, planning takes that varbit as already open, so rows that need it (the cave behind Haris needs 6076=1) are usable, and `Walker.walk` talks to the guard (`Transports.talk_to_guard`) before the first step past him, or at once when it stands behind him. Five failed talks shut him off for the run. Haris guards the Corsair Cove resource area and asks for Dragon Slayer I; the rocks shortcut into it asks for the same quest and isn't guarded.
+
 **Dark areas.** The loader makes the ways into the dark areas it knows ask for `LIGHT_SOURCE=1`, and the ways into the Lumbridge Swamp Caves (the dark hole and the tunnel from Tears of Guthix) for `SAFE_LIGHT=1`: a lit light source that doesn't set off the caves' swamp gas, so not a candle, torch or oil lamp. Without one held, a dark area is cut off like any place behind a gated climb, and a teleport whose only way on is through one (the Games necklace to Tears of Guthix) isn't chosen. Lit candles, torches, the oil lamp and the lanterns count from the inventory; the mining helmet, Kandarin headgear, Firemaking and Max capes, bruma torch and lit abyssal lantern only when worn.
 
 **Planning with other items.** `options.held` replaces what is held, by item id, for the plan, gated climbs included: see `Transports.withdrawals`.
@@ -646,4 +648,49 @@ Example:
 local Transports = require("@volcren/transports")
 
 print(Transports.buy_for_climb({ x = 3304, y = 3117, plane = 0 }, { x = 3304, y = 3115, plane = 0 }, "Go-through"))
+```
+
+## Transports.locked_guard
+
+Definition:
+```luau
+function Transports.locked_guard(from: Tile, to: Tile): string?
+```
+The guard row's menu (`Talk-to Haris 7985`) when the step from `from` to `to`, straight or diagonal, goes onto a tile behind a guard who hasn't let this account in yet (`Transports.locked_guard_at`), from one that isn't, else nil.
+
+Example:
+```luau
+local Transports = require("@volcren/transports")
+
+print(Transports.locked_guard({ x = 2482, y = 2875, plane = 0 }, { x = 2482, y = 2876, plane = 0 }))
+```
+
+## Transports.talk_to_guard
+
+Definition:
+```luau
+function Transports.talk_to_guard(menu: string): boolean
+```
+Talks to the guard of that row, within `GUARD_RANGE` tiles, picks its `option` and continues the dialogue until its varbit reads `open`. True at once when it already does. A dialogue already open (his "Hey!" after a push back) is continued first. False when the guard isn't near, offers something else, or the dialogue ends or `GUARD_TIMEOUT_MS` passes without letting you in. After `GUARD_ATTEMPTS` (5) failures in a run the guard is shut for the rest of it: his rows aren't allowed, his varbit no longer counts as open, so the area behind him has no way on foot and every walk into it fails at once instead of trying him again.
+
+Example:
+```luau
+local Transports = require("@volcren/transports")
+
+print(Transports.talk_to_guard("Talk-to Haris 7985"))
+```
+
+## Transports.locked_guard_at
+
+Definition:
+```luau
+function Transports.locked_guard_at(tile: Tile): string?
+```
+The guard row's menu when `tile` is one of the tiles a guard in `Transports.GUARDS` pushes the player back from and he hasn't let this account in yet, else nil. The server lets the player onto that tile for a moment before the push.
+
+Example:
+```luau
+local Transports = require("@volcren/transports")
+
+print(Transports.locked_guard_at({ x = 2482, y = 2876, plane = 0 }))
 ```

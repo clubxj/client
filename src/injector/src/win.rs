@@ -2312,7 +2312,7 @@ fn world_map(pid: u32) -> Result<Arc<crate::landmass::WorldMap>, String> {
     let doors: Vec<(crate::nav::Point, crate::nav::Point)> =
         crate::transports::with_climbs(|all| {
             all.iter()
-                .filter(|t| crate::transports::is_gated_door(t))
+                .filter(|t| crate::transports::is_gate(t))
                 .filter_map(transport_ends)
                 .collect()
         });
@@ -2644,7 +2644,7 @@ fn climb_rows(
     request: &crate::nav::Request,
     wilderness: bool,
 ) -> (Vec<crate::nav::ClimbRow>, Vec<String>, crate::nav::Closed) {
-    use crate::transports::{climb_key, gated, is_gated_door, touches_wilderness, with_climbs};
+    use crate::transports::{climb_key, gated, is_gate, touches_wilderness, with_climbs};
     let allowed: HashSet<&str> = request.allow_climbs.iter().map(String::as_str).collect();
     let usable = |t: &crate::transports::Transport| {
         (!gated(t) || allowed.contains(climb_key(t).as_str()))
@@ -2652,7 +2652,7 @@ fn climb_rows(
     };
     let closed = with_climbs(|all| {
         all.iter()
-            .filter(|t| is_gated_door(t) && !usable(t))
+            .filter(|t| is_gate(t) && !usable(t))
             .filter_map(|t| {
                 let (o, d) = transport_ends(t)?;
                 Some((o, (d.0 - o.0, d.1 - o.1)))
@@ -2674,7 +2674,7 @@ fn climb_rows(
             let Some((origin, destination)) = transport_ends(t) else {
                 continue;
             };
-            if !usable(t) {
+            if !usable(t) || crate::transports::is_guard(t) {
                 continue;
             }
             let Some(option) = crate::transports::menu_option(&t.menu) else {

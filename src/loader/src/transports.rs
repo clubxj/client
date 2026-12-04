@@ -126,6 +126,47 @@ const DARK_ENTRANCES: &[DarkEntrance] = &[
     dark("Open Bone door 22945", LIGHT_SOURCE),
 ];
 
+struct Guard {
+    menu: &'static str,
+    quest: &'static str,
+    steps_in: &'static [(Tile, Tile)],
+}
+
+const fn plain(x: i32, y: i32) -> Tile {
+    Tile { x, y, plane: 0 }
+}
+
+const GUARDS: &[Guard] = &[Guard {
+    menu: "Talk-to Haris 7985",
+    quest: "Dragon Slayer I",
+    steps_in: &[
+        (plain(2481, 2875), plain(2481, 2876)),
+        (plain(2482, 2875), plain(2482, 2876)),
+    ],
+}];
+
+fn add_guards(rows: &mut Vec<Transport>) {
+    for guard in GUARDS {
+        rows.retain(|row| row.menu != guard.menu);
+        rows.extend(guard.steps_in.iter().map(|&(origin, destination)| Transport {
+            kind: "transports".into(),
+            origin: Some(origin),
+            destination: Some(destination),
+            name: String::new(),
+            duration: 0,
+            wilderness: None,
+            skills: Vec::new(),
+            quests: vec![guard.quest.into()],
+            varbits: Vec::new(),
+            varps: Vec::new(),
+            items: String::new(),
+            consumable: false,
+            menu: guard.menu.into(),
+            note: String::new(),
+        }));
+    }
+}
+
 fn light_groups() -> [ItemName; 2] {
     let group = |name: &str, ids: Vec<u32>| ItemName {
         name: name.to_owned(),
@@ -181,6 +222,9 @@ fn correct(file: &File, rows: &mut Vec<Transport>) {
         }
     }
     rows.extend(copies);
+    if file.name == "transports" {
+        add_guards(rows);
+    }
     for entrance in DARK_ENTRANCES.iter().filter(|e| e.file == file.name) {
         for row in rows
             .iter_mut()
@@ -735,6 +779,32 @@ mod tests {
     }
 
     #[test]
+    fn guards_are_gates_in_every_copy() {
+        let file = FILES.iter().find(|file| file.name == "transports").unwrap();
+        let upstream = "Origin\tDestination\tmenuOption menuTarget objectID\n3169 3171 0\t3169 9571 0\tClimb-down Dark hole 5947\n";
+        for text in [file.bundled, upstream] {
+            let Ok(Parsed::Transports(rows, climbs)) = validate(file, text) else {
+                panic!("parses");
+            };
+            let guards: Vec<&Transport> = climbs
+                .iter()
+                .filter(|t| t.menu == "Talk-to Haris 7985")
+                .collect();
+            assert_eq!(guards.len(), 2);
+            assert!(guards.iter().all(|t| transports::is_guard(t)));
+            assert_eq!(
+                rows.iter()
+                    .filter(|t| t.menu == "Talk-to Haris 7985"
+                        && t.kind == transports::LINK_GATED_KIND
+                        && t.quests == ["Dragon Slayer I"])
+                    .count(),
+                2,
+                "scripts get them to allow"
+            );
+        }
+    }
+
+    #[test]
     fn the_light_groups_are_in_every_copy() {
         let file = FILES
             .iter()
@@ -1163,7 +1233,7 @@ mod tests {
             data.transports
                 .iter()
                 .filter(|t| t.kind == transports::LINK_GATED_KIND)
-                .all(|t| transports::is_link(t) || transports::is_gated_door(t)),
+                .all(|t| transports::is_link(t) || transports::is_gate(t)),
             "the links and doors the script checks"
         );
         assert!(

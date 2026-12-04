@@ -407,3 +407,19 @@ local Walker = require("@volcren/walker")
 
 print(Walker.climb_toward(0))
 ```
+
+## Walker.guard_on
+
+Definition:
+```luau
+function Walker.guard_on(plan: NavPlan): (number?, string?)
+```
+The index of the first tile in `plan` whose next step walks past a guard who hasn't let you in yet, or 1 when the plan starts behind one, and the guard's row menu (`Transports.locked_guard`). `Walker.walk` stops on that tile and talks to the guard before going on, and `Walker.plain_walk` is false for a plan with one.
+
+Example:
+```luau
+local Walker = require("@volcren/walker")
+
+local plan = Walker.plan({ x = 2482, y = 2885 })
+print(if plan then Walker.guard_on(plan) else nil)
+```

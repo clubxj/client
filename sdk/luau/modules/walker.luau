@@ -838,6 +838,21 @@ function Walker.plan(to: Tile, plane: number?, options: Host.NavOptions?): NavPl
 	return plan
 end
 
+function Walker.guard_on(plan: NavPlan): (number?, string?)
+	local Transports = lazy("@volcren/transports")
+	local inside = #plan.tiles > 0 and Transports.locked_guard_at(plan.tiles[1])
+	if inside then
+		return 1, inside
+	end
+	for i = 1, #plan.tiles - 1 do
+		local menu = Transports.locked_guard(plan.tiles[i], plan.tiles[i + 1])
+		if menu then
+			return i, menu
+		end
+	end
+	return nil, nil
+end
+
 function Walker.plain_walk(to: Tile, near: number?): boolean
 	local Transports = lazy("@volcren/transports")
 	local plan = Walker.plan(to, nil, {
@@ -845,7 +860,7 @@ function Walker.plain_walk(to: Tile, near: number?): boolean
 		allow_climbs = Transports.allowed_climbs(),
 		shortcut_saving = Transports.SHORTCUT_MIN_SAVING_TILES,
 	})
-	return plan ~= nil and plan.reached and #plan.actions == 0
+	return plan ~= nil and plan.reached and #plan.actions == 0 and Walker.guard_on(plan) == nil
 end
 
 Walker.SCENE_LOAD_MS = 10000
@@ -1009,6 +1024,8 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	local progress = 1
 	local action: NavAction? = nil
 	local action_loc: Host.Loc? = nil
+	local guard_at: number? = nil
+	local guard: string? = nil
 	local looked_at = 0
 	local using: Using? = nil
 	local opened: Using? = nil
@@ -1068,6 +1085,10 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 		end
 		action = (plan :: NavPlan).actions[1]
 		action_loc = if action then live_loc(action.loc) else nil
+		guard_at, guard = Walker.guard_on(plan :: NavPlan)
+		if guard_at and action and action.at < guard_at then
+			guard_at, guard = nil, nil
+		end
 		debug(
 			`planned {#(plan :: NavPlan).tiles} tiles, {#(plan :: NavPlan).actions} actions in {math.floor(made - began)} ms (+{math.floor(
 				time() - made
@@ -1077,7 +1098,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	end
 
 	local function stretch_end(p: NavPlan): number
-		return if action then action.at else #p.tiles
+		return guard_at or (if action then action.at else #p.tiles)
 	end
 
 	local function failed(a: NavAction, why: string)
@@ -1260,6 +1281,14 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 			local flag = live_flag()
 			if best > Walker.OFF_PATH and flag == nil then
 				plan = nil
+			elseif guard_at then
+				if Walker.distance(here, p.tiles[last]) <= 1 and flag == nil then
+					if not lazy("@volcren/transports").talk_to_guard(guard :: string) then
+						Log.log("Walker", `{guard} didn't let you through to {to.x}, {to.y}`)
+						return false
+					end
+					plan = nil
+				end
 			elseif action and action_loc then
 				local a, loc = action :: NavAction, action_loc :: Host.Loc
 				local at_stretch_end = Walker.distance(here, p.tiles[last]) <= 1 and flag == nil

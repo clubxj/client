@@ -58,6 +58,13 @@ Transports.PASS_COINS = 5
 Transports.PASS_FREE_SLOTS = 1
 Transports.PASS_OPTION = "Buy-pass"
 Transports.PASS_TIMEOUT_MS = 10000
+Transports.GUARDS = {
+	["Talk-to Haris 7985"] = { varbit = 6076, open = 1, option = "Can I go in?" },
+} :: { [string]: { varbit: number, open: number, option: string } }
+Transports.GUARD_RANGE = 12
+Transports.GUARD_TIMEOUT_MS = 20000
+Transports.GUARD_IDLE_MS = 6000
+Transports.GUARD_ATTEMPTS = 5
 Transports.HOUSE_SLACK_TICKS = 6
 Transports.CANOE_SLACK_TICKS = 20
 Transports.ATTEMPTS = 3
@@ -244,6 +251,8 @@ local function new_check(from: Tile?, into_wild: boolean?): Check
 	}
 end
 
+local guard_opens: (varbit: number, c: Check) -> number?
+
 local function holds(t: Transport, c: Check): boolean
 	for _, list in { t.varbits, t.varps } do
 		local is_varp = list == t.varps
@@ -251,7 +260,8 @@ local function holds(t: Transport, c: Check): boolean
 			local key = clause.id * 2 + (if is_varp then 1 else 0)
 			local known = c.vars[key]
 			if known == nil then
-				known = (if is_varp then Host.varp(clause.id) else Host.varbit(clause.id)) or false
+				known = (if is_varp then Host.varp(clause.id) else guard_opens(clause.id, c) or Host.varbit(clause.id))
+					or false
 				c.vars[key] = known :: any
 			end
 			if known == false then
@@ -559,6 +569,139 @@ local function row_ok(t: Transport, c: Check): boolean
 	return holds(t, c) and Transports.skills_met(t, c.levels) and Transports.quests_done(t, c.quests) and items_ok(t, c)
 end
 
+local guard_inside: { [string]: string }? = nil
+local guard_fails: { [string]: number } = {}
+local guards_shut = 0
+
+local function guard_shut(menu: string): boolean
+	return (guard_fails[menu] or 0) >= Transports.GUARD_ATTEMPTS
+end
+
+local function guarded_tiles(): { [string]: string }
+	if guard_inside == nil then
+		local inside: { [string]: string } = {}
+		for _, t in ipairs(rows_of("link_gated")) do
+			local d = t.destination
+			if Transports.GUARDS[t.menu] ~= nil and d then
+				inside[`{d.x},{d.y},{d.plane}`] = t.menu
+			end
+		end
+		guard_inside = inside
+	end
+	return guard_inside :: { [string]: string }
+end
+
+local function guard_let_in(menu: string, c: Check): boolean
+	if guard_shut(menu) then
+		return false
+	end
+	for _, t in ipairs(rows_of("link_gated")) do
+		if t.menu == menu then
+			return Transports.skills_met(t, c.levels) and Transports.quests_done(t, c.quests)
+		end
+	end
+	return false
+end
+
+guard_opens = function(varbit: number, c: Check): number?
+	for menu, guard in Transports.GUARDS do
+		if guard.varbit == varbit and guard_let_in(menu, c) then
+			return guard.open
+		end
+	end
+	return nil
+end
+
+function Transports.locked_guard_at(tile: Tile): string?
+	local menu = guarded_tiles()[`{tile.x},{tile.y},{tile.plane or 0}`]
+	if menu == nil then
+		return nil
+	end
+	local guard = Transports.GUARDS[menu]
+	return if Host.varbit(guard.varbit) == guard.open then nil else menu
+end
+
+function Transports.locked_guard(from: Tile, to: Tile): string?
+	local menu = Transports.locked_guard_at(to)
+	return if menu ~= nil and Transports.locked_guard_at(from) ~= menu then menu else nil
+end
+
+local talk_to_guard: (menu: string) -> boolean
+
+function Transports.talk_to_guard(menu: string): boolean
+	if guard_shut(menu) then
+		return fail(menu, "left out for this run")
+	end
+	if talk_to_guard(menu) then
+		return true
+	end
+	guard_fails[menu] = (guard_fails[menu] or 0) + 1
+	if guard_shut(menu) then
+		guards_shut += 1
+		Log.log(
+			"Transports",
+			`{menu}: failed {Transports.GUARD_ATTEMPTS} times, the area behind it is left out for this run`
+		)
+	end
+	return false
+end
+
+talk_to_guard = function(menu: string): boolean
+	local guard = Transports.GUARDS[menu]
+	local id = tonumber(string.match(menu, "(%d+)%s*$"))
+	if guard == nil or id == nil then
+		return fail(menu, "isn't a guard")
+	end
+	if Host.varbit(guard.varbit) == guard.open then
+		return true
+	end
+	local Player = lib("@volcren/player")
+	local Npcs = lib("@volcren/npcs")
+	local ChatOptions = lib("@volcren/chat_options")
+	local me = Player.position()
+	if me == nil then
+		return false
+	end
+	local npc: Host.Npc? = Npcs.nearest(id, me)
+	if npc == nil or Npcs.distance(npc, me) > Transports.GUARD_RANGE then
+		return fail(menu, "the guard isn't near")
+	end
+	local deadline = time() + Transports.GUARD_TIMEOUT_MS
+	while ChatOptions.contains_continue() and time() < deadline do
+		ChatOptions.continue_chat()
+		sleep(Transports.RIDE_POLL_MS)
+	end
+	if not Npcs.interact(npc, "Talk-to") then
+		return fail(menu, "couldn't talk to the guard")
+	end
+	local idle_since = time()
+	while time() < deadline do
+		if Host.varbit(guard.varbit) == guard.open then
+			while ChatOptions.contains_continue() and time() < deadline do
+				ChatOptions.continue_chat()
+				sleep(Transports.RIDE_POLL_MS)
+			end
+			Log.log("Transports", `{menu}: let in`)
+			return true
+		end
+		local choices: { { text: string } }? = ChatOptions.get()
+		if choices ~= nil and #choices > 0 then
+			idle_since = time()
+			if ChatOptions.find(guard.option) == nil then
+				return fail(menu, `the guard offers {ChatOptions.to_string(choices) or "?"}`)
+			end
+			ChatOptions.select(guard.option)
+		elseif ChatOptions.contains_continue() then
+			idle_since = time()
+			ChatOptions.continue_chat()
+		elseif time() - idle_since > Transports.GUARD_IDLE_MS then
+			return fail(menu, "the dialogue ended without letting you in")
+		end
+		sleep(Transports.RIDE_POLL_MS)
+	end
+	return fail(menu, "timed out")
+end
+
 local failed: { [string]: number } = {}
 
 local no_canoe_axe: string? = nil
@@ -584,7 +727,13 @@ local function not_failed(id: string): boolean
 	return at == nil or time() - at > Transports.RETRY_AFTER_MS
 end
 
-type Gated = { keys: { string }, across: { Transport }, by_ends: { [string]: { Transport } }, at: number }
+type Gated = {
+	keys: { string },
+	across: { Transport },
+	by_ends: { [string]: { Transport } },
+	at: number,
+	guards_shut: number,
+}
 local gated_rows: { [boolean]: Gated } = {}
 local gated_for_held: { held: { [number]: number }, on: boolean, made: Gated }? = nil
 
@@ -659,11 +808,22 @@ end
 local function gated(shortcuts: boolean?, held_items: { [number]: number }?): Gated
 	local on = (if shortcuts ~= nil then shortcuts else Transports.SHORTCUTS) and not turned_off().shortcuts
 	local kept = gated_rows[on]
-	if held_items == nil and kept ~= nil and time() - kept.at < Transports.VALID_FOR_MS then
+	if
+		held_items == nil
+		and kept ~= nil
+		and time() - kept.at < Transports.VALID_FOR_MS
+		and kept.guards_shut == guards_shut
+	then
 		return kept
 	end
 	local planned = gated_for_held
-	if held_items ~= nil and planned ~= nil and planned.held == held_items and planned.on == on then
+	if
+		held_items ~= nil
+		and planned ~= nil
+		and planned.held == held_items
+		and planned.on == on
+		and planned.made.guards_shut == guards_shut
+	then
 		return planned.made
 	end
 	local c = new_check()
@@ -681,7 +841,7 @@ local function gated(shortcuts: boolean?, held_items: { [number]: number }?): Ga
 	for _, kind in { "climb_gated", "link_gated" } do
 		for _, t in ipairs(rows_of(kind)) do
 			local ok = if needs_pass(t) then pass_row_ok(t, c) else row_ok(t, c)
-			if ok and note_ok(t, c) then
+			if ok and note_ok(t, c) and not guard_shut(t.menu) then
 				allow(t)
 			end
 		end
@@ -714,7 +874,7 @@ local function gated(shortcuts: boolean?, held_items: { [number]: number }?): Ga
 			table.insert(keys, `{ends}|{t.menu}`)
 		end
 	end
-	local made = { keys = keys, across = across, by_ends = by_ends, at = time() }
+	local made = { keys = keys, across = across, by_ends = by_ends, at = time(), guards_shut = guards_shut }
 	if held_items == nil then
 		gated_rows[on] = made
 	else
