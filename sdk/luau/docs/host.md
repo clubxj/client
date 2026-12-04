@@ -21,7 +21,7 @@ All are plain tables; see `host.luau` for every field.
 | `Connection` | Client `version`, `protocol`, window `width`/`height`, mouse position. |
 | `Widget` | One interface component: position, size, text, sprite, hidden, scroll, `action`, `name`, `item_id`/`item_quantity`. |
 | `ItemSlot` | `slot`, item `id`, `quantity`. |
-| `ItemChange` / `Packet` | What `Host.on_item_change` and `Host.on_packet` pass. |
+| `ItemChange` / `Packet` / `ScriptRun` | What `Host.on_item_change`, `Host.on_packet` and `Host.on_script` pass. |
 | `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none) and `head_icons`; players have `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
 | `NpcModel` | On-screen outline of an actor or object this frame (box corners, hull, faces). |
 | `Hitsplat` | `slot`, `kind`, `damage`, `cycle`. |
@@ -148,7 +148,7 @@ Definition:
 ```luau
 Host.on_item_change: (callback: (change: ItemChange) -> ()) -> number
 ```
-Calls `callback` for every item container slot write from now on and returns an id for `Host.off_item_change`. A change has `container`, `slot`, `tick`, `old_item`, `old_quantity`, `new_item`, `new_quantity` (empty is `-1`) and `old_known` (false when the write created the container). Callbacks run only inside `Host.sleep`, `Host.wait_item_change` and `Host.wait_packet`; a script that never sleeps sees none. A callback error ends the script. One tick's changes arrive together (a bank opening is hundreds).
+Calls `callback` for every item container slot write from now on and returns an id for `Host.off_item_change`. A change has `container`, `slot`, `tick`, `old_item`, `old_quantity`, `new_item`, `new_quantity` (empty is `-1`) and `old_known` (false when the write created the container). Callbacks run only inside `Host.sleep`, `Host.wait_item_change`, `Host.wait_packet` and `Host.wait_script`; a script that never sleeps sees none. A callback error ends the script. One tick's changes arrive together (a bank opening is hundreds).
 
 Example:
 ```luau
@@ -252,6 +252,60 @@ if Host.packet_opcode("SYNTH_SOUND") == nil then
 end
 ```
 
+
+## Host.on_script
+
+Definition:
+```luau
+Host.on_script: (scripts: { number }, callback: (run: ScriptRun) -> ()) -> number
+```
+Calls `callback` each time the client starts one of the client scripts (CS2) in `scripts` and returns an id for `Host.off_script`. Script ids are game content, so they survive client updates that move packet opcodes; the server's run-script packets (minigame HUDs and the like) arrive here with their arguments. Only scripts started through the client's event runner are seen, which is nearly all of them. At most 16 different scripts can be listened for at once.
+
+A run has `id`, `args` (the script's arguments in order, `args[1]` first; a string argument is `false`), `count` (how many arguments the script got; only the first 15 are kept), `tick`, `time_ms` and `sequence`. Callbacks run only while sleeping or waiting; the client keeps the last 32768 runs, about 15 seconds.
+
+Example:
+```luau
+Host.on_script({ 5980 }, function(run)
+	print(`power {run.args[3]} of {run.args[4]}`)
+end)
+Host.sleep(6000)
+```
+
+## Host.off_script
+
+Definition:
+```luau
+Host.off_script: (id: number) -> boolean
+```
+Removes a callback from `Host.on_script`; returns whether it existed.
+
+## Host.wait_script
+
+Definition:
+```luau
+Host.wait_script: (scripts: { number }, ms: number) -> ScriptRun?
+```
+Waits up to `ms` for a run of one of `scripts` that starts after the call and returns it; nil on timeout. Runs pending callbacks while waiting.
+
+Example:
+```luau
+local run = Host.wait_script({ 5980 }, 3000)
+print(run and run.args[3])
+```
+
+## Host.last_script
+
+Definition:
+```luau
+Host.last_script: (script: number) -> ScriptRun?
+```
+The latest run of `script` the client still keeps (about the last 15 seconds), so a script can read the current state without waiting for the next run; nil when there is none. It scans the whole log: call it to start, then listen with `Host.on_script`.
+
+Example:
+```luau
+local run = Host.last_script(5980)
+print(run and run.args[3])
+```
 ## Host.project
 
 Definition:

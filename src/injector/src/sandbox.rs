@@ -27,12 +27,12 @@ use crate::act as act_on;
 use crate::bank_pin::enter as bank_pin_enter;
 #[cfg(windows)]
 use crate::{
-    ItemWatcher, PacketWatcher, cache_files, cache_locs, chat_messages, client_cycle, connection,
+    ItemWatcher, PacketWatcher, ScriptWatcher, cache_files, cache_locs, chat_messages, client_cycle, connection,
     draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path, game_state, game_val_names,
     ground_items, in_instance, item_container, item_names, item_params, item_placeholder,
     item_stackable, item_two_handed, landmasses, loc_model, loc_shown, locs, map_regions, menu,
     menu_click, menu_layout, menu_open, movement, nav_plan, npc_actions, npc_hitsplats, npc_model,
-    npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats, player_model,
+    last_script_run, npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats, player_model,
     player_overhead_text, player_plane, players, project_from, projectiles, raw_packet_layouts,
     reach_route, reach_tiles, scene_collision, scene_route, selected_widget, send_input,
     send_input_with, server_tile, spot_anims, sub_interfaces, varbit, varc, varp_value, varps,
@@ -79,9 +79,29 @@ mod offline {
         }
     }
 
+    pub struct ScriptWatcher;
+
+    impl ScriptWatcher {
+        pub fn new(_: u32) -> Result<Self, String> {
+            Err(NO_WIN32.into())
+        }
+        pub fn set_filter(&mut self, _: ipc::script_runs::Filter) {}
+        pub fn written(&self) -> u64 {
+            0
+        }
+        pub fn read(&mut self, _: usize) -> Vec<ipc::script_runs::Entry> {
+            Vec::new()
+        }
+    }
+
+    pub fn last_script_run(_: u32, _: i32) -> Result<Option<ipc::script_runs::Entry>, String> {
+        Err(NO_WIN32.into())
+    }
+
     pub fn wait_watchers(
         _: Option<&ItemWatcher>,
         _: Option<&PacketWatcher>,
+        _: Option<&ScriptWatcher>,
         timeout: std::time::Duration,
     ) -> bool {
         std::thread::sleep(timeout);
@@ -182,6 +202,7 @@ const NO_CLIENT: &str = "no client selected";
 const NO_AGENT: &str = "agent isn't loaded in the client";
 const ITEM_CHANGES_PER_WAKE: usize = 2000;
 const PACKETS_PER_WAKE: usize = ipc::packets::SLOT_COUNT;
+const SCRIPT_RUNS_PER_WAKE: usize = ipc::script_runs::SLOT_COUNT;
 const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(u32::MAX as u64);
 
 #[derive(Serialize)]
@@ -546,13 +567,16 @@ struct Callbacks {
     packets: Option<PacketWatcher>,
     packet_callbacks: Vec<(u64, Filter, mlua::Function)>,
     waiting: Option<Filter>,
+    scripts: Option<ScriptWatcher>,
+    script_callbacks: Vec<(u64, Vec<i32>, mlua::Function)>,
+    waiting_scripts: Vec<i32>,
     layouts: Option<Rc<Vec<Layout>>>,
     last_id: u64,
 }
 
 impl Callbacks {
     fn watching(&self) -> bool {
-        self.items.is_some() || self.packets.is_some()
+        self.items.is_some() || self.packets.is_some() || self.scripts.is_some()
     }
 
     fn next_id(&mut self) -> u64 {
@@ -596,12 +620,72 @@ impl Callbacks {
         packets.set_filter(filter);
         Ok(())
     }
+
+    fn refresh_scripts(&mut self, pid: Option<u32>) -> mlua::Result<()> {
+        let mut ids = self.waiting_scripts.clone();
+        for (_, wanted, _) in &self.script_callbacks {
+            ids.extend(wanted);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            self.scripts = None;
+            return Ok(());
+        }
+        let filter = ipc::script_runs::filter(&ids).ok_or_else(|| {
+            mlua::Error::RuntimeError(format!(
+                "at most {} different scripts can be listened for at once",
+                ipc::script_runs::FILTER_IDS
+            ))
+        })?;
+        let scripts = match &mut self.scripts {
+            Some(scripts) => scripts,
+            None => self.scripts.insert(
+                ScriptWatcher::new(need_client(pid)?).map_err(mlua::Error::RuntimeError)?,
+            ),
+        };
+        scripts.set_filter(filter);
+        Ok(())
+    }
+}
+
+fn script_ids(function: &str, ids: Vec<i32>) -> mlua::Result<Vec<i32>> {
+    if ids.is_empty() {
+        return Err(mlua::Error::RuntimeError(format!("{function}: no scripts given")));
+    }
+    if let Some(bad) = ids.iter().find(|&&id| id < 0) {
+        return Err(mlua::Error::RuntimeError(format!(
+            "{function}: {bad} isn't a script id"
+        )));
+    }
+    Ok(ids)
+}
+
+fn script_run_to_lua(lua: &Lua, run: &ipc::script_runs::Entry) -> mlua::Result<mlua::Value> {
+    let table = lua.create_table()?;
+    table.set("sequence", run.sequence)?;
+    table.set("time_ms", run.time_us / 1000)?;
+    table.set("tick", run.tick)?;
+    table.set("count", run.arg_count.saturating_sub(1))?;
+    let args = lua.create_table()?;
+    for (i, &(kind, value)) in run.args.iter().enumerate() {
+        if i == 0 {
+            table.set("id", value)?;
+        } else if kind == ipc::script_runs::arg_kind::INT {
+            args.set(i, value)?;
+        } else {
+            args.set(i, false)?;
+        }
+    }
+    table.set("args", args)?;
+    Ok(mlua::Value::Table(table))
 }
 
 enum Until {
     Time,
     ItemChange,
     Packet(Filter, u64),
+    Script(Vec<i32>, u64),
 }
 
 fn pump_events(
@@ -614,13 +698,18 @@ fn pump_events(
     let deadline = now.checked_add(time).unwrap_or(now + MAX_WAIT);
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let (changes, packets) = {
+        let (changes, packets, runs) = {
             let mut callbacks = callbacks.borrow_mut();
             if !callbacks.watching() {
                 std::thread::sleep(left);
                 return Ok(None);
             }
-            if !wait_watchers(callbacks.items.as_ref(), callbacks.packets.as_ref(), left) {
+            if !wait_watchers(
+                callbacks.items.as_ref(),
+                callbacks.packets.as_ref(),
+                callbacks.scripts.as_ref(),
+                left,
+            ) {
                 return Ok(None);
             }
             let changes = callbacks
@@ -633,9 +722,14 @@ fn pump_events(
                 .as_mut()
                 .map(|watcher| watcher.read(PACKETS_PER_WAKE).entries)
                 .unwrap_or_default();
-            (changes, packets)
+            let runs = callbacks
+                .scripts
+                .as_mut()
+                .map(|watcher| watcher.read(SCRIPT_RUNS_PER_WAKE))
+                .unwrap_or_default();
+            (changes, packets, runs)
         };
-        if changes.is_empty() && packets.is_empty() {
+        if changes.is_empty() && packets.is_empty() && runs.is_empty() {
             if left.is_zero() {
                 return Ok(None);
             }
@@ -675,6 +769,30 @@ fn pump_events(
                 && found.is_none()
                 && packet.sequence >= *since
                 && filter_has(filter, packet.direction, packet.opcode)
+            {
+                found = Some(value);
+            }
+        }
+        let script_callbacks: Vec<(Vec<i32>, mlua::Function)> = callbacks
+            .borrow()
+            .script_callbacks
+            .iter()
+            .map(|(_, ids, callback)| (ids.clone(), callback.clone()))
+            .collect();
+        for run in &runs {
+            let Some(&(_, id)) = run.args.first() else {
+                continue;
+            };
+            let value = script_run_to_lua(lua, run)?;
+            for (ids, callback) in &script_callbacks {
+                if ids.contains(&id) {
+                    callback.call::<()>(value.clone())?;
+                }
+            }
+            if let Until::Script(ids, since) = until
+                && found.is_none()
+                && run.sequence >= *since
+                && ids.contains(&id)
             {
                 found = Some(value);
             }
@@ -1616,6 +1734,71 @@ pub fn run_with_modules(
                 Ok(found?.unwrap_or(mlua::Value::Nil))
             },
         )?,
+    )?;
+    let registry = events.clone();
+    s.set(
+        "on_script",
+        lua.create_function(move |_, (ids, callback): (Vec<i32>, mlua::Function)| {
+            let ids = script_ids("on_script", ids)?;
+            let mut events = registry.borrow_mut();
+            let id = events.next_id();
+            events.script_callbacks.push((id, ids, callback));
+            if let Err(error) = events.refresh_scripts(pid) {
+                events.script_callbacks.pop();
+                return Err(error);
+            }
+            Ok(id)
+        })?,
+    )?;
+    let registry = events.clone();
+    s.set(
+        "off_script",
+        lua.create_function(move |_, id: u64| {
+            let mut events = registry.borrow_mut();
+            let before = events.script_callbacks.len();
+            events.script_callbacks.retain(|(known, _, _)| *known != id);
+            events.refresh_scripts(pid)?;
+            Ok(events.script_callbacks.len() != before)
+        })?,
+    )?;
+    let pump = events.clone();
+    s.set(
+        "wait_script",
+        lua.create_function(move |lua, (ids, ms): (Vec<i32>, u64)| {
+            let ids = script_ids("wait_script", ids)?;
+            let (previous, since) = {
+                let mut events = pump.borrow_mut();
+                let previous = std::mem::replace(&mut events.waiting_scripts, ids.clone());
+                if let Err(error) = events.refresh_scripts(pid) {
+                    events.waiting_scripts = previous;
+                    return Err(error);
+                }
+                (
+                    previous,
+                    events.scripts.as_ref().map_or(0, ScriptWatcher::written),
+                )
+            };
+            let found = pump_events(
+                lua,
+                &pump,
+                std::time::Duration::from_millis(ms),
+                &Until::Script(ids, since),
+            );
+            let mut events = pump.borrow_mut();
+            events.waiting_scripts = previous;
+            events.refresh_scripts(pid)?;
+            Ok(found?.unwrap_or(mlua::Value::Nil))
+        })?,
+    )?;
+    s.set(
+        "last_script",
+        lua.create_function(move |lua, id: i32| {
+            let id = script_ids("last_script", vec![id])?[0];
+            match last_script_run(need_client(pid)?, id).map_err(mlua::Error::RuntimeError)? {
+                Some(run) => script_run_to_lua(lua, &run),
+                None => Ok(mlua::Value::Nil),
+            }
+        })?,
     )?;
     let pump = events;
     s.set(

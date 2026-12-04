@@ -72,6 +72,7 @@ use ipc::{
     request_mutex_name,
     script_runs::{
         self as script_log, arg_kind, phase as script_runs_phase, script_runs_memory_name,
+        script_wake_event_name,
     },
     shared_memory_name,
     state::{
@@ -3919,9 +3920,79 @@ impl Drop for PacketWatcher {
     }
 }
 
+pub struct ScriptWatcher {
+    view: View,
+    event: Handle,
+    slot: u32,
+    filter: script_log::Filter,
+    next: u64,
+}
+
+impl ScriptWatcher {
+    pub fn new(pid: u32) -> Result<Self, String> {
+        let view = SCRIPT_LOG.open(pid, FILE_MAP_READ | FILE_MAP_WRITE, RELOAD)?;
+        let log = view.ptr::<script_log::Log>().as_ptr();
+        let (slot, event) = claim_slot(
+            |create| unsafe { script_log::subscribe(log, create) },
+            |slot| script_wake_event_name(pid, slot),
+        )
+        .ok_or_else(|| format!("Too many readers are waiting for script runs in client {pid}"))?;
+        let next = unsafe { script_log::written(log) };
+        Ok(Self {
+            view,
+            event,
+            slot,
+            filter: [-1; script_log::FILTER_IDS],
+            next,
+        })
+    }
+
+    fn log(&self) -> *const script_log::Log {
+        self.view.ptr::<script_log::Log>().as_ptr()
+    }
+
+    pub fn set_filter(&mut self, filter: script_log::Filter) {
+        self.filter = filter;
+        unsafe { script_log::set_filter(self.log(), self.slot, &filter) };
+    }
+
+    pub fn written(&self) -> u64 {
+        unsafe { script_log::written(self.log()) }
+    }
+
+    pub fn read(&mut self, limit: usize) -> Vec<script_log::Entry> {
+        let page = unsafe { script_log::read_since(self.log(), self.next, limit) };
+        self.next = page.next;
+        page.entries
+            .into_iter()
+            .filter(|entry| {
+                entry.phase == script_runs_phase::START
+                    && matches!(entry.args.first(), Some(&(arg_kind::INT, id)) if script_log::filter_has(&self.filter, id))
+            })
+            .collect()
+    }
+}
+
+impl Drop for ScriptWatcher {
+    fn drop(&mut self) {
+        unsafe { script_log::unsubscribe(self.log(), self.slot) };
+    }
+}
+
+pub fn last_script_run(pid: u32, id: i32) -> Result<Option<script_log::Entry>, String> {
+    SCRIPT_LOG.read(pid, |log| unsafe {
+        let written = script_log::written(log);
+        let page = script_log::read_since(log, written.saturating_sub(script_log::SLOT_COUNT as u64), script_log::SLOT_COUNT);
+        page.entries.into_iter().rev().find(|entry| {
+            entry.phase == script_runs_phase::START && entry.args.first() == Some(&(arg_kind::INT, id))
+        })
+    })
+}
+
 pub fn wait_watchers(
     items: Option<&ItemWatcher>,
     packets: Option<&PacketWatcher>,
+    scripts: Option<&ScriptWatcher>,
     timeout: Duration,
 ) -> bool {
     if items.is_some_and(|items| items.pending())
@@ -3933,6 +4004,7 @@ pub fn wait_watchers(
         .map(|items| items.event.0)
         .into_iter()
         .chain(packets.map(|packets| packets.event.0))
+        .chain(scripts.map(|scripts| scripts.event.0))
         .collect();
     if events.is_empty() {
         sleep(timeout);

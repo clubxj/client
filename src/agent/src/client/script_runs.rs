@@ -7,13 +7,16 @@ use std::{
 
 use ipc::{
     read::Memory,
-    script_runs::{arg_kind, phase, script_runs_memory_name, Log, Run, ARG_COUNT, LOG_SIZE},
+    script_runs::{
+        arg_kind, phase, script_runs_memory_name, script_wake_event_name, Log, Run, ARG_COUNT,
+        LOG_SIZE,
+    },
 };
 use retour::GenericDetour;
 
 use super::{
     detour,
-    log::{SharedLog, Tick},
+    log::{wake, SharedLog, Tick},
     offsets::{ScriptRuns, ARG_KIND, ARG_SIZE, KIND_INT},
     own::OwnMemory,
     unload::HookCall,
@@ -38,8 +41,18 @@ pub unsafe fn close() {
 }
 
 fn log(run: &Run) {
-    if let Some(log) = LOG.get() {
-        unsafe { ipc::script_runs::push(log, LOG.elapsed().as_micros() as u64, run) };
+    let Some(log) = LOG.get() else { return };
+    unsafe {
+        ipc::script_runs::push(log, LOG.elapsed().as_micros() as u64, run);
+        if run.phase == phase::START {
+            if let Some(&(arg_kind::INT, id)) = run.args.first() {
+                wake(
+                    ipc::script_runs::subscribers_for(log, id),
+                    script_wake_event_name,
+                    |slot| ipc::script_runs::unsubscribe(log, slot),
+                );
+            }
+        }
     }
 }
 

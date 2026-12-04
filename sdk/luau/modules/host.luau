@@ -504,6 +504,15 @@ export type Packet = {
 	fields: { [string]: number | string }?,
 }
 
+export type ScriptRun = {
+	sequence: number,
+	time_ms: number,
+	tick: number?,
+	id: number,
+	count: number,
+	args: { number | false },
+}
+
 export type AccountSettings = {
 	off: { string },
 	house: { string },
@@ -949,6 +958,10 @@ return {
 	off_packet = g.off_packet :: (id: number) -> boolean,
 	wait_packet = g.wait_packet :: (packets: { number | PacketName }, ms: number, sent: boolean?) -> Packet?,
 	packet_opcode = g.packet_opcode :: (name: PacketName) -> number?,
+	on_script = g.on_script :: (scripts: { number }, callback: (run: ScriptRun) -> ()) -> number,
+	off_script = g.off_script :: (id: number) -> boolean,
+	wait_script = g.wait_script :: (scripts: { number }, ms: number) -> ScriptRun?,
+	last_script = g.last_script :: (script: number) -> ScriptRun?,
 	project = g.project :: (
 		points: { FinePoint },
 		shift: { x: number, y: number, plane: number? }?,

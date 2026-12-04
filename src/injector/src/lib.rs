@@ -334,7 +334,7 @@ pub use input::{act, open_console, send as send_input, send_with as send_input_w
 pub(crate) use win::paint_overlay;
 #[cfg(windows)]
 pub use win::{
-    ItemWatcher, PacketWatcher, cache_archive_files, cache_archives, cache_files, cache_locs,
+    ItemWatcher, PacketWatcher, ScriptWatcher, cache_archive_files, cache_archives, cache_files, cache_locs,
     chat_messages, client_cycle, collision_area, connection, draw, draw_batch, draw_lines,
     entry_swaps, enum_def, find_path, game_state, game_val_names, ground_items, hider, house,
     in_instance, item_changes_wait, item_container, item_containers, item_families, item_icons,
@@ -344,7 +344,7 @@ pub use win::{
     npc_overhead_text, npc_sizes, npc_type_model, npc_words, npcs, packet_layouts, packets,
     player_hitsplats, player_model, player_overhead_text, player_plane, player_words, players,
     project, project_from, projectiles, proxy, raw_packet_layouts, reach_route, reach_tiles,
-    scene_collision, scene_route, scene_tiles, scene_tiles_next_frame, screenshot, script_runs,
+    scene_collision, scene_route, scene_tiles, scene_tiles_next_frame, screenshot, script_runs, last_script_run,
     selected_widget, server_tile, set_cursor, set_display_name, set_hider, set_proxy, set_total_xp,
     spot_anims, sprites, sub_interfaces, unload, varbit, varbits_of, varc, varc_changes,
     varp_value, varps, wait_watchers, watch_client, widget, widget_children, widget_dump,

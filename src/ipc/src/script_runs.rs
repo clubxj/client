@@ -2,16 +2,28 @@ use crate::ring;
 use alloc::{format, string::String, vec::Vec};
 use core::{
     ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
-    sync::atomic::AtomicU64,
+    sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering},
 };
 
 pub fn script_runs_memory_name(pid: u32) -> String {
     format!("AGENT_SCRIPTS_{pid}")
 }
 
-const SLOT_COUNT: usize = 32768;
+pub fn script_wake_event_name(pid: u32, slot: u32) -> String {
+    format!("AGENT_SCRIPTS_WAKE_{pid}_{slot}")
+}
 
-pub const ARG_COUNT: usize = 6;
+pub const SLOT_COUNT: usize = 32768;
+
+pub const ARG_COUNT: usize = 16;
+
+const SUBSCRIBER_SLOTS: u32 = 32;
+
+pub const FILTER_IDS: usize = 16;
+
+pub type Filter = [i32; FILTER_IDS];
+
+const NO_ID: i32 = -1;
 
 pub mod phase {
     pub const START: u8 = 0;
@@ -47,8 +59,10 @@ impl ring::Slot for Slot {
 #[repr(C)]
 pub struct Log {
     header: ring::Header,
-    reserved: [u8; 48],
+    subscribers: AtomicU32,
+    reserved: [u8; 44],
     entries: [Slot; SLOT_COUNT],
+    filters: [[AtomicI32; FILTER_IDS]; SUBSCRIBER_SLOTS as usize],
 }
 
 pub const LOG_SIZE: usize = core::mem::size_of::<Log>();
@@ -73,6 +87,63 @@ pub unsafe fn init(log: *mut Log) {
 
 pub unsafe fn is_compatible(log: *const Log) -> bool {
     ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*log).header))
+}
+
+pub unsafe fn subscribers_for(log: *const Log, id: i32) -> u32 {
+    if id < 0 {
+        return 0;
+    }
+    let mask = (*log).subscribers.load(Ordering::Acquire);
+    let mut wanted = 0;
+    let mut rest = mask;
+    while rest != 0 {
+        let slot = rest.trailing_zeros();
+        rest &= rest - 1;
+        if (*log).filters[slot as usize]
+            .iter()
+            .any(|wanted_id| wanted_id.load(Ordering::Acquire) == id)
+        {
+            wanted |= 1 << slot;
+        }
+    }
+    wanted
+}
+
+pub unsafe fn subscribe(log: *const Log, mut create_event: impl FnMut(u32) -> bool) -> Option<u32> {
+    ring::subscribe(&(*log).subscribers, SUBSCRIBER_SLOTS, |slot| {
+        let created = create_event(slot);
+        if created {
+            set_filter(log, slot, &[NO_ID; FILTER_IDS]);
+        }
+        created
+    })
+}
+
+pub fn filter(ids: &[i32]) -> Option<Filter> {
+    if ids.len() > FILTER_IDS || ids.iter().any(|&id| id < 0) {
+        return None;
+    }
+    let mut filter = [NO_ID; FILTER_IDS];
+    filter[..ids.len()].copy_from_slice(ids);
+    Some(filter)
+}
+
+pub fn filter_has(filter: &Filter, id: i32) -> bool {
+    id >= 0 && filter.contains(&id)
+}
+
+pub unsafe fn set_filter(log: *const Log, slot: u32, filter: &Filter) {
+    for (word, &id) in (*log).filters[slot as usize].iter().zip(filter) {
+        word.store(id, Ordering::Release);
+    }
+}
+
+pub unsafe fn unsubscribe(log: *const Log, slot: u32) {
+    ring::unsubscribe(&(*log).subscribers, slot);
+}
+
+pub unsafe fn written(log: *const Log) -> u64 {
+    (*log).header.written()
 }
 
 pub struct Run<'a> {
@@ -169,9 +240,12 @@ mod tests {
 
     #[test]
     fn layout() {
-        assert_eq!(core::mem::size_of::<Slot>(), 64);
+        assert_eq!(core::mem::size_of::<Slot>(), 112);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
-        assert_eq!(LOG_SIZE, 64 + SLOT_COUNT * 64);
+        assert_eq!(
+            LOG_SIZE,
+            64 + SLOT_COUNT * 112 + SUBSCRIBER_SLOTS as usize * FILTER_IDS * 4
+        );
     }
 
     #[test]
@@ -255,5 +329,27 @@ mod tests {
             assert_eq!(entry.arg_count, 20);
             assert_eq!(entry.args, args[..ARG_COUNT]);
         }
+    }
+
+    #[test]
+    fn subscribers_are_woken_only_for_their_script_ids() {
+        let memory = memory();
+        unsafe {
+            assert_eq!(subscribers_for(memory.0, 5980), 0);
+            let first = subscribe(memory.0, |_| true).unwrap();
+            let second = subscribe(memory.0, |_| true).unwrap();
+            assert_eq!(subscribers_for(memory.0, 5980), 0);
+            set_filter(memory.0, first, &filter(&[5980, 6697]).unwrap());
+            set_filter(memory.0, second, &filter(&[6697]).unwrap());
+            assert_eq!(subscribers_for(memory.0, 5980), 1 << first);
+            assert_eq!(subscribers_for(memory.0, 6697), (1 << first) | (1 << second));
+            assert_eq!(subscribers_for(memory.0, -1), 0);
+            unsubscribe(memory.0, first);
+            assert_eq!(subscribers_for(memory.0, 5980), 0);
+        }
+        assert!(filter(&[-3]).is_none());
+        assert!(filter(&[1; FILTER_IDS + 1]).is_none());
+        assert!(filter_has(&filter(&[7]).unwrap(), 7));
+        assert!(!filter_has(&filter(&[]).unwrap(), -1));
     }
 }
