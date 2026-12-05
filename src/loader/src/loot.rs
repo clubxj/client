@@ -12,6 +12,7 @@ const WIKI_API: &str = "https://oldschool.runescape.wiki/api.php";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BODY: u64 = 32 * 1024 * 1024;
 const PAGE: usize = 5000;
+const MAX_PAGES: usize = 20;
 const PRICES_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,7 +125,7 @@ fn any_of(key: &str, values: &[String]) -> String {
 
 fn all_rows(fetch: Fetch, query: &str) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
-    loop {
+    for _ in 0..MAX_PAGES {
         let body = fetch(&format!(
             "{query}.limit({PAGE}).offset({}).run()",
             rows.len()
@@ -143,6 +144,10 @@ fn all_rows(fetch: Fetch, query: &str) -> Result<Vec<Value>, String> {
             return Ok(rows);
         }
     }
+    Err(format!(
+        "the wiki's answer runs past {} rows",
+        MAX_PAGES * PAGE
+    ))
 }
 
 fn ids_of(row: &Value) -> Vec<String> {
@@ -743,6 +748,24 @@ mod tests {
         .unwrap();
         assert_eq!(rows.len(), PAGE + 3);
         assert_eq!(offsets, [0, PAGE]);
+    }
+
+    #[test]
+    fn paging_gives_up_past_max_pages() {
+        let mut asked = 0;
+        let error = all_rows(
+            &mut |_| {
+                asked += 1;
+                let page: Vec<Value> = (0..PAGE)
+                    .map(|n| line("Monster A", &format!("Item {n}"), "1/2", Some(1), 1, 5))
+                    .collect();
+                Ok(reply(&page))
+            },
+            "bucket('dropsline')",
+        )
+        .unwrap_err();
+        assert_eq!(asked, MAX_PAGES);
+        assert!(error.contains("runs past"));
     }
 
     #[test]
