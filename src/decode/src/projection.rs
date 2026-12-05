@@ -17,7 +17,7 @@ pub const GROUND_DECORATION: u8 = 3;
 const NEEDS: u64 = part::PROJECTION | part::CAMERA | part::INTERFACES;
 
 const TILE_SHIFT: i32 = 7;
-const TILE: i32 = 1 << TILE_SHIFT;
+pub const TILE: i32 = 1 << TILE_SHIFT;
 const PLANES: i32 = 4;
 const BRIDGE: u8 = 2;
 const TILE_ENTRY_SIZE: usize = 16;
@@ -448,6 +448,18 @@ fn scene_terrain<'a>(
     Ok((key, trig, terrain.insert(current)))
 }
 
+fn scene_camera<'a>(
+    memory: &impl Memory,
+    layout: &Layout,
+    terrain: &'a mut Option<Terrain>,
+    decorations: impl FnOnce() -> Option<Vec<Decoration>>,
+) -> Result<(u64, SceneKey, Camera, &'a mut Terrain), String> {
+    let client = client(memory, layout)?;
+    let (key, trig, terrain) = scene_terrain(memory, layout, client, terrain, decorations)?;
+    let camera = Camera::read(memory, layout, client, trig).ok_or_else(|| unavailable("camera"))?;
+    Ok((client, key, camera, terrain))
+}
+
 pub struct Projector {
     camera: Camera,
     at: [i32; 3],
@@ -472,9 +484,7 @@ pub fn projector(
     [x, y]: [i32; 2],
     decorations: impl FnOnce() -> Option<Vec<Decoration>>,
 ) -> Result<Projector, String> {
-    let client = client(memory, layout)?;
-    let (key, trig, terrain) = scene_terrain(memory, layout, client, terrain, decorations)?;
-    let camera = Camera::read(memory, layout, client, trig).ok_or_else(|| unavailable("camera"))?;
+    let (_, key, camera, terrain) = scene_camera(memory, layout, terrain, decorations)?;
     let ground = terrain.ground_on(memory, layout, x, y, key.plane, None);
     Ok(Projector {
         camera,
@@ -516,10 +526,7 @@ pub fn project(
     clip: bool,
     decorations: impl FnOnce() -> Option<Vec<Decoration>>,
 ) -> Result<Vec<[f32; 2]>, String> {
-    let client = client(memory, layout)?;
-    let (key, trig, terrain) = scene_terrain(memory, layout, client, terrain, decorations)?;
-    let mut camera =
-        Camera::read(memory, layout, client, trig).ok_or_else(|| unavailable("camera"))?;
+    let (client, key, mut camera, terrain) = scene_camera(memory, layout, terrain, decorations)?;
     let focal = if viewpoint.shift.is_some() || viewpoint.turn.is_some() {
         let [fx, _, fy] = i32s::<3>(memory, client + layout.camera.focal as u64)
             .ok_or_else(|| unavailable("camera's focal point"))?;
@@ -564,9 +571,7 @@ pub fn project_world(
     points: &[crate::shapes::Point],
     decorations: impl FnOnce() -> Option<Vec<Decoration>>,
 ) -> Result<Vec<[f32; 2]>, String> {
-    let client = client(memory, layout)?;
-    let (key, trig, terrain) = scene_terrain(memory, layout, client, terrain, decorations)?;
-    let camera = Camera::read(memory, layout, client, trig).ok_or_else(|| unavailable("camera"))?;
+    let (_, key, camera, terrain) = scene_camera(memory, layout, terrain, decorations)?;
     Ok(points
         .iter()
         .map(|p| {

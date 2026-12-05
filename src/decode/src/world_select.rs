@@ -85,7 +85,7 @@ fn rect(memory: &impl Memory, address: u64) -> Option<Rect> {
 fn panel(memory: &impl Memory, layout: &Layout, switcher: u64) -> Option<Panel> {
     let w = &layout.world_select;
     let state = switcher + w.state as u64;
-    let sizes = memory.ptr(switcher + w.layout as u64).filter(|&p| p != 0)?;
+    let sizes = memory.ptr(switcher + w.layout as u64)?;
     let compact = byte(memory, state + w.compact as u64)? != 0;
     let columns = if compact {
         w.compact_columns

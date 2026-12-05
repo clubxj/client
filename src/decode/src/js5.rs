@@ -4,6 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::definitions::Reader;
+
 const SECTOR: u64 = 520;
 const INDEX_ENTRY: u64 = 6;
 const REFERENCE: u8 = 255;
@@ -148,38 +150,6 @@ pub fn container(bytes: &[u8]) -> Option<Vec<u8>> {
     (out.len() == size).then_some(out)
 }
 
-struct Cursor<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl Cursor<'_> {
-    fn bytes(&mut self, n: usize) -> Option<&[u8]> {
-        let bytes = self.data.get(self.at..self.at + n)?;
-        self.at += n;
-        Some(bytes)
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        self.bytes(1).map(|b| b[0])
-    }
-
-    fn u32(&mut self) -> Option<u32> {
-        self.bytes(4).map(be)
-    }
-
-    fn smart(&mut self, big: bool) -> Option<u32> {
-        if big && *self.data.get(self.at)? & 0x80 != 0 {
-            return self.u32().map(|v| v & 0x7fff_ffff);
-        }
-        self.bytes(2).map(be)
-    }
-
-    fn skip(&mut self, n: usize) -> Option<()> {
-        self.bytes(n).map(drop)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
     pub groups: Vec<(u32, Vec<u32>)>,
@@ -202,18 +172,25 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 pub fn reference(data: &[u8]) -> Option<Reference> {
-    let mut r = Cursor { data, at: 0 };
+    let mut r = Reader::new(data);
     let protocol = r.u8()?;
     if protocol >= 6 {
         r.u32()?;
     }
     let flags = r.u8()?;
     let big = protocol >= 7;
-    let count = r.smart(big)? as usize;
+    let smart = |r: &mut Reader| {
+        if big {
+            r.big_smart()
+        } else {
+            r.u16().map(u32::from)
+        }
+    };
+    let count = smart(&mut r)? as usize;
     let mut ids = Vec::with_capacity(count.min(data.len()));
     let mut id = 0u32;
     for _ in 0..count {
-        id = id.wrapping_add(r.smart(big)?);
+        id = id.wrapping_add(smart(&mut r)?);
         ids.push(id);
     }
     let mut per_group = 4 + if flags & 1 != 0 { 4 } else { 0 };
@@ -228,14 +205,14 @@ pub fn reference(data: &[u8]) -> Option<Reference> {
     }
     r.skip(count * (per_group + 4))?;
     let sizes = (0..count)
-        .map(|_| r.smart(big).map(|n| n as usize))
+        .map(|_| smart(&mut r).map(|n| n as usize))
         .collect::<Option<Vec<_>>>()?;
     let mut groups = Vec::with_capacity(count);
     for (&group, &n) in ids.iter().zip(&sizes) {
         let mut file = 0u32;
         let files = (0..n)
             .map(|_| {
-                file = file.wrapping_add(r.smart(big)?);
+                file = file.wrapping_add(smart(&mut r)?);
                 Some(file)
             })
             .collect::<Option<Vec<_>>>()?;
@@ -254,10 +231,7 @@ pub fn split(data: &[u8], ids: &[u32]) -> Option<Vec<(u32, Vec<u8>)>> {
     }
     let chunks = *data.last()? as usize;
     let table = data.len().checked_sub(1 + chunks * ids.len() * 4)?;
-    let mut sizes = Cursor {
-        data: &data[table..],
-        at: 0,
-    };
+    let mut sizes = Reader::at(data, table);
     let mut files: Vec<(u32, Vec<u8>)> = ids.iter().map(|&id| (id, Vec::new())).collect();
     let mut at = 0usize;
     for _ in 0..chunks {

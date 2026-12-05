@@ -188,11 +188,6 @@ fn login(memory: &impl Memory, layout: &Layout, client: u64, scale: f32) -> Opti
     })
 }
 
-fn minimap(memory: &impl Memory, layout: &Layout, object: u64) -> Option<Minimap> {
-    let zoom = memory.i32(object + layout.minimap.zoom as u64)?;
-    (2..=8).contains(&zoom).then_some(Minimap { zoom })
-}
-
 fn destination(
     memory: &impl Memory,
     layout: &Layout,
@@ -292,7 +287,10 @@ pub fn game_state(memory: &impl Memory, layout: &Layout) -> GameState {
         camera: (logged_in && layout.has(part::CAMERA))
             .then(|| camera(memory, layout, client, root))
             .flatten(),
-        minimap: minimap_object.and_then(|object| minimap(memory, layout, object)),
+        minimap: minimap_object
+            .and_then(|object| memory.i32(object + layout.minimap.zoom as u64))
+            .filter(|zoom| (2..=8).contains(zoom))
+            .map(|zoom| Minimap { zoom }),
         destination: minimap_object
             .filter(|_| layout.has(part::DESTINATION))
             .and_then(|object| destination(memory, layout, object, player)),

@@ -143,23 +143,16 @@ mod tests {
         }
     }
 
-    fn sorted(mut rects: Vec<Rect>) -> Vec<Rect> {
-        rects.sort();
-        rects
-    }
-
     #[test]
     fn sprites_and_filled_rectangles_mask_their_bounds() {
         let mut filled = widget(RECTANGLE, [947, 1335, 374, 447], -1);
         filled.detail.filled = true;
-        let rects = interface_rects(
+        let mut rects = interface_rects(
             &tree(vec![widget(GRAPHIC, [0, 1563, 908, 249], 1017), filled]),
             VIEWPORT,
         );
-        assert_eq!(
-            sorted(rects),
-            [[0, 1563, 908, 1812], [947, 1335, 1321, 1782]]
-        );
+        rects.sort();
+        assert_eq!(rects, [[0, 1563, 908, 1812], [947, 1335, 1321, 1782]]);
     }
 
     #[test]

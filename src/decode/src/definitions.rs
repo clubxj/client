@@ -34,7 +34,15 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub fn new(data: &'a [u8]) -> Self {
-        Self { data, at: 0 }
+        Self::at(data, 0)
+    }
+
+    pub fn at(data: &'a [u8], at: usize) -> Self {
+        Self { data, at }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.at == self.data.len()
     }
 
     pub fn u8(&mut self) -> Option<u8> {
@@ -43,12 +51,20 @@ impl<'a> Reader<'a> {
         Some(v)
     }
 
+    pub fn i8(&mut self) -> Option<i8> {
+        self.u8().map(|v| v as i8)
+    }
+
     pub fn u16(&mut self) -> Option<u16> {
         Some(((self.u8()? as u16) << 8) | self.u8()? as u16)
     }
 
     pub fn u16_le(&mut self) -> Option<u16> {
         Some(u16::from_le_bytes([self.u8()?, self.u8()?]))
+    }
+
+    pub fn u32(&mut self) -> Option<u32> {
+        Some(u32::from(self.u16()?) << 16 | u32::from(self.u16()?))
     }
 
     pub fn skip(&mut self, n: usize) -> Option<()> {
@@ -79,6 +95,22 @@ impl<'a> Reader<'a> {
         }
     }
 
+    pub fn short_smart(&mut self) -> Option<i32> {
+        if *self.data.get(self.at)? < 128 {
+            self.u8().map(|v| i32::from(v) - 64)
+        } else {
+            self.u16().map(|v| i32::from(v) - 0xc000)
+        }
+    }
+
+    pub fn big_smart(&mut self) -> Option<u32> {
+        if *self.data.get(self.at)? & 0x80 != 0 {
+            self.u32().map(|v| v & 0x7fff_ffff)
+        } else {
+            self.u16().map(u32::from)
+        }
+    }
+
     pub fn uint_smart_compat(&mut self) -> Option<u32> {
         let mut total = 0u32;
         loop {
@@ -106,6 +138,28 @@ pub struct Transforms {
 }
 
 impl Transforms {
+    pub(crate) fn decode(r: &mut Reader, long: bool, with_default: bool) -> Option<Self> {
+        let id = |v: u16| (v != 0xffff).then_some(v);
+        let varbit = id(r.u16()?);
+        let varp = id(r.u16()?);
+        let shown = |r: &mut Reader| -> Option<Option<u32>> {
+            Some(if long {
+                let v = (r.u8()? as u32) << 16 | r.u16()? as u32;
+                (v != 0xff_ffff).then_some(v)
+            } else {
+                id(r.u16()?).map(u32::from)
+            })
+        };
+        let default = if with_default { shown(r)? } else { None };
+        let n = r.u8()? as usize;
+        let mut ids = Vec::with_capacity(n + 2);
+        for _ in 0..=n {
+            ids.push(shown(r)?);
+        }
+        ids.push(default);
+        Some(Self { varbit, varp, ids })
+    }
+
     pub fn pick(&self, value: Option<i32>) -> Option<u32> {
         let last = self.ids.len().checked_sub(1)?;
         match value {
@@ -196,31 +250,9 @@ fn decode_loc_with(data: &[u8], mut text: Option<&mut LocText>) -> Option<LocDef
                 }
             }
             op @ (77 | 92 | 97 | 98) => {
-                let id = |v: u16| (v != 0xffff).then_some(v);
-                let varbit = id(r.u16()?);
-                let varp = id(r.u16()?);
-                let long = op >= 97;
-                let shown = |r: &mut Reader| -> Option<Option<u32>> {
-                    Some(if long {
-                        let v = (r.u8()? as u32) << 16 | r.u16()? as u32;
-                        (v != 0xff_ffff).then_some(v)
-                    } else {
-                        id(r.u16()?).map(u32::from)
-                    })
-                };
-                let default = if op == 92 || op == 98 {
-                    shown(&mut r)?
-                } else {
-                    None
-                };
-                let n = r.u8()? as usize;
-                let mut ids = Vec::with_capacity(n + 2);
-                for _ in 0..=n {
-                    ids.push(shown(&mut r)?);
-                }
-                ids.push(default);
+                let transforms = Transforms::decode(&mut r, op >= 97, matches!(op, 92 | 98))?;
                 if let Some(text) = text.as_deref_mut() {
-                    text.transforms = Some(Transforms { varbit, varp, ids });
+                    text.transforms = Some(transforms);
                 }
             }
             78 => r.skip(4)?,
@@ -295,13 +327,6 @@ pub fn decode_varbit(data: &[u8]) -> Option<VarbitDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn hex(text: &str) -> Vec<u8> {
-        (0..text.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-            .collect()
-    }
 
     #[test]
     fn decodes_loc_collision_fields() {
@@ -421,7 +446,7 @@ mod tests {
 
     #[test]
     fn decodes_the_spellbook_varbit() {
-        let def = decode_varbit(&hex("0101b7000100")).unwrap();
+        let def = decode_varbit(&[0x01, 0x01, 0xb7, 0x00, 0x01, 0x00]).unwrap();
         assert_eq!(
             def,
             VarbitDef {

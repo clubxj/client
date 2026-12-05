@@ -31,10 +31,6 @@ pub struct Sequence {
     pub skeletal: bool,
 }
 
-fn u32(r: &mut Reader) -> Option<u32> {
-    Some(u32::from(r.u16()?) << 16 | u32::from(r.u16()?))
-}
-
 fn params(r: &mut Reader) -> Option<()> {
     let n = r.u8()?;
     for _ in 0..n {
@@ -77,7 +73,7 @@ fn decode_npc_with_idle(data: &[u8]) -> Option<(NpcType, Option<u16>)> {
             }
             61 => {
                 let n = r.u8()?;
-                npc.models = (0..n).map(|_| u32(&mut r)).collect::<Option<_>>()?;
+                npc.models = (0..n).map(|_| r.u32()).collect::<Option<_>>()?;
             }
             62 => {
                 let n = r.u8()? as usize;
@@ -98,21 +94,7 @@ fn decode_npc_with_idle(data: &[u8]) -> Option<(NpcType, Option<u16>)> {
                 }
             }
             op @ (106 | 118) => {
-                let id = |v: u16| (v != 0xffff).then_some(v);
-                let varbit = id(r.u16()?);
-                let varp = id(r.u16()?);
-                let default = if op == 118 {
-                    id(r.u16()?).map(u32::from)
-                } else {
-                    None
-                };
-                let n = r.u8()? as usize;
-                let mut ids = Vec::with_capacity(n + 2);
-                for _ in 0..=n {
-                    ids.push(id(r.u16()?).map(u32::from));
-                }
-                ids.push(default);
-                npc.transforms = Some(Transforms { varbit, varp, ids });
+                npc.transforms = Some(Transforms::decode(&mut r, false, op == 118)?)
             }
             148 => r.skip(4)?,
             150 => r.skip(6)?,
@@ -165,7 +147,7 @@ pub fn decode_sequence(data: &[u8]) -> Option<Sequence> {
                 let n = r.u8()? as usize;
                 r.skip(n * 4)?;
             }
-            13 => sequence.skeletal = (u32(&mut r)? as i32) >= 0,
+            13 => sequence.skeletal = (r.u32()? as i32) >= 0,
             14 => {
                 let n = r.u16()? as usize;
                 r.skip(n * 8)?;

@@ -91,16 +91,6 @@ mod tests {
     use super::*;
     use crate::memory::Fake;
 
-    fn put_long_string(memory: &mut Fake, address: u64, data: u64, text: &str) {
-        memory.put(data, text.as_bytes());
-        memory.put_u64(address, data);
-        memory.put_u64(address + 8, text.len() as u64);
-        memory.put_u64(
-            address + 16,
-            0x8000_0000_0000_0000 | (text.len() as u64 + 1),
-        );
-    }
-
     #[test]
     fn reads_messages_oldest_first() {
         let chat = ChatLayout {
@@ -148,7 +138,7 @@ mod tests {
             m.put_short_string(message + 0x10, "[13:21]");
             m.put_short_string(message + 0x28, "[12:21]");
             if text.len() > 22 {
-                put_long_string(&mut m, message + 0xa0, message + 0x1000, text);
+                m.put_long_string(message + 0xa0, message + 0x1000, text);
             } else {
                 m.put_short_string(message + 0xa0, text);
             }

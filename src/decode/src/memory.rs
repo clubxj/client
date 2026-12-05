@@ -74,6 +74,15 @@ impl Fake {
     pub fn put_short_string(&mut self, address: u64, text: &str) {
         self.put(address, &ipc::read::short_string(text.as_bytes()).unwrap());
     }
+    pub fn put_long_string(&mut self, address: u64, data: u64, text: &str) {
+        self.put(data, text.as_bytes());
+        self.put_u64(address, data);
+        self.put_u64(address + 8, text.len() as u64);
+        self.put_u64(
+            address + 16,
+            0x8000_0000_0000_0000 | (text.len() as u64 + 1),
+        );
+    }
     pub fn put_table(&mut self, table: u64, nodes: u64, entries: &[(i32, u64)]) {
         let buckets = nodes + 0x1000;
         self.put_u64(table + TABLE_BUCKETS, buckets);

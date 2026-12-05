@@ -1264,16 +1264,8 @@ mod tests {
             m.put_u64(npc + LAYOUT.npc_definition as u64, definition);
             m.put_i32(definition, id);
         }
-        m.put_short_string(
-            clerk + 0x8000 + 8,
-            "Grand Exchange Clerk".get(..20).unwrap_or_default(),
-        );
         m.put_short_string(banker + 0x8000 + 8, "Banker");
-        let long = 0x54_0000;
-        m.put(long, b"Grand Exchange Clerk");
-        m.put_u64(clerk + 0x8000 + 8, long);
-        m.put_u64(clerk + 0x8000 + 0x10, 20);
-        m.put_u64(clerk + 0x8000 + 0x18, 0x8000_0000_0000_0020);
+        m.put_long_string(clerk + 0x8000 + 8, 0x54_0000, "Grand Exchange Clerk");
 
         let player = 0x60_0000;
         m.put_table(view + LAYOUT.players as u64, 0x61_0000, &[(780, player)]);

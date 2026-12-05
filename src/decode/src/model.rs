@@ -1,8 +1,8 @@
 use ipc::state::{ModelRequest, model_target};
+use serde::{Deserialize, Serialize};
 
 const MODEL_HULL: usize = 128;
 const MODEL_FACES: usize = 8192;
-use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Model {

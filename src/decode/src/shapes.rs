@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::projection;
-
-pub const TILE: i32 = 128;
+use crate::projection::{self, TILE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Point {

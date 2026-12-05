@@ -1,19 +1,10 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-const ANGLE_UNIT: f64 = 0.0030679615;
+use crate::definitions::Reader;
+use crate::model::{rotate, sin_cos};
 
-static TRIG: LazyLock<Vec<(i32, i32)>> = LazyLock::new(|| {
-    (0..2048)
-        .map(|i| {
-            let angle = i as f64 * ANGLE_UNIT;
-            (
-                (65536.0 * angle.sin()) as i32,
-                (65536.0 * angle.cos()) as i32,
-            )
-        })
-        .collect()
-});
+static TRIG: LazyLock<Vec<(i32, i32)>> = LazyLock::new(|| (0..2048).map(sin_cos).collect());
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelData {
@@ -35,39 +26,6 @@ pub struct Frame {
     pub transforms: Vec<(usize, [i32; 3])>,
 }
 
-struct Stream<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl<'a> Stream<'a> {
-    fn at(data: &'a [u8], at: usize) -> Self {
-        Self { data, at }
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        let v = *self.data.get(self.at)?;
-        self.at += 1;
-        Some(v)
-    }
-
-    fn i8(&mut self) -> Option<i8> {
-        self.u8().map(|v| v as i8)
-    }
-
-    fn u16(&mut self) -> Option<u16> {
-        Some(u16::from(self.u8()?) << 8 | u16::from(self.u8()?))
-    }
-
-    fn smart(&mut self) -> Option<i32> {
-        if *self.data.get(self.at)? < 128 {
-            self.u8().map(|v| i32::from(v) - 64)
-        } else {
-            self.u16().map(|v| i32::from(v) - 0xc000)
-        }
-    }
-}
-
 struct Layout {
     vertices: usize,
     faces: usize,
@@ -87,7 +45,7 @@ struct Layout {
 }
 
 fn legacy_layout(data: &[u8], rigged: bool) -> Option<Layout> {
-    let mut h = Stream::at(data, data.len().checked_sub(if rigged { 23 } else { 18 })?);
+    let mut h = Reader::at(data, data.len().checked_sub(if rigged { 23 } else { 18 })?);
     let vertices = h.u16()? as usize;
     let faces = h.u16()? as usize;
     let texture_count = h.u8()? as usize;
@@ -156,7 +114,7 @@ fn legacy_layout(data: &[u8], rigged: bool) -> Option<Layout> {
 }
 
 fn layout(data: &[u8], rigged: bool) -> Option<Layout> {
-    let mut h = Stream::at(data, data.len().checked_sub(if rigged { 26 } else { 23 })?);
+    let mut h = Reader::at(data, data.len().checked_sub(if rigged { 26 } else { 23 })?);
     let vertices = h.u16()? as usize;
     let faces = h.u16()? as usize;
     let texture_count = h.u8()? as usize;
@@ -251,9 +209,9 @@ pub fn decode_model(data: &[u8]) -> Option<ModelData> {
         Some((0xff, 0xff)) => layout(data, false),
         _ => legacy_layout(data, false),
     }?;
-    let mut flags = Stream::at(data, layout.flags);
-    let mut axes = layout.axes.map(|at| Stream::at(data, at));
-    let mut labels_stream = layout.labels.map(|at| Stream::at(data, at));
+    let mut flags = Reader::at(data, layout.flags);
+    let mut axes = layout.axes.map(|at| Reader::at(data, at));
+    let mut labels_stream = layout.labels.map(|at| Reader::at(data, at));
     let mut vertices = Vec::with_capacity(layout.vertices);
     let mut labels = Vec::with_capacity(layout.vertices);
     let mut point = [0i32; 3];
@@ -261,7 +219,7 @@ pub fn decode_model(data: &[u8]) -> Option<ModelData> {
         let flag = flags.u8()?;
         for (axis, (stream, value)) in axes.iter_mut().zip(point.iter_mut()).enumerate() {
             if flag & (1 << axis) != 0 {
-                *value = value.wrapping_add(stream.smart()?);
+                *value = value.wrapping_add(stream.short_smart()?);
             }
         }
         vertices.push(point);
@@ -271,10 +229,10 @@ pub fn decode_model(data: &[u8]) -> Option<ModelData> {
         });
     }
 
-    let mut render = layout.render.map(|at| Stream::at(data, at));
-    let mut alpha = layout.alpha.map(|at| Stream::at(data, at));
-    let mut textures = layout.textures.map(|at| Stream::at(data, at));
-    let mut colors = Stream::at(data, layout.colors);
+    let mut render = layout.render.map(|at| Reader::at(data, at));
+    let mut alpha = layout.alpha.map(|at| Reader::at(data, at));
+    let mut textures = layout.textures.map(|at| Reader::at(data, at));
+    let mut colors = Reader::at(data, layout.colors);
     let mut hidden_faces = Vec::with_capacity(layout.faces);
     for _ in 0..layout.faces {
         let color = colors.u16()? as i16;
@@ -297,28 +255,28 @@ pub fn decode_model(data: &[u8]) -> Option<ModelData> {
         hidden_faces.push(hidden(render_type, face_alpha, texture));
     }
 
-    let mut types = Stream::at(data, layout.types);
-    let mut indices = Stream::at(data, layout.indices);
+    let mut types = Reader::at(data, layout.types);
+    let mut indices = Reader::at(data, layout.indices);
     let mut faces = Vec::with_capacity(layout.faces);
     let (mut a, mut b, mut c, mut last) = (0i32, 0i32, 0i32, 0i32);
     for _ in 0..layout.faces {
         match types.u8()? {
             1 => {
-                a = indices.smart()?.wrapping_add(last);
-                b = indices.smart()?.wrapping_add(a);
-                c = indices.smart()?.wrapping_add(b);
+                a = indices.short_smart()?.wrapping_add(last);
+                b = indices.short_smart()?.wrapping_add(a);
+                c = indices.short_smart()?.wrapping_add(b);
             }
             2 => {
                 b = c;
-                c = indices.smart()?.wrapping_add(last);
+                c = indices.short_smart()?.wrapping_add(last);
             }
             3 => {
                 a = c;
-                c = indices.smart()?.wrapping_add(last);
+                c = indices.short_smart()?.wrapping_add(last);
             }
             4 => {
                 std::mem::swap(&mut a, &mut b);
-                c = indices.smart()?.wrapping_add(last);
+                c = indices.short_smart()?.wrapping_add(last);
             }
             _ => {
                 faces.push([0, 0, 0]);
@@ -334,8 +292,8 @@ pub fn decode_model(data: &[u8]) -> Option<ModelData> {
         .map(|[a, b, c]| Some([vertex(a)?, vertex(b)?, vertex(c)?]))
         .collect::<Option<Vec<_>>>()?;
 
-    let mut kinds = layout.texture_kinds.map(|at| Stream::at(data, at));
-    let mut texture_indices = Stream::at(data, layout.texture_indices);
+    let mut kinds = layout.texture_kinds.map(|at| Reader::at(data, at));
+    let mut texture_indices = Reader::at(data, layout.texture_indices);
     let mut texture_vertices = Vec::new();
     for _ in 0..layout.texture_count {
         let kind = match kinds.as_mut() {
@@ -394,7 +352,7 @@ pub fn merge(models: &[ModelData]) -> ModelData {
 }
 
 pub fn decode_frame_map(data: &[u8]) -> Option<FrameMap> {
-    let mut r = Stream::at(data, 0);
+    let mut r = Reader::new(data);
     let count = r.u8()? as usize;
     let types = (0..count).map(|_| r.u8()).collect::<Option<Vec<_>>>()?;
     let lengths = (0..count).map(|_| r.u8()).collect::<Option<Vec<_>>>()?;
@@ -406,13 +364,13 @@ pub fn decode_frame_map(data: &[u8]) -> Option<FrameMap> {
 }
 
 pub fn frame_map_id(frame: &[u8]) -> Option<u32> {
-    Stream::at(frame, 0).u16().map(u32::from)
+    Reader::new(frame).u16().map(u32::from)
 }
 
 pub fn decode_frame(data: &[u8], map: &FrameMap) -> Option<Frame> {
     let count = *data.get(2)? as usize;
-    let mut flags = Stream::at(data, 3);
-    let mut values = Stream::at(data, 3 + count);
+    let mut flags = Reader::at(data, 3);
+    let mut values = Reader::at(data, 3 + count);
     let mut transforms = Vec::new();
     let mut first_free = 0;
     for transform in 0..count {
@@ -430,13 +388,13 @@ pub fn decode_frame(data: &[u8], map: &FrameMap) -> Option<Frame> {
         let mut delta = [default; 3];
         for (axis, value) in delta.iter_mut().enumerate() {
             if flag & (1 << axis) != 0 {
-                *value = values.smart()?;
+                *value = values.short_smart()?;
             }
         }
         transforms.push((transform, delta));
         first_free = transform + 1;
     }
-    (values.at == data.len()).then_some(Frame { transforms })
+    values.finished().then_some(Frame { transforms })
 }
 
 impl ModelData {
@@ -505,29 +463,15 @@ impl ModelData {
                 let [pitch, yaw, roll] = delta.map(|d| ((d & 0xff) * 8) as usize);
                 for vertex in members {
                     let point = &mut self.vertices[vertex];
-                    let [mut x, mut y, mut z] = [0, 1, 2].map(|a| point[a].wrapping_sub(origin[a]));
-                    if roll != 0 {
-                        let (sin, cos) = TRIG[roll];
-                        let rotated = y.wrapping_mul(sin).wrapping_add(x.wrapping_mul(cos)) >> 16;
-                        y = y.wrapping_mul(cos).wrapping_sub(x.wrapping_mul(sin)) >> 16;
-                        x = rotated;
+                    let mut local = [0, 1, 2].map(|a| point[a].wrapping_sub(origin[a]));
+                    for (angle, [a, b]) in [(roll, [0, 1]), (pitch, [2, 1]), (yaw, [0, 2])] {
+                        if angle != 0 {
+                            let (sin, cos) = TRIG[angle];
+                            let [ra, _, rb] = rotate([local[a], 0, local[b]], sin, cos);
+                            [local[a], local[b]] = [ra, rb];
+                        }
                     }
-                    if pitch != 0 {
-                        let (sin, cos) = TRIG[pitch];
-                        let rotated = y.wrapping_mul(cos).wrapping_sub(z.wrapping_mul(sin)) >> 16;
-                        z = y.wrapping_mul(sin).wrapping_add(z.wrapping_mul(cos)) >> 16;
-                        y = rotated;
-                    }
-                    if yaw != 0 {
-                        let (sin, cos) = TRIG[yaw];
-                        let rotated = z.wrapping_mul(sin).wrapping_add(x.wrapping_mul(cos)) >> 16;
-                        z = z.wrapping_mul(cos).wrapping_sub(x.wrapping_mul(sin)) >> 16;
-                        x = rotated;
-                    }
-                    *point = [x, y, z];
-                    for (value, o) in point.iter_mut().zip(*origin) {
-                        *value = value.wrapping_add(o);
-                    }
+                    *point = [0, 1, 2].map(|a| local[a].wrapping_add(origin[a]));
                 }
             }
             3 => {
