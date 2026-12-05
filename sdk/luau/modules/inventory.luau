@@ -630,6 +630,55 @@ function Inventory.shift_drop_slots(slots: { number }, opts: DropOptions?): bool
 	return true
 end
 
+Inventory.SHIFT_MS = { 60, 140 }
+
+function Inventory.shift_interact_slot(slot: number, option: string): boolean
+	if not Inventory.open() then
+		return false
+	end
+	local boxes = Inventory.boxes()
+	local w = boxes and boxes[slot]
+	if w == nil then
+		return false
+	end
+	local matches = owns(slot)
+	Mouse.move(w)
+	local index = Interact.wait_option(option, matches)
+	if index == nil then
+		return false
+	end
+	if index ~= Minimenu.left_click_index(Minimenu.entries(), true) then
+		return Inventory.interact_slot(slot, option)
+	end
+	local before = Minimenu.clicked()
+	Keyboard.key_down(Keyboard.keys.LSHIFT)
+	local ok, err = pcall(function()
+		pause(nil, Inventory.SHIFT_MS)
+		Biometrics.click("left", 3, 0.03)
+	end)
+	Keyboard.key_up(Keyboard.keys.LSHIFT)
+	if not ok then
+		error(err, 0)
+	end
+	if before == nil then
+		return true
+	end
+	local clicked = Minimenu.wait_click(before)
+	if clicked == nil or not Minimenu.matches(clicked.entry, option, matches) then
+		Log.log("Inventory", `Shift-click on slot {slot} didn't do "{option}"`)
+		return false
+	end
+	return true
+end
+
+function Inventory.shift_interact(items: Item | { Item }, option: string): boolean
+	local slot = Inventory.index_of(items)
+	if slot == nil then
+		return false
+	end
+	return Inventory.shift_interact_slot(slot, option)
+end
+
 function Inventory.shift_drop(items: Item | { Item }, pattern: { number }?): boolean
 	local slots = Inventory.indices_of(items)
 	if slots == nil or #slots == 0 then

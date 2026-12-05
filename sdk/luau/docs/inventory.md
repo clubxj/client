@@ -309,6 +309,38 @@ local Inventory = require("@volcren/inventory")
 Inventory.shift_drop("Raw shrimps")
 ```
 
+## Inventory.shift_interact_slot
+
+Definition:
+```luau
+Inventory.SHIFT_MS = { 60, 140 }
+
+function Inventory.shift_interact_slot(slot: number, option: string): boolean
+```
+Picks `option` on `slot` by Shift-clicking when the account's Shift-click swap for the item makes it that option (`Minimenu.left_click_index` with `alt`), pausing `SHIFT_MS` after pressing Shift; otherwise `interact_slot`. An item without a Shift-click swap always goes through `interact_slot`, since a bare Shift-click may drop it. True once the client did `option`. Shift is always released.
+
+Example:
+```luau
+local Inventory = require("@volcren/inventory")
+
+print(Inventory.shift_interact_slot(0, "Empty"))
+```
+
+## Inventory.shift_interact
+
+Definition:
+```luau
+function Inventory.shift_interact(items: Item | { Item }, option: string): boolean
+```
+`shift_interact_slot` on the first match.
+
+Example:
+```luau
+local Inventory = require("@volcren/inventory")
+
+print(Inventory.shift_interact("Colossal pouch", "Empty"))
+```
+
 ## Inventory.locks_ignored
 
 Definition:

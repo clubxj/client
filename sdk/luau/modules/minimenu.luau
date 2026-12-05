@@ -20,16 +20,16 @@ export type Target = string | (MenuEntry) -> boolean
 Minimenu.MARGIN = 40
 Minimenu.SWAPS_TTL_MS = 1000
 
-local swaps: { Host.EntrySwap } = {}
+local swaps: Host.EntrySwaps = { swaps = {}, alt = {} }
 local swaps_until = 0
 
-function Minimenu.swaps(): { Host.EntrySwap }
+function Minimenu.swaps(alt: boolean?): { Host.EntrySwap }
 	if time() >= swaps_until then
 		local ok, read = pcall(Host.entry_swaps)
-		swaps = if ok and read then read.swaps else {}
+		swaps = if ok and read then read else { swaps = {}, alt = {} }
 		swaps_until = time() + Minimenu.SWAPS_TTL_MS
 	end
-	return swaps
+	return if alt then swaps.alt else swaps.swaps
 end
 
 function Minimenu.reload_swaps()
@@ -40,12 +40,12 @@ local function plain(target: string): string
 	return string.lower((string.gsub(target, "%s*%(level%-?%d+%)$", "")))
 end
 
-function Minimenu.left_click_index(entries: { MenuEntry }?): number?
+function Minimenu.left_click_index(entries: { MenuEntry }?, alt: boolean?): number?
 	if entries == nil or entries[1] == nil then
 		return nil
 	end
 	local target = plain(entries[1].target)
-	for _, swap in ipairs(Minimenu.swaps()) do
+	for _, swap in ipairs(Minimenu.swaps(alt)) do
 		if plain(swap.target) == target then
 			for _, option in ipairs(swap.options) do
 				for i, entry in ipairs(entries) do
@@ -56,7 +56,7 @@ function Minimenu.left_click_index(entries: { MenuEntry }?): number?
 			end
 		end
 	end
-	return 1
+	return if alt then nil else 1
 end
 
 function Minimenu.left_click(): MenuEntry?

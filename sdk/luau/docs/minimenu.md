@@ -96,9 +96,9 @@ print(Minimenu.uptext())
 
 Definition:
 ```luau
-function Minimenu.swaps(): { Host.EntrySwap }
+function Minimenu.swaps(alt: boolean?): { Host.EntrySwap }
 ```
-The account's plain entry swaps from `Host.entry_swaps` (alternate-key swaps are not applied), cached for `SWAPS_TTL_MS`. Empty when they can't be read.
+The account's entry swaps from `Host.entry_swaps`: the plain ones, or with `alt` the ones applied while Shift is held. Both are cached together for `SWAPS_TTL_MS`. Empty when they can't be read.
 
 Example:
 ```luau
@@ -122,9 +122,9 @@ Minimenu.reload_swaps()
 
 Definition:
 ```luau
-function Minimenu.left_click_index(entries: { MenuEntry }?): number?
+function Minimenu.left_click_index(entries: { MenuEntry }?, alt: boolean?): number?
 ```
-Index of the line a left click runs: for the top line's target (a `(level-N)` suffix ignored), the first swapped option the menu offers, else 1. Nil when `entries` is nil or empty.
+Index of the line a left click runs: for the top line's target (a `(level-N)` suffix ignored), the first swapped option the menu offers, else 1. With `alt`, the line a Shift-click runs from the alternate-key swaps, and nil when none applies: Shift-click then depends on the game's shift-drop setting. Nil when `entries` is nil or empty.
 
 Example:
 ```luau
