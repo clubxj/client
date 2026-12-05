@@ -250,12 +250,12 @@ fn lparam(x: i32, y: i32) -> LPARAM {
     LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)
 }
 
-unsafe fn press(raw: (i32, i32), down: u32, held: usize) {
+fn press(raw: (i32, i32), down: u32, held: usize) {
     let window = HWND(hooked_window() as *mut c_void);
     let at = lparam(raw.0, raw.1);
     let synthetic = SYNTHETIC as usize;
-    let _ = PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(synthetic), at);
-    let _ = PostMessageW(Some(window), down, WPARAM(held | synthetic), at);
+    let _ = unsafe { PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(synthetic), at) };
+    let _ = unsafe { PostMessageW(Some(window), down, WPARAM(held | synthetic), at) };
 }
 
 fn step(job: &mut Job, offset: (i32, i32)) -> Outcome {
@@ -297,7 +297,7 @@ fn step(job: &mut Job, offset: (i32, i32)) -> Outcome {
         }
         None => return outcome,
     };
-    let raw = unsafe { memory_manager().get_mouse_position() };
+    let raw = memory_manager().get_mouse_position();
     let mouse = [raw.0 - offset.0, raw.1 - offset.1];
     outcome.mouse = mouse;
     let near = (mouse[0] as f32 - spot[0]).hypot(mouse[1] as f32 - spot[1]) <= job.near();
@@ -307,12 +307,12 @@ fn step(job: &mut Job, offset: (i32, i32)) -> Outcome {
     if let Some(left) = entries.first().filter(|left| job.offers(left)) {
         outcome.entry = *left;
         outcome.status = act_status::LEFT;
-        unsafe { press(raw, WM_LBUTTONDOWN, MK_LBUTTON) };
+        press(raw, WM_LBUTTONDOWN, MK_LBUTTON);
     } else if let Some(entry) = entries.iter().find(|e| job.offers(e)) {
         if job.request.right != 0 {
             outcome.entry = *entry;
             outcome.status = act_status::RIGHT;
-            unsafe { press(raw, WM_RBUTTONDOWN, MK_RBUTTON) };
+            press(raw, WM_RBUTTONDOWN, MK_RBUTTON);
         }
     } else {
         outcome.status = act_status::NO_OPTION;

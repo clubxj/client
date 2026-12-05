@@ -47,13 +47,11 @@ fn log(direction: u8, opcode: u16, length: u32, payload: &[u8]) {
         length,
         payload,
     );
-    unsafe {
-        wake(
-            log.subscribers_for(direction, opcode),
-            packet_wake_event_name,
-            |slot| log.unsubscribe(slot),
-        )
-    };
+    wake(
+        log.subscribers_for(direction, opcode),
+        packet_wake_event_name,
+        |slot| log.unsubscribe(slot),
+    );
 }
 
 type Payload = [u8; PAYLOAD_SIZE + 1];

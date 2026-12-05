@@ -12,9 +12,9 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-unsafe fn class_is(hwnd: HWND, name: &str) -> bool {
+fn class_is(hwnd: HWND, name: &str) -> bool {
     let mut class_name = [0u16; 256];
-    let len = GetClassNameW(hwnd, &mut class_name).max(0) as usize;
+    let len = unsafe { GetClassNameW(hwnd, &mut class_name) }.max(0) as usize;
     name.encode_utf16().eq(class_name[..len].iter().copied())
 }
 

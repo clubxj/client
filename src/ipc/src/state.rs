@@ -1,4 +1,4 @@
-use alloc::{format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::{
     ptr::{addr_of, addr_of_mut, NonNull},
     sync::atomic::{fence, AtomicU32, Ordering},
@@ -827,6 +827,12 @@ pub struct CacheReply {
     pub used: u32,
     pub files: [CacheFile; CACHE_BATCH],
     pub data: [u8; CACHE_DATA_SIZE],
+}
+
+impl CacheReply {
+    pub fn boxed() -> Box<Self> {
+        unsafe { Box::new_zeroed().assume_init() }
+    }
 }
 
 pub fn text(bytes: &[u8]) -> &[u8] {

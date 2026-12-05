@@ -4365,7 +4365,6 @@ dependencies = [
  "image",
  "injector",
  "keyring",
- "libc",
  "minisign",
  "minisign-verify",
  "portable-pty",

@@ -65,14 +65,14 @@ impl<T> SharedLog<T> {
                 return false;
             };
             let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size);
-            if view.Value.is_null() {
+            let Some(view) = NonNull::new(view.Value.cast()) else {
                 let _ = CloseHandle(mapping);
                 println!("[Agent]: Cannot map the {what} log.\r\n");
                 return false;
-            }
-            init(Mapped::attach(NonNull::new_unchecked(view.Value.cast())));
+            };
+            init(Mapped::attach(view));
             self.mapping.store(mapping.0 as isize, Ordering::Release);
-            self.view.store(view.Value.cast(), Ordering::Release);
+            self.view.store(view.as_ptr(), Ordering::Release);
         }
         self.start.get_or_init(Instant::now);
         true
@@ -98,16 +98,16 @@ impl<T> SharedLog<T> {
     }
 }
 
-pub unsafe fn wake(mut mask: u32, event_name: fn(u32, u32) -> String, mut gone: impl FnMut(u32)) {
-    let pid = GetCurrentProcessId();
+pub fn wake(mut mask: u32, event_name: fn(u32, u32) -> String, mut gone: impl FnMut(u32)) {
+    let pid = unsafe { GetCurrentProcessId() };
     while mask != 0 {
         let slot = mask.trailing_zeros();
         mask &= mask - 1;
         let name = wide(&event_name(pid, slot));
-        match OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) {
+        match unsafe { OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) } {
             Ok(event) => {
-                let _ = SetEvent(event);
-                let _ = CloseHandle(event);
+                let _ = unsafe { SetEvent(event) };
+                let _ = unsafe { CloseHandle(event) };
             }
             Err(_) => gone(slot),
         }

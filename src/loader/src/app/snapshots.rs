@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
@@ -6,6 +7,8 @@ use gpui_kit::{Bounds, HeadlessAppContext};
 
 use super::*;
 use crate::ui::theme;
+
+const RENDER_DIR: &str = "SNAPSHOT_RENDER_DIR";
 
 pub(super) type State = (&'static str, fn(&mut LoaderApp));
 
@@ -51,20 +54,6 @@ fn config() -> Config {
     }
 }
 
-fn isolate() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("loader-snapshots-{}", std::process::id()));
-    for dir in ["data", "config", "cache"] {
-        std::fs::create_dir_all(root.join(dir)).unwrap();
-    }
-    unsafe {
-        std::env::set_var("XDG_DATA_HOME", root.join("data"));
-        std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-        std::env::set_var("XDG_CACHE_HOME", root.join("cache"));
-        std::env::set_var("DBUS_SESSION_BUS_ADDRESS", "disabled:");
-    }
-    root
-}
-
 fn window_size() -> gpui_kit::Size<Pixels> {
     let text = std::env::var("SNAPSHOT_SIZE").unwrap_or_else(|_| "900x640".into());
     let (width, height) = text.split_once('x').expect("SNAPSHOT_SIZE is WIDTHxHEIGHT");
@@ -77,10 +66,36 @@ fn window_size() -> gpui_kit::Size<Pixels> {
 #[test]
 #[ignore = "writes a PNG of each page state; SNAPSHOT_DIR, SNAPSHOT_ONLY and SNAPSHOT_SIZE pick where, which and how big"]
 fn pages() {
-    let root = isolate();
-    let dir = std::env::var("SNAPSHOT_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| root.join("png"));
+    let root = std::env::temp_dir().join(format!("loader-snapshots-{}", std::process::id()));
+    for folder in ["data", "config", "cache"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let dir = std::env::var_os("SNAPSHOT_DIR").map_or_else(|| root.join("png"), PathBuf::from);
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "app::snapshots::render",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(RENDER_DIR, dir)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+        .output()
+        .unwrap();
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success());
+}
+
+#[test]
+#[ignore = "run by pages in a process with its own data, config and cache folders"]
+fn render() {
+    let Some(dir) = std::env::var_os(RENDER_DIR).map(PathBuf::from) else {
+        return;
+    };
     std::fs::create_dir_all(&dir).unwrap();
     let only: Option<Vec<String>> = std::env::var("SNAPSHOT_ONLY")
         .ok()

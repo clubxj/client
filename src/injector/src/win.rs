@@ -10,11 +10,8 @@ use std::{
     mem::{self, size_of, transmute},
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
-    ptr::{NonNull, copy_nonoverlapping, null, null_mut, write_bytes},
-    sync::{
-        Arc, LazyLock, Mutex, MutexGuard, OnceLock,
-        atomic::{Ordering, fence},
-    },
+    ptr::{NonNull, null, null_mut},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -63,10 +60,10 @@ use windows_sys::{
 use decode::shapes::Shape;
 use ipc::world_shapes::{self, World};
 use ipc::{
-    HEADER_SIZE, Header, IMAGE_DATA_SIZE, INITIAL_CURSOR_SIZE, Incompatible, Mapped,
-    frame_event_name, image_fits, initial_cursor_name,
+    AGENT_DATA_SIZE, AgentData, Canvas, HEADER_SIZE, Header, IMAGE_DATA_SIZE, INITIAL_CURSOR_SIZE,
+    Incompatible, Mapped, OverlayPaint, frame_event_name, image_fits, initial_cursor_name,
     item_log::{self, item_log_memory_name, item_wake_event_name},
-    overlay_mode, overlay_offset,
+    overlay_mode,
     packets::{self as packet_log, Log, direction, packets_memory_name},
     proxy::{self as proxy_memory, Request as ProxyRequest},
     read::short_string_text,
@@ -297,7 +294,7 @@ pub(crate) fn class_is(hwnd: HWND, name: &str) -> bool {
     from_wide(&class[..len.max(0) as usize]) == name
 }
 
-fn each_jag_window(mut visit: impl FnMut(HWND, u32) -> bool) {
+pub(crate) fn each_jag_window(mut visit: impl FnMut(HWND, u32) -> bool) {
     unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let visit = unsafe { &mut *(lparam as *mut &mut dyn FnMut(HWND, u32) -> bool) };
         if !class_is(hwnd, "JagWindow") {
@@ -592,23 +589,21 @@ fn wait_for_connection(pid: u32, version: &str, timeout: Duration) -> Option<Con
     }
 }
 
-fn header_in(view: &View) -> Result<Header, Incompatible> {
-    let mut header = [0u8; HEADER_SIZE];
-    unsafe { copy_nonoverlapping(view.ptr::<u8>().as_ptr(), header.as_mut_ptr(), HEADER_SIZE) };
-    Header::from_bytes(&header)
-}
-
 fn fresh_header(pid: u32) -> Option<Result<Header, Incompatible>> {
     let mapping = open_mapping(shared_memory_name(pid), FILE_MAP_READ)?;
-    Some(header_in(
-        &View::new(mapping, FILE_MAP_READ, HEADER_SIZE).ok()?,
-    ))
+    let view = View::new(mapping, FILE_MAP_READ, HEADER_SIZE).ok()?;
+    Some(unsafe { Mapped::<Header>::attach(view.ptr()) }.read())
 }
 
 fn read_header(pid: u32) -> Option<Result<Header, Incompatible>> {
     session(pid)
         .ok()
-        .and_then(|session| session.shared(pid, |_| String::new()).ok().map(header_in))
+        .and_then(|session| {
+            session
+                .shared(pid, |_| String::new())
+                .ok()
+                .map(|view| view.data().header().read())
+        })
         .or_else(|| fresh_header(pid))
 }
 
@@ -697,7 +692,7 @@ struct Session {
     slot: OnceLock<Option<Handle>>,
     reply: OnceLock<Option<Handle>>,
     frame: OnceLock<Option<Handle>>,
-    shared: OnceLock<View>,
+    shared: OnceLock<AgentView>,
     world: OnceLock<View>,
     requests: Mutex<HashMap<u32, Arc<Handle>>>,
 }
@@ -707,11 +702,11 @@ impl Session {
         &self,
         pid: u32,
         unmapped: impl FnOnce(io::Error) -> String,
-    ) -> Result<&View, String> {
+    ) -> Result<&AgentView, String> {
         if let Some(view) = self.shared.get() {
             return Ok(view);
         }
-        let view = shared_view(pid, overlay_offset(ipc::OVERLAY_SLOTS), unmapped)?;
+        let view = AgentView::open(pid, unmapped)?;
         Ok(self.shared.get_or_init(|| view))
     }
 
@@ -1383,7 +1378,7 @@ fn cache_request(pid: u32, request: &CacheRequest) -> Result<Box<CacheReply>, St
         ipc::input::CACHE_MESSAGE,
         |shared| shared.write_cache_request(request),
         |shared| {
-            let mut reply: Box<CacheReply> = unsafe { Box::new_zeroed().assume_init() };
+            let mut reply = CacheReply::boxed();
             shared
                 .read_cache_reply_into(&mut reply, 100)
                 .then_some((reply.sequence, reply))
@@ -4105,14 +4100,20 @@ fn current_connection(pid: u32) -> Result<Connection, String> {
     Ok(connection)
 }
 
-fn shared_view(
-    pid: u32,
-    size: usize,
-    unmapped: impl FnOnce(io::Error) -> String,
-) -> Result<View, String> {
-    let mapping = open_mapping(shared_memory_name(pid), FILE_MAP_WRITE)
-        .ok_or_else(|| no_shared_memory(pid))?;
-    View::new(mapping, FILE_MAP_WRITE, size).map_err(unmapped)
+struct AgentView(View);
+
+impl AgentView {
+    fn open(pid: u32, unmapped: impl FnOnce(io::Error) -> String) -> Result<Self, String> {
+        let mapping = open_mapping(shared_memory_name(pid), FILE_MAP_WRITE)
+            .ok_or_else(|| no_shared_memory(pid))?;
+        View::new(mapping, FILE_MAP_WRITE, AGENT_DATA_SIZE)
+            .map(Self)
+            .map_err(unmapped)
+    }
+
+    fn data(&self) -> Mapped<'_, AgentData> {
+        unsafe { Mapped::attach(self.0.ptr()) }
+    }
 }
 
 pub fn screenshot(pid: u32, path: &Path) -> Result<(i32, i32), String> {
@@ -4130,19 +4131,19 @@ pub fn screenshot(pid: u32, path: &Path) -> Result<(i32, i32), String> {
         return Err(format!("Client {pid} hasn't captured a frame yet"));
     }
 
-    let view = shared_view(pid, HEADER_SIZE + size, |_| {
+    let view = AgentView::open(pid, |_| {
         format!("Cannot map the shared memory of client {pid}")
     })?;
-    let base = view.ptr::<u8>().as_ptr();
-    let capture = unsafe { base.add(mem::offset_of!(Header, capture_enabled)) };
-    let was_capturing = unsafe { *capture } != 0;
+    let data = view.data();
+    let was_capturing = data.capturing();
     if !was_capturing {
-        unsafe { capture.write_volatile(1) };
+        data.set_capturing(true);
         sleep(Duration::from_millis(200));
     }
-    let pixels = unsafe { std::slice::from_raw_parts(base.add(HEADER_SIZE), size) }.to_vec();
+    let mut pixels = vec![0; size];
+    data.copy_image(&mut pixels);
     if !was_capturing {
-        unsafe { capture.write_volatile(0) };
+        data.set_capturing(false);
     }
     drop(view);
 
@@ -4164,18 +4165,12 @@ pub fn screenshot(pid: u32, path: &Path) -> Result<(i32, i32), String> {
 
 pub fn set_cursor(pid: u32, cursor: &crate::Cursor) -> Result<(), String> {
     current_connection(pid)?;
-    let view = shared_view(pid, HEADER_SIZE, |_| {
+    AgentView::open(pid, |_| {
         format!("Cannot map the shared memory of client {pid}")
-    })?;
-    let base = view.ptr::<u8>().as_ptr();
-    unsafe {
-        base.add(mem::offset_of!(Header, cursor_color))
-            .copy_from_nonoverlapping(cursor.color.as_ptr(), 3);
-        base.add(mem::offset_of!(Header, cursor_size))
-            .write_volatile(cursor.size);
-        base.add(mem::offset_of!(Header, cursor_style))
-            .write_volatile(cursor.style.value());
-    }
+    })?
+    .data()
+    .header()
+    .set_cursor(cursor.style.value(), cursor.color, cursor.size);
     Ok(())
 }
 
@@ -4247,37 +4242,29 @@ pub fn draw_batch(pid: u32, overlays: &[Overlay]) -> Result<(), String> {
         overlay_mode::ON_SERIAL
     };
     let clears = matches!(overlays.first(), Some(Overlay::Clear));
-    with_overlay(
-        pid,
-        mode,
-        !clears,
-        None,
-        |overlay_ptr, width, height| unsafe {
-            for overlay in overlays {
-                match *overlay {
-                    Overlay::Clear => {
-                        write_bytes(overlay_ptr, 0, width as usize * height as usize * 4)
-                    }
-                    Overlay::Rect {
-                        x1,
-                        y1,
-                        x2,
-                        y2,
-                        color,
-                        layer,
-                    } => draw_rect(overlay_ptr, width, height, [x1, y1, x2, y2], color, layer),
-                    Overlay::Line {
-                        x1,
-                        y1,
-                        x2,
-                        y2,
-                        color,
-                        layer,
-                    } => draw_line(overlay_ptr, width, height, [x1, y1, x2, y2], color, layer),
-                }
+    with_overlay(pid, mode, !clears, None, |canvas| {
+        for overlay in overlays {
+            match *overlay {
+                Overlay::Clear => canvas.clear(),
+                Overlay::Rect {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    color,
+                    layer,
+                } => draw_rect(canvas, [x1, y1, x2, y2], color, layer),
+                Overlay::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    color,
+                    layer,
+                } => draw_line(canvas, [x1, y1, x2, y2], color, layer),
             }
-        },
-    )
+        }
+    })
 }
 
 pub(crate) fn paint_overlay(
@@ -4285,31 +4272,20 @@ pub(crate) fn paint_overlay(
     layer: Layer,
     paint: impl FnOnce([i32; 2], &mut dyn FnMut(i32, i32, Rgba)),
 ) -> Result<(), String> {
-    with_overlay(
-        pid,
-        overlay_mode::ON_SERIAL,
-        true,
-        None,
-        |buf, width, height| {
-            paint([width, height], &mut |x, y, color| unsafe {
-                put_layer_pixel(buf, width, height, x, y, color, layer)
-            })
-        },
-    )
+    with_overlay(pid, overlay_mode::ON_SERIAL, true, None, |canvas| {
+        let size = [canvas.width(), canvas.height()];
+        paint(size, &mut |x, y, color| {
+            put_layer_pixel(canvas, x, y, color, layer)
+        })
+    })
 }
 
 pub fn draw_lines(pid: u32, lines: &[[i32; 4]], color: Rgba, layer: Layer) -> Result<(), String> {
-    with_overlay(
-        pid,
-        overlay_mode::ON_SERIAL,
-        true,
-        None,
-        |overlay_ptr, width, height| {
-            for &[x1, y1, x2, y2] in lines {
-                unsafe { draw_line(overlay_ptr, width, height, [x1, y1, x2, y2], color, layer) };
-            }
-        },
-    )
+    with_overlay(pid, overlay_mode::ON_SERIAL, true, None, |canvas| {
+        for &line in lines {
+            draw_line(canvas, line, color, layer);
+        }
+    })
 }
 
 const TILE_SIZE: i32 = 128;
@@ -5341,7 +5317,7 @@ pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
         overlay_mode::ON_SERIAL,
         false,
         Some(hasher.finish()),
-        |buf, width, height| unsafe {
+        |canvas| {
             for rect in &plan.rects {
                 let (left, top, right, bottom) =
                     (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
@@ -5351,17 +5327,15 @@ pub fn scene_tiles(pid: u32, layers: &[&str]) -> Result<(), String> {
                     [right, bottom, left, bottom],
                     [left, bottom, left, top],
                 ] {
-                    draw_stroke(buf, width, height, line, rect.color, Layer::Ui);
+                    draw_stroke(canvas, line, rect.color, Layer::Ui);
                 }
             }
             for &backdrop in &plan.backdrops {
-                fill_rect(buf, width, height, backdrop, TEXT_BACKGROUND, Layer::Ui);
+                fill_rect(canvas, backdrop, TEXT_BACKGROUND, Layer::Ui);
             }
             for text in &plan.texts {
                 draw_text(
-                    buf,
-                    width,
-                    height,
+                    canvas,
                     &font,
                     &text.text,
                     [text.x, text.y],
@@ -5391,65 +5365,38 @@ fn collision_at((x1, y1, _, flags): &SceneCollision, x: i32, y: i32) -> u32 {
         .unwrap_or(0)
 }
 
-unsafe fn draw_text(
-    buf: *mut u8,
-    width: i32,
-    height: i32,
+fn draw_text(
+    canvas: &mut Canvas<'_>,
     font: &crate::font::Font,
     text: &str,
     [left, top]: [i32; 2],
     (color, layer): (Rgba, Layer),
 ) {
-    font.plot(text, left + 1, top + 1, LABEL_SCALE, |x, y| unsafe {
-        put_layer_pixel(buf, width, height, x, y, LABEL_SHADOW, layer)
+    font.plot(text, left + 1, top + 1, LABEL_SCALE, |x, y| {
+        put_layer_pixel(canvas, x, y, LABEL_SHADOW, layer)
     });
-    font.plot(text, left, top, LABEL_SCALE, |x, y| unsafe {
-        put_layer_pixel(buf, width, height, x, y, color, layer)
+    font.plot(text, left, top, LABEL_SCALE, |x, y| {
+        put_layer_pixel(canvas, x, y, color, layer)
     });
 }
 
-unsafe fn fill_rect(
-    buf: *mut u8,
-    width: i32,
-    height: i32,
+fn fill_rect(
+    canvas: &mut Canvas<'_>,
     [left, top, rect_width, rect_height]: [i32; 4],
     color: Rgba,
     layer: Layer,
 ) {
-    for y in top.max(0)..(top + rect_height).min(height) {
-        for x in left.max(0)..(left + rect_width).min(width) {
-            unsafe { put_layer_pixel(buf, width, height, x, y, color, layer) };
+    for y in top.max(0)..(top + rect_height).min(canvas.height()) {
+        for x in left.max(0)..(left + rect_width).min(canvas.width()) {
+            put_layer_pixel(canvas, x, y, color, layer);
         }
     }
 }
 
-unsafe fn draw_stroke(
-    buf: *mut u8,
-    width: i32,
-    height: i32,
-    [x1, y1, x2, y2]: [i32; 4],
-    color: Rgba,
-    layer: Layer,
-) {
+fn draw_stroke(canvas: &mut Canvas<'_>, [x1, y1, x2, y2]: [i32; 4], color: Rgba, layer: Layer) {
     for shift in 0..STROKE_WIDTH {
-        unsafe {
-            draw_line(
-                buf,
-                width,
-                height,
-                [x1 + shift, y1, x2 + shift, y2],
-                color,
-                layer,
-            );
-            draw_line(
-                buf,
-                width,
-                height,
-                [x1, y1 + shift, x2, y2 + shift],
-                color,
-                layer,
-            );
-        }
+        draw_line(canvas, [x1 + shift, y1, x2 + shift, y2], color, layer);
+        draw_line(canvas, [x1, y1 + shift, x2, y2 + shift], color, layer);
     }
 }
 
@@ -5458,14 +5405,13 @@ fn with_overlay(
     mode: u8,
     keep: bool,
     hash: Option<u64>,
-    paint: impl FnOnce(*mut u8, i32, i32),
+    paint: impl FnOnce(&mut Canvas<'_>),
 ) -> Result<(), String> {
     let connection = current_connection(pid)?;
-    let (width, height) = (connection.width, connection.height);
-    if !image_fits(width, height) {
+    let size = [connection.width, connection.height];
+    if !image_fits(size[0], size[1]) {
         return Err(format!("Client {pid} hasn't rendered a frame yet"));
     }
-    let bytes = width as usize * height as usize * 4;
 
     let unmapped = |e| format!("Cannot map agent's shared memory in client {pid}: {e}");
     let session = session(pid).ok();
@@ -5473,112 +5419,37 @@ fn with_overlay(
     let view = match session.as_deref() {
         Some(session) => session.shared(pid, unmapped)?,
         None => {
-            owned = shared_view(pid, overlay_offset(ipc::OVERLAY_SLOTS), unmapped)?;
+            owned = AgentView::open(pid, unmapped)?;
             &owned
         }
     };
-    let base = view.ptr::<u8>().as_ptr();
-    unsafe {
-        let serial_at = base.add(mem::offset_of!(Header, overlay_serial)) as *mut u32;
-        let hash_at = base.add(mem::offset_of!(Header, overlay_hash)) as *mut u64;
-        let mode_at = base.add(mem::offset_of!(Header, overlay_mode));
-        let writer_at = base.add(mem::offset_of!(Header, overlay_writer)) as *mut u32;
-        let current = *mode_at;
-        let own = writer_at.read_unaligned() == std::process::id();
-
-        let hash = hash.map(|h| (h ^ (width as u64) << 32 ^ height as u64) | 1);
-        if own && hash.is_some_and(|h| hash_at.read_unaligned() == h) && current == mode {
-            return Ok(());
-        }
-
-        let sizes_at = base.add(mem::offset_of!(Header, overlay_sizes)) as *mut [i32; 2];
-        let serial = serial_at.read_unaligned();
-        let shown_slot = serial as usize & 1;
-        let back_slot = shown_slot ^ 1;
-        let shown = base.add(overlay_offset(shown_slot));
-        let back = base.add(overlay_offset(back_slot));
-        if keep && own {
-            keep_overlay(
-                shown,
-                sizes_at.add(shown_slot).read_unaligned(),
-                back,
-                width,
-                height,
-            );
-        } else {
-            write_bytes(back, 0, bytes);
-        }
-        paint(back, width, height);
-        sizes_at.add(back_slot).write_unaligned([width, height]);
-        fence(Ordering::Release);
-        hash_at.write_unaligned(hash.unwrap_or(0));
-        writer_at.write_unaligned(std::process::id());
-        serial_at.write_unaligned(serial.wrapping_add(1));
-        *mode_at = mode;
-    }
+    view.data().paint_overlay(
+        OverlayPaint {
+            writer: std::process::id(),
+            size,
+            mode,
+            keep,
+            hash,
+        },
+        paint,
+    );
     Ok(())
 }
 
-unsafe fn keep_overlay(
-    shown: *const u8,
-    [shown_width, shown_height]: [i32; 2],
-    back: *mut u8,
-    width: i32,
-    height: i32,
-) {
-    let bytes = width as usize * height as usize * 4;
-    if [shown_width, shown_height] == [width, height] {
-        unsafe { copy_nonoverlapping(shown, back, bytes) };
-        return;
-    }
-    unsafe { write_bytes(back, 0, bytes) };
-    if !image_fits(shown_width, shown_height) {
-        return;
-    }
-    let row = shown_width.min(width) as usize * 4;
-    for y in 0..shown_height.min(height) as usize {
-        unsafe {
-            copy_nonoverlapping(
-                shown.add(y * shown_width as usize * 4),
-                back.add(y * width as usize * 4),
-                row,
-            );
-        }
-    }
-}
-
-unsafe fn draw_rect(
-    buf: *mut u8,
-    width: i32,
-    height: i32,
-    [x1, y1, x2, y2]: [i32; 4],
-    color: Rgba,
-    layer: Layer,
-) {
+fn draw_rect(canvas: &mut Canvas<'_>, [x1, y1, x2, y2]: [i32; 4], color: Rgba, layer: Layer) {
     let (left, right) = (x1.min(x2), x1.max(x2));
     let (top, bottom) = (y1.min(y2), y1.max(y2));
-    for x in left.max(0)..=right.min(width - 1) {
-        unsafe {
-            put_layer_pixel(buf, width, height, x, top, color, layer);
-            put_layer_pixel(buf, width, height, x, bottom, color, layer);
-        }
+    for x in left.max(0)..=right.min(canvas.width() - 1) {
+        put_layer_pixel(canvas, x, top, color, layer);
+        put_layer_pixel(canvas, x, bottom, color, layer);
     }
-    for y in top.max(0)..=bottom.min(height - 1) {
-        unsafe {
-            put_layer_pixel(buf, width, height, left, y, color, layer);
-            put_layer_pixel(buf, width, height, right, y, color, layer);
-        }
+    for y in top.max(0)..=bottom.min(canvas.height() - 1) {
+        put_layer_pixel(canvas, left, y, color, layer);
+        put_layer_pixel(canvas, right, y, color, layer);
     }
 }
 
-unsafe fn draw_line(
-    buf: *mut u8,
-    width: i32,
-    height: i32,
-    [x1, y1, x2, y2]: [i32; 4],
-    color: Rgba,
-    layer: Layer,
-) {
+fn draw_line(canvas: &mut Canvas<'_>, [x1, y1, x2, y2]: [i32; 4], color: Rgba, layer: Layer) {
     let (dx, dy) = (
         (i64::from(x2) - i64::from(x1)).abs(),
         -(i64::from(y2) - i64::from(y1)).abs(),
@@ -5586,7 +5457,7 @@ unsafe fn draw_line(
     let (sx, sy) = (if x1 < x2 { 1 } else { -1 }, if y1 < y2 { 1 } else { -1 });
     let (mut x, mut y, mut err) = (x1, y1, dx + dy);
     for _ in 0..=dx.max(-dy).min(1 << 15) {
-        unsafe { put_layer_pixel(buf, width, height, x, y, color, layer) };
+        put_layer_pixel(canvas, x, y, color, layer);
         if x == x2 && y == y2 {
             break;
         }
@@ -5602,27 +5473,9 @@ unsafe fn draw_line(
     }
 }
 
-unsafe fn put_layer_pixel(
-    buf: *mut u8,
-    width: i32,
-    height: i32,
-    x: i32,
-    y: i32,
-    color: Rgba,
-    layer: Layer,
-) {
+fn put_layer_pixel(canvas: &mut Canvas<'_>, x: i32, y: i32, color: Rgba, layer: Layer) {
     let color = layer.tag(color);
-    if x < 0 || y < 0 || x >= width || y >= height {
-        return;
-    }
-    let offset = (y as usize * width as usize + x as usize) * 4;
-    unsafe {
-        let pixel = buf.add(offset);
-        *pixel = color.b;
-        *pixel.add(1) = color.g;
-        *pixel.add(2) = color.r;
-        *pixel.add(3) = color.a;
-    }
+    canvas.put(x, y, [color.b, color.g, color.r, color.a]);
 }
 
 pub fn script_runs(pid: u32, since: u64, limit: usize) -> Result<crate::ScriptPage, String> {

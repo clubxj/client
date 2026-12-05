@@ -28,7 +28,6 @@ minisign-verify = "0.3.0"
 
 [target.'cfg(unix)'.dependencies]
 flate2 = "1.1.10"
-libc = "0.2"
 tar = "0.4.46"
 
 [target."cfg(windows)".dependencies]

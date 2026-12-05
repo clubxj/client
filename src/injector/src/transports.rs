@@ -646,7 +646,10 @@ mod tests {
         let (rows, _) = parse_file("transports", text).unwrap();
         assert!(is_gate(&rows[0]) && is_guard(&rows[0]) && !is_link(&rows[0]));
         assert_eq!(gated_kind(&rows[0]), LINK_GATED_KIND);
-        assert!(!is_gate(&rows[1]) && !is_link(&rows[1]), "a guard that asks for nothing is plain ground");
+        assert!(
+            !is_gate(&rows[1]) && !is_link(&rows[1]),
+            "a guard that asks for nothing is plain ground"
+        );
         assert!(!is_guard(&rows[2]) && is_link(&rows[2]));
     }
 

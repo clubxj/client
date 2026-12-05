@@ -141,26 +141,28 @@ enum Ready {
     Write,
 }
 
-unsafe fn open_mapping(pid: u32) -> Option<Mapping> {
+fn open_mapping(pid: u32) -> Option<Mapping> {
     let name = CString::new(memory_name(pid)).ok()?;
-    let handle = CreateFileMappingA(
-        INVALID_HANDLE_VALUE,
-        None,
-        PAGE_READWRITE,
-        0,
-        MEMORY_SIZE as u32,
-        PCSTR(name.as_ptr().cast()),
-    )
+    let handle = unsafe {
+        CreateFileMappingA(
+            INVALID_HANDLE_VALUE,
+            None,
+            PAGE_READWRITE,
+            0,
+            MEMORY_SIZE as u32,
+            PCSTR(name.as_ptr().cast()),
+        )
+    }
     .ok()?;
-    let view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, MEMORY_SIZE);
+    let view = unsafe { MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, MEMORY_SIZE) };
     let Some(ptr) = NonNull::new(view.Value.cast::<u8>()) else {
-        let _ = CloseHandle(handle);
+        let _ = unsafe { CloseHandle(handle) };
         return None;
     };
     Some(Mapping {
         handle: handle.0 as isize,
         view: ptr.as_ptr() as usize,
-        shared: Shared::attach(ptr),
+        shared: unsafe { Shared::attach(ptr) },
     })
 }
 
@@ -188,11 +190,11 @@ fn fail(code: i32) -> i32 {
         error::DATAGRAM | error::UNREADABLE => WSAEACCES,
         _ => WSAECONNREFUSED,
     };
-    unsafe { refuse(winsock) }
+    refuse(winsock)
 }
 
-unsafe fn refuse(code: WSA_ERROR) -> i32 {
-    WSASetLastError(code.0);
+fn refuse(code: WSA_ERROR) -> i32 {
+    unsafe { WSASetLastError(code.0) };
     SOCKET_ERROR
 }
 
@@ -286,20 +288,22 @@ unsafe fn original(s: SOCKET, name: *const SOCKADDR, len: i32) -> i32 {
     }
 }
 
-unsafe fn socket_option(s: SOCKET, option: i32) -> Option<i32> {
+fn socket_option(s: SOCKET, option: i32) -> Option<i32> {
     let mut value = 0i32;
     let mut len = size_of::<i32>() as i32;
-    let ok = getsockopt(
-        s,
-        SOL_SOCKET,
-        option,
-        PSTR((&mut value as *mut i32).cast()),
-        &mut len,
-    ) == 0;
+    let ok = unsafe {
+        getsockopt(
+            s,
+            SOL_SOCKET,
+            option,
+            PSTR((&mut value as *mut i32).cast()),
+            &mut len,
+        )
+    } == 0;
     ok.then_some(value)
 }
 
-unsafe fn wait(s: SOCKET, ready: Ready, deadline: Instant) -> Result<(), i32> {
+fn wait(s: SOCKET, ready: Ready, deadline: Instant) -> Result<(), i32> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err(error::TIMEOUT);
@@ -318,7 +322,7 @@ unsafe fn wait(s: SOCKET, ready: Ready, deadline: Instant) -> Result<(), i32> {
         Ready::Read => (Some(&mut wanted as *mut FD_SET), None),
         Ready::Write => (None, Some(&mut wanted as *mut FD_SET)),
     };
-    match select(0, read, write, Some(&mut failed), Some(&timeout)) {
+    match unsafe { select(0, read, write, Some(&mut failed), Some(&timeout)) } {
         0 => Err(error::TIMEOUT),
         n if n < 0 => Err(error::CONNECT),
         _ if failed.fd_count > 0 => Err(error::CONNECT),
@@ -326,12 +330,12 @@ unsafe fn wait(s: SOCKET, ready: Ready, deadline: Instant) -> Result<(), i32> {
     }
 }
 
-unsafe fn send_all(s: SOCKET, mut bytes: &[u8], deadline: Instant) -> Result<(), i32> {
+fn send_all(s: SOCKET, mut bytes: &[u8], deadline: Instant) -> Result<(), i32> {
     while !bytes.is_empty() {
-        let sent = send(s, bytes, SEND_RECV_FLAGS(0));
+        let sent = unsafe { send(s, bytes, SEND_RECV_FLAGS(0)) };
         if sent > 0 {
             bytes = &bytes[sent as usize..];
-        } else if sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK {
+        } else if sent == SOCKET_ERROR && unsafe { WSAGetLastError() } == WSAEWOULDBLOCK {
             wait(s, Ready::Write, deadline)?;
         } else {
             return Err(error::CONNECT);
@@ -340,28 +344,28 @@ unsafe fn send_all(s: SOCKET, mut bytes: &[u8], deadline: Instant) -> Result<(),
     Ok(())
 }
 
-unsafe fn recv_exact(s: SOCKET, buffer: &mut [u8], deadline: Instant) -> Result<(), i32> {
+fn recv_exact(s: SOCKET, buffer: &mut [u8], deadline: Instant) -> Result<(), i32> {
     let mut filled = 0;
     while filled < buffer.len() {
         wait(s, Ready::Read, deadline)?;
-        let got = recv(s, &mut buffer[filled..], SEND_RECV_FLAGS(0));
+        let got = unsafe { recv(s, &mut buffer[filled..], SEND_RECV_FLAGS(0)) };
         if got > 0 {
             filled += got as usize;
         } else if got == 0 {
             return Err(error::REPLY);
-        } else if WSAGetLastError() != WSAEWOULDBLOCK {
+        } else if unsafe { WSAGetLastError() } != WSAEWOULDBLOCK {
             return Err(error::CONNECT);
         }
     }
     Ok(())
 }
 
-unsafe fn connect_to_proxy(s: SOCKET, proxy: &SocketAddr, deadline: Instant) -> Result<(), i32> {
+fn connect_to_proxy(s: SOCKET, proxy: &SocketAddr, deadline: Instant) -> Result<(), i32> {
     let (address, len) = write_sockaddr(proxy);
-    if original(s, address.as_ptr().cast(), len) == 0 {
+    if unsafe { original(s, address.as_ptr().cast(), len) } == 0 {
         return Ok(());
     }
-    if WSAGetLastError() != WSAEWOULDBLOCK {
+    if unsafe { WSAGetLastError() } != WSAEWOULDBLOCK {
         return Err(error::CONNECT);
     }
     wait(s, Ready::Write, deadline)?;
@@ -371,7 +375,7 @@ unsafe fn connect_to_proxy(s: SOCKET, proxy: &SocketAddr, deadline: Instant) -> 
     }
 }
 
-unsafe fn handshake(
+fn handshake(
     s: SOCKET,
     target: &SocketAddr,
     request: &Request,
@@ -398,7 +402,7 @@ unsafe fn handshake(
     recv_exact(s, &mut rest, deadline)
 }
 
-unsafe fn through_proxy(
+fn through_proxy(
     s: SOCKET,
     target: &SocketAddr,
     sequence: u32,
@@ -645,34 +649,36 @@ unsafe fn install<T: Function>(
     }
 }
 
-unsafe fn peer_of(handle: usize) -> Result<SocketAddr, WSA_ERROR> {
+fn peer_of(handle: usize) -> Result<SocketAddr, WSA_ERROR> {
     let mut address = [0u8; SOCKADDR_IN6_LEN as usize];
     let mut len = SOCKADDR_IN6_LEN;
-    if getpeername(SOCKET(handle), address.as_mut_ptr().cast(), &mut len) != 0 {
-        return Err(WSAGetLastError());
+    if unsafe { getpeername(SOCKET(handle), address.as_mut_ptr().cast(), &mut len) } != 0 {
+        return Err(unsafe { WSAGetLastError() });
     }
-    read_sockaddr(address.as_ptr().cast(), len).ok_or(WSAENOTCONN)
+    unsafe { read_sockaddr(address.as_ptr().cast(), len) }.ok_or(WSAENOTCONN)
 }
 
-unsafe fn own_handles() -> Vec<usize> {
-    let Some(query) = GetModuleHandleA(s!("ntdll.dll"))
+fn own_handles() -> Vec<usize> {
+    let Some(query) = unsafe { GetModuleHandleA(s!("ntdll.dll")) }
         .ok()
-        .and_then(|ntdll| GetProcAddress(ntdll, s!("NtQuerySystemInformation")))
+        .and_then(|ntdll| unsafe { GetProcAddress(ntdll, s!("NtQuerySystemInformation")) })
     else {
         return Vec::new();
     };
-    let query: QuerySystemInformation = std::mem::transmute(query);
-    let pid = GetCurrentProcessId() as usize;
+    let query: QuerySystemInformation = unsafe { std::mem::transmute(query) };
+    let pid = unsafe { GetCurrentProcessId() } as usize;
     let mut size = 1usize << 20;
     loop {
         let mut buffer = vec![0u64; size / 8];
         let mut needed = 0u32;
-        let status = query(
-            SYSTEM_EXTENDED_HANDLE_INFORMATION,
-            buffer.as_mut_ptr().cast(),
-            (buffer.len() * 8) as u32,
-            &mut needed,
-        );
+        let status = unsafe {
+            query(
+                SYSTEM_EXTENDED_HANDLE_INFORMATION,
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * 8) as u32,
+                &mut needed,
+            )
+        };
         if status == STATUS_INFO_LENGTH_MISMATCH && size < HANDLE_TABLE_LIMIT {
             size = (needed as usize + (1 << 16)).max(size * 2);
             continue;
@@ -683,8 +689,9 @@ unsafe fn own_handles() -> Vec<usize> {
         }
         let room = (buffer.len() * 8 - 16) / size_of::<HandleEntry>();
         let count = (buffer[0] as usize).min(room);
-        let entries =
-            std::slice::from_raw_parts(buffer.as_ptr().add(2).cast::<HandleEntry>(), count);
+        let entries = unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().add(2).cast::<HandleEntry>(), count)
+        };
         return entries
             .iter()
             .filter(|entry| entry.process == pid)
@@ -693,20 +700,22 @@ unsafe fn own_handles() -> Vec<usize> {
     }
 }
 
-unsafe fn already_shut(handle: usize) -> bool {
-    send(SOCKET(handle), &[], SEND_RECV_FLAGS(0)) == SOCKET_ERROR
-        && WSAGetLastError() == WSAESHUTDOWN
+fn already_shut(handle: usize) -> bool {
+    unsafe {
+        send(SOCKET(handle), &[], SEND_RECV_FLAGS(0)) == SOCKET_ERROR
+            && WSAGetLastError() == WSAESHUTDOWN
+    }
 }
 
-unsafe fn shut(handle: usize) -> u32 {
+fn shut(handle: usize) -> u32 {
     if already_shut(handle) {
         return 0;
     }
-    let _ = shutdown(SOCKET(handle), SD_BOTH);
+    let _ = unsafe { shutdown(SOCKET(handle), SD_BOTH) };
     1
 }
 
-unsafe fn wait_for_pending(mut waiting: Vec<usize>, drops: &dyn Fn(SocketAddr) -> bool) -> u32 {
+fn wait_for_pending(mut waiting: Vec<usize>, drops: &dyn Fn(SocketAddr) -> bool) -> u32 {
     let deadline = Instant::now() + PENDING_WAIT;
     let mut dropped = 0;
     while !waiting.is_empty() {
@@ -726,14 +735,16 @@ unsafe fn wait_for_pending(mut waiting: Vec<usize>, drops: &dyn Fn(SocketAddr) -
             tv_sec: left.as_secs() as i32,
             tv_usec: left.subsec_micros() as i32,
         };
-        if select(
-            0,
-            None,
-            Some(&mut writable),
-            Some(&mut failed),
-            Some(&timeout),
-        ) <= 0
-        {
+        let ready = unsafe {
+            select(
+                0,
+                None,
+                Some(&mut writable),
+                Some(&mut failed),
+                Some(&timeout),
+            )
+        };
+        if ready <= 0 {
             break;
         }
         let done: Vec<usize> = writable.fd_array[..writable.fd_count as usize]
@@ -751,7 +762,7 @@ unsafe fn wait_for_pending(mut waiting: Vec<usize>, drops: &dyn Fn(SocketAddr) -
     dropped
 }
 
-unsafe fn sweep(keep: Option<&[SocketAddr]>) -> u32 {
+fn sweep(keep: Option<&[SocketAddr]>) -> u32 {
     let outside = |peer: SocketAddr| {
         keep.is_some_and(|keep| !is_loopback(peer.ip()) && !keep.contains(&peer))
     };
@@ -795,7 +806,7 @@ fn adopt(sequence: u32, setting: Setting, hooked: bool) {
         ),
         Setting::Unreadable => (state::UNREADABLE, Some(Vec::new())),
     };
-    let dropped = unsafe { sweep(keep.as_deref()) };
+    let dropped = sweep(keep.as_deref());
     if dropped > 0 {
         println!("[Agent]: Proxy: shut down {dropped} connections that didn't go through it.\r\n");
     }
@@ -820,44 +831,48 @@ fn watch(hooked: bool) {
     }
 }
 
-pub unsafe fn start(pid: u32) {
+pub fn start(pid: u32) {
     match open_mapping(pid) {
         Some(mapping) => drop(MAPPING.set(mapping)),
         None => println!(
             "[Agent]: Proxy: couldn't open the proxy setting, so every outside connection is blocked.\r\n"
         ),
     }
-    let hooked = install(
-        s!("ws2_32.dll"),
-        s!("connect"),
-        hooked_connect as Connect,
-        &CONNECT,
-    );
+    let hooked = unsafe {
+        install(
+            s!("ws2_32.dll"),
+            s!("connect"),
+            hooked_connect as Connect,
+            &CONNECT,
+        )
+    };
     let iphlpapi = s!("iphlpapi.dll");
-    install(
-        iphlpapi,
-        s!("IcmpSendEcho"),
-        hooked_icmp_send_echo as IcmpSendEcho,
-        &ICMP_SEND_ECHO,
-    );
-    install(
-        iphlpapi,
-        s!("IcmpSendEcho2"),
-        hooked_icmp_send_echo2 as IcmpSendEcho2,
-        &ICMP_SEND_ECHO2,
-    );
-    install(
-        iphlpapi,
-        s!("IcmpSendEcho2Ex"),
-        hooked_icmp_send_echo2_ex as IcmpSendEcho2Ex,
-        &ICMP_SEND_ECHO2_EX,
-    );
-    install(
-        iphlpapi,
-        s!("Icmp6SendEcho2"),
-        hooked_icmp6_send_echo2 as Icmp6SendEcho2,
-        &ICMP6_SEND_ECHO2,
-    );
+    unsafe {
+        install(
+            iphlpapi,
+            s!("IcmpSendEcho"),
+            hooked_icmp_send_echo as IcmpSendEcho,
+            &ICMP_SEND_ECHO,
+        );
+        install(
+            iphlpapi,
+            s!("IcmpSendEcho2"),
+            hooked_icmp_send_echo2 as IcmpSendEcho2,
+            &ICMP_SEND_ECHO2,
+        );
+        install(
+            iphlpapi,
+            s!("IcmpSendEcho2Ex"),
+            hooked_icmp_send_echo2_ex as IcmpSendEcho2Ex,
+            &ICMP_SEND_ECHO2_EX,
+        );
+        install(
+            iphlpapi,
+            s!("Icmp6SendEcho2"),
+            hooked_icmp6_send_echo2 as Icmp6SendEcho2,
+            &ICMP6_SEND_ECHO2,
+        );
+    }
     STOPPED.store(false, Ordering::SeqCst);
     match std::thread::Builder::new()
         .name("proxy".into())

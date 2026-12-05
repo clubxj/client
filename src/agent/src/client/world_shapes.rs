@@ -66,13 +66,13 @@ pub fn create(pid: u32) {
             return;
         };
         let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, world_shapes::SIZE);
-        if view.Value.is_null() {
+        let Some(world) = NonNull::new(view.Value.cast()) else {
             println!("[Agent]: Cannot map the world shapes; world drawings are off.\r\n");
             let _ = CloseHandle(mapping);
             return;
-        }
+        };
         *state = Some(State {
-            world: Mapped::attach(NonNull::new_unchecked(view.Value.cast())),
+            world: Mapped::attach(world),
             view: view.Value,
             mapping: mapping.0 as isize,
             channels: Default::default(),

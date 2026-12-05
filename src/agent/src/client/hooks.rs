@@ -71,25 +71,27 @@ use ipc::state::{
     LoginLayout, MinimapLayout, PathLayout, PlayerLayout, ProjectileLayout, ProjectionLayout,
     SceneLoaderLayout, SkillsLayout, SpotAnimLayout, WorldLayout, WorldSelectLayout,
 };
-use ipc::{cursor_style, image_fits, overlay_mode};
+use ipc::{cursor_style, image_fits, overlay_mode, IMAGE_DATA_SIZE};
 
 const MODIFIER_KEYS: [u8; 3] = [0x10, 0x11, 0x12];
 static KEYBOARD_MODIFIERS: Mutex<[bool; 3]> = Mutex::new([false; 3]);
 static LAST_CHAR: AtomicU8 = AtomicU8::new(0);
 static OVERLAY_OWNER: Mutex<super::writer::Owner> = Mutex::new(super::writer::Owner::new());
 
-unsafe fn open_client_console() {
-    let hwnd = GetConsoleWindow();
-    if !hwnd.0.is_null() {
-        if IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-            return;
-        }
+fn open_client_console() {
+    unsafe {
+        let hwnd = GetConsoleWindow();
+        if !hwnd.0.is_null() {
+            if IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                return;
+            }
 
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-    }
-    if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
-        let _ = AllocConsole();
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        }
+        if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
+            let _ = AllocConsole();
+        }
     }
 }
 
@@ -119,32 +121,28 @@ fn modifier_lparam(key: u8, down: bool) -> LPARAM {
     LPARAM(lparam as isize)
 }
 
-unsafe fn toggle_modifiers(hwnd: HWND, wparam: WPARAM) {
+fn toggle_modifiers(hwnd: HWND, wparam: WPARAM) {
     let mut held = KEYBOARD_MODIFIERS.lock().unwrap();
     for (bit, (&key, held)) in MODIFIER_KEYS.iter().zip(held.iter_mut()).enumerate() {
         if wparam.0 & (1 << bit) != 0 {
             let msg = if *held { WM_KEYUP } else { WM_KEYDOWN };
-            let _ = call_original(
-                hwnd,
-                msg,
-                WPARAM(key as usize),
-                modifier_lparam(key, !*held),
-            );
+            let lparam = modifier_lparam(key, !*held);
+            let _ = unsafe { call_original(hwnd, msg, WPARAM(key as usize), lparam) };
             *held = !*held;
         }
     }
 }
 
-unsafe fn modified_char(vkey: u8, held: [bool; 3]) -> WPARAM {
-    let scancode = MapVirtualKeyW(vkey as u32, MAPVK_VK_TO_VSC);
+fn modified_char(vkey: u8, held: [bool; 3]) -> WPARAM {
+    let scancode = unsafe { MapVirtualKeyW(vkey as u32, MAPVK_VK_TO_VSC) };
     let mut keyboard_state = [0u8; 256];
-    let _ = GetKeyboardState(&mut keyboard_state);
+    let _ = unsafe { GetKeyboardState(&mut keyboard_state) };
     keyboard_state[vkey as usize] = 0x80;
     for (&key, _) in MODIFIER_KEYS.iter().zip(held).filter(|&(_, held)| held) {
         keyboard_state[key as usize] = 0x80;
     }
     let mut buff = [0u16; 4];
-    let _ = ToUnicode(vkey as u32, scancode, Some(&keyboard_state), &mut buff, 0);
+    let _ = unsafe { ToUnicode(vkey as u32, scancode, Some(&keyboard_state), &mut buff, 0) };
     WPARAM(char::from_u32(buff[0] as u32).map_or(0, |c| c as usize))
 }
 
@@ -237,26 +235,28 @@ unsafe fn hook_wndproc(hwnd: u64) {
     println!("[Agent]: WndProc successfully hooked.\r\n");
 }
 
-unsafe fn wndproc_is_ours() -> bool {
+fn wndproc_is_ours() -> bool {
     let hwnd = HWND(HOOKED_HWND.load(Ordering::SeqCst) as *mut c_void);
-    GetWindowLongPtrW(hwnd, GWLP_WNDPROC) as isize == hooked_wndproc_address()
+    unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) as isize == hooked_wndproc_address() }
 }
 
-pub unsafe fn wndproc_can_be_restored() -> bool {
+pub fn wndproc_can_be_restored() -> bool {
     !WNDPROC_HOOKED.load(Ordering::SeqCst) || wndproc_is_ours()
 }
 
-unsafe fn unhook_wndproc() {
+fn unhook_wndproc() {
     if !wndproc_is_ours() {
         return;
     }
     let hwnd = HWND(HOOKED_HWND.load(Ordering::SeqCst) as *mut c_void);
 
-    SetWindowLongPtrW(
-        hwnd,
-        GWLP_WNDPROC,
-        ORIGINAL_WNDPROC.load(Ordering::SeqCst) as _,
-    );
+    unsafe {
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_WNDPROC,
+            ORIGINAL_WNDPROC.load(Ordering::SeqCst) as _,
+        )
+    };
     WNDPROC_HOOKED.store(false, Ordering::SeqCst);
     println!("[Agent]: WndProc successfully unhooked.\r\n");
 }
@@ -326,7 +326,10 @@ unsafe fn draw_frame() {
     }
     let _ = catch_unwind(|| {
         match dest {
-            Some(dest) => read_frame(offset_x, offset_y, width, height, dest),
+            Some(dest) => {
+                let dest = unsafe { std::slice::from_raw_parts_mut(dest, IMAGE_DATA_SIZE) };
+                read_frame(offset_x, offset_y, width, height, dest)
+            }
             None => release_frame_buffers(),
         }
 
@@ -336,6 +339,7 @@ unsafe fn draw_frame() {
             super::interface_mask::with_current(|mask| super::world_shapes::draw(viewport, mask));
         }
         if let Some((overlay, size, serial)) = overlay {
+            let overlay = unsafe { std::slice::from_raw_parts(overlay, IMAGE_DATA_SIZE) };
             super::interface_mask::with_current(|mask| {
                 draw_overlay(viewport, overlay, size, serial, mask)
             });

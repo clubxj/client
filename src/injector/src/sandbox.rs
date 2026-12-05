@@ -27,16 +27,17 @@ use crate::act as act_on;
 use crate::bank_pin::enter as bank_pin_enter;
 #[cfg(windows)]
 use crate::{
-    ItemWatcher, PacketWatcher, ScriptWatcher, cache_files, cache_locs, chat_messages, client_cycle, connection,
-    draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path, game_state, game_val_names,
-    ground_items, in_instance, item_container, item_names, item_params, item_placeholder,
-    item_stackable, item_two_handed, loc_model, loc_shown, locs, map_regions, menu,
-    menu_click, menu_layout, menu_open, movement, nav_plan, npc_actions, npc_hitsplats, npc_model,
-    last_script_run, npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats, player_model,
-    player_overhead_text, player_plane, players, project_from, projectiles, raw_packet_layouts,
-    reach_route, reach_tiles, scene_collision, scene_route, selected_widget, send_input,
-    send_input_with, server_tile, spot_anims, sub_interfaces, varbit, varc, varp_value, varps,
-    wait_watchers, widget, widget_children, widget_model, world_reach, world_route, world_select,
+    ItemWatcher, PacketWatcher, ScriptWatcher, cache_files, cache_locs, chat_messages,
+    client_cycle, connection, draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path,
+    game_state, game_val_names, ground_items, in_instance, item_container, item_names, item_params,
+    item_placeholder, item_stackable, item_two_handed, last_script_run, loc_model, loc_shown, locs,
+    map_regions, menu, menu_click, menu_layout, menu_open, movement, nav_plan, npc_actions,
+    npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats,
+    player_model, player_overhead_text, player_plane, players, project_from, projectiles,
+    raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, selected_widget,
+    send_input, send_input_with, server_tile, spot_anims, sub_interfaces, varbit, varc, varp_value,
+    varps, wait_watchers, widget, widget_children, widget_model, world_reach, world_route,
+    world_select,
 };
 #[cfg(not(windows))]
 use offline::*;
@@ -640,9 +641,9 @@ impl Callbacks {
         })?;
         let scripts = match &mut self.scripts {
             Some(scripts) => scripts,
-            None => self.scripts.insert(
-                ScriptWatcher::new(need_client(pid)?).map_err(mlua::Error::RuntimeError)?,
-            ),
+            None => self
+                .scripts
+                .insert(ScriptWatcher::new(need_client(pid)?).map_err(mlua::Error::RuntimeError)?),
         };
         scripts.set_filter(filter);
         Ok(())
@@ -651,7 +652,9 @@ impl Callbacks {
 
 fn script_ids(function: &str, ids: Vec<i32>) -> mlua::Result<Vec<i32>> {
     if ids.is_empty() {
-        return Err(mlua::Error::RuntimeError(format!("{function}: no scripts given")));
+        return Err(mlua::Error::RuntimeError(format!(
+            "{function}: no scripts given"
+        )));
     }
     if let Some(bad) = ids.iter().find(|&&id| id < 0) {
         return Err(mlua::Error::RuntimeError(format!(
@@ -1339,7 +1342,7 @@ pub(crate) fn sdk_source(name: &str, sdk_dir: Option<&Path>) -> Result<String, S
 #[cfg(windows)]
 fn local_time_of_day() -> f64 {
     use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
-    let mut now: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    let mut now = SYSTEMTIME::default();
     unsafe { GetLocalTime(&mut now) };
     f64::from(now.wHour) * 3600.0
         + f64::from(now.wMinute) * 60.0

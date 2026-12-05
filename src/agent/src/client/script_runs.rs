@@ -45,11 +45,9 @@ fn log(run: &Run) {
     log.push(LOG.elapsed().as_micros() as u64, run);
     if run.phase == phase::START {
         if let Some(&(arg_kind::INT, id)) = run.args.first() {
-            unsafe {
-                wake(log.subscribers_for(id), script_wake_event_name, |slot| {
-                    log.unsubscribe(slot)
-                })
-            };
+            wake(log.subscribers_for(id), script_wake_event_name, |slot| {
+                log.unsubscribe(slot)
+            });
         }
     }
 }

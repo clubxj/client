@@ -16,9 +16,9 @@ use windows_sys::Win32::{
         },
         Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW, VkKeyScanW},
         WindowsAndMessaging::{
-            EnumChildWindows, EnumWindows, GetWindowThreadProcessId, IsWindow, PostMessageW,
-            WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-            WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP,
+            EnumChildWindows, IsWindow, PostMessageW, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+            WM_RBUTTONDOWN, WM_RBUTTONUP,
         },
     },
 };
@@ -26,7 +26,7 @@ use windows_sys::Win32::{
 use crate::{
     Act, ActResult, Input, MouseButton,
     async_input::{Blocking, Pace},
-    win::{act_send, act_state, canvas_offset, class_is, connection, menu_entry},
+    win::{act_send, act_state, canvas_offset, class_is, connection, each_jag_window, menu_entry},
     wind_mouse::{self, Follow},
 };
 use ipc::state::{ActState, act_command, act_status};
@@ -482,18 +482,12 @@ fn find_render_view(pid: u32) -> Option<HWND> {
         1
     }
 
-    unsafe extern "system" fn top(hwnd: HWND, lparam: LPARAM) -> i32 {
-        let (pid, found) = unsafe { &mut *(lparam as *mut (u32, HWND)) };
-        let mut owner = 0;
-        unsafe { GetWindowThreadProcessId(hwnd, &mut owner) };
-        if owner != *pid || !class_is(hwnd, "JagWindow") {
-            return 1;
+    let mut found: HWND = null_mut();
+    each_jag_window(|hwnd, owner| {
+        if owner == pid {
+            unsafe { EnumChildWindows(hwnd, Some(child), &mut found as *mut HWND as LPARAM) };
         }
-        unsafe { EnumChildWindows(hwnd, Some(child), found as *mut HWND as LPARAM) };
-        if found.is_null() { 1 } else { 0 }
-    }
-
-    let mut search: (u32, HWND) = (pid, null_mut());
-    unsafe { EnumWindows(Some(top), &mut search as *mut _ as LPARAM) };
-    (!search.1.is_null()).then_some(search.1)
+        found.is_null()
+    });
+    (!found.is_null()).then_some(found)
 }

@@ -21,13 +21,13 @@ use windows::{
     },
 };
 
-use super::{main::MODULE, windows::wide};
+use super::{main::module, windows::wide};
 
 pub fn version() -> [u8; VERSION_LEN] {
     static VERSION: OnceLock<[u8; VERSION_LEN]> = OnceLock::new();
     *VERSION.get_or_init(|| {
         let mut buffer = [0u16; 1024];
-        let len = unsafe { GetModuleFileNameW(Some(MODULE), &mut buffer) } as usize;
+        let len = unsafe { GetModuleFileNameW(Some(module()), &mut buffer) } as usize;
         let path = String::from_utf16_lossy(&buffer[..len]);
         match std::fs::read(&path) {
             Ok(dll) => build_id(&dll),
@@ -57,54 +57,52 @@ pub struct MemoryManager {
 unsafe impl Send for MemoryManager {}
 unsafe impl Sync for MemoryManager {}
 
-unsafe fn map_view(hmap: HANDLE) -> *mut SharedMemory {
-    let view = MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, BUFFER_SIZE);
+fn map_view(hmap: HANDLE) -> *mut SharedMemory {
+    let view = unsafe { MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, BUFFER_SIZE) };
     assert!(!view.Value.is_null(), "[Agent]: Cannot map memory.\r\n");
     view.Value.cast()
 }
 
-unsafe fn read_mapping<T>(
-    name: String,
-    size: usize,
-    read: impl FnOnce(*const u8) -> T,
-) -> Option<T> {
+fn read_mapping<T>(name: String, size: usize, read: impl FnOnce(&[u8]) -> T) -> Option<T> {
     let name = CString::new(name).unwrap();
-    let hmap = OpenFileMappingA(FILE_MAP_READ.0, false, PCSTR(name.as_ptr().cast())).ok()?;
-    let view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, size);
+    let hmap =
+        unsafe { OpenFileMappingA(FILE_MAP_READ.0, false, PCSTR(name.as_ptr().cast())) }.ok()?;
+    let view = unsafe { MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, size) };
     let value = (!view.Value.is_null()).then(|| {
-        let value = read(view.Value.cast());
-        let _ = UnmapViewOfFile(view);
+        let value = read(unsafe { std::slice::from_raw_parts(view.Value.cast(), size) });
+        let _ = unsafe { UnmapViewOfFile(view) };
         value
     });
-    let _ = CloseHandle(hmap);
+    let _ = unsafe { CloseHandle(hmap) };
     value
 }
 
-unsafe fn initial_cursor(pid: u32) -> (u8, [u8; 3], u8) {
+fn initial_cursor(pid: u32) -> (u8, [u8; 3], u8) {
     read_mapping(initial_cursor_name(pid), INITIAL_CURSOR_SIZE, |bytes| {
-        let bytes = std::slice::from_raw_parts(bytes, INITIAL_CURSOR_SIZE);
         (bytes[0], [bytes[1], bytes[2], bytes[3]], bytes[4])
     })
     .unwrap_or((cursor_style::CROSS, [255, 0, 0], 20))
 }
 
 impl MemoryManager {
-    pub unsafe fn create_map(pid: u32) -> Self {
+    pub fn create_map(pid: u32) -> Self {
         let version = version();
         let name = CString::new(shared_memory_name(pid)).unwrap();
-        let hmap = CreateFileMappingA(
-            HANDLE::default(),
-            None,
-            PAGE_READWRITE,
-            0,
-            BUFFER_SIZE as u32,
-            PCSTR(name.as_ptr().cast()),
-        )
+        let hmap = unsafe {
+            CreateFileMappingA(
+                HANDLE::default(),
+                None,
+                PAGE_READWRITE,
+                0,
+                BUFFER_SIZE as u32,
+                PCSTR(name.as_ptr().cast()),
+            )
+        }
         .expect("[Agent]: Cannot initialize mappings.\r\n");
         let ptr = map_view(hmap);
 
         let (cursor_style, cursor_color, cursor_size) = initial_cursor(pid);
-        (*ptr).header = Header {
+        let header = Header {
             flag: 1,
             version,
             protocol: PROTOCOL_VERSION,
@@ -127,12 +125,14 @@ impl MemoryManager {
             overlay_sizes: [[0; 2]; OVERLAY_SLOTS],
             overlay_writer: 0,
         };
+        unsafe { (*ptr).header = header };
 
         let event_name = wide(&frame_event_name(pid));
-        let frame_event = CreateEventW(None, false, false, PCWSTR(event_name.as_ptr())).unwrap_or_else(|error| {
-            println!("[Agent]: Cannot create the frame event ({error}); overlays fall back to polling.\r\n");
-            HANDLE::default()
-        });
+        let frame_event = unsafe { CreateEventW(None, false, false, PCWSTR(event_name.as_ptr())) }
+            .unwrap_or_else(|error| {
+                println!("[Agent]: Cannot create the frame event ({error}); overlays fall back to polling.\r\n");
+                HANDLE::default()
+            });
 
         Self {
             ptr,
@@ -141,9 +141,9 @@ impl MemoryManager {
         }
     }
 
-    pub unsafe fn mark_closed(&self) {
+    pub fn mark_closed(&self) {
         if !self.ptr.is_null() {
-            (*self.ptr).header.flag = 0;
+            unsafe { (*self.ptr).header.flag = 0 };
         }
     }
 
@@ -172,82 +172,91 @@ impl MemoryManager {
         }
     }
 
-    pub unsafe fn frame_presented(&self) {
+    pub fn frame_presented(&self) {
         if self.ptr.is_null() {
             return;
         }
-        let at = addr_of_mut!((*self.ptr).header.frame_serial);
-        at.write_unaligned(at.read_unaligned().wrapping_add(1));
+        unsafe {
+            let at = addr_of_mut!((*self.ptr).header.frame_serial);
+            at.write_unaligned(at.read_unaligned().wrapping_add(1));
+        }
         if !self.frame_event.is_invalid() {
-            let _ = SetEvent(self.frame_event);
+            let _ = unsafe { SetEvent(self.frame_event) };
         }
     }
 
-    pub unsafe fn image_ptr(&self) -> *mut u8 {
-        (*self.ptr).img.as_ptr() as *mut u8
+    pub fn image_ptr(&self) -> *mut u8 {
+        unsafe { addr_of_mut!((*self.ptr).img).cast() }
     }
 
-    pub unsafe fn overlay_ptr(&self, slot: usize) -> *mut u8 {
-        (*self.ptr).overlay[slot % OVERLAY_SLOTS].as_ptr() as *mut u8
+    pub fn overlay_ptr(&self, slot: usize) -> *mut u8 {
+        unsafe { addr_of_mut!((*self.ptr).overlay[slot % OVERLAY_SLOTS]).cast() }
     }
 
-    pub unsafe fn clear_overlay(&self) {
+    pub fn clear_overlay(&self) {
         if !self.ptr.is_null() {
             for slot in 0..OVERLAY_SLOTS {
-                write_bytes(self.overlay_ptr(slot), 0, IMAGE_DATA_SIZE);
+                unsafe { write_bytes(self.overlay_ptr(slot), 0, IMAGE_DATA_SIZE) };
             }
         }
     }
 
-    pub unsafe fn overlay_mode(&self) -> u8 {
-        (*self.ptr).header.overlay_mode
+    pub fn overlay_mode(&self) -> u8 {
+        unsafe { (*self.ptr).header.overlay_mode }
     }
 
-    pub unsafe fn overlay_size(&self, slot: usize) -> [i32; 2] {
-        let sizes = addr_of!((*self.ptr).header.overlay_sizes).cast::<[i32; 2]>();
-        read_unaligned(sizes.add(slot % OVERLAY_SLOTS))
+    pub fn overlay_size(&self, slot: usize) -> [i32; 2] {
+        unsafe {
+            let sizes = addr_of!((*self.ptr).header.overlay_sizes).cast::<[i32; 2]>();
+            read_unaligned(sizes.add(slot % OVERLAY_SLOTS))
+        }
     }
 
-    pub unsafe fn overlay_serial(&self) -> u32 {
-        read_volatile(addr_of!((*self.ptr).header.overlay_serial))
+    pub fn overlay_serial(&self) -> u32 {
+        unsafe { read_volatile(addr_of!((*self.ptr).header.overlay_serial)) }
     }
 
-    pub unsafe fn overlay_writer(&self) -> u32 {
-        read_unaligned(addr_of!((*self.ptr).header.overlay_writer))
+    pub fn overlay_writer(&self) -> u32 {
+        unsafe { read_unaligned(addr_of!((*self.ptr).header.overlay_writer)) }
     }
 
-    pub unsafe fn cursor(&self) -> (u8, [u8; 3], u8) {
-        let header = addr_of!((*self.ptr).header);
-        (
-            read_volatile(addr_of!((*header).cursor_style)),
-            read_volatile(addr_of!((*header).cursor_color)),
-            read_volatile(addr_of!((*header).cursor_size)),
-        )
+    pub fn cursor(&self) -> (u8, [u8; 3], u8) {
+        unsafe {
+            let header = addr_of!((*self.ptr).header);
+            (
+                read_volatile(addr_of!((*header).cursor_style)),
+                read_volatile(addr_of!((*header).cursor_color)),
+                read_volatile(addr_of!((*header).cursor_size)),
+            )
+        }
     }
 
-    pub unsafe fn capture_enabled(&self) -> bool {
-        (*self.ptr).header.capture_enabled != 0
+    pub fn capture_enabled(&self) -> bool {
+        unsafe { (*self.ptr).header.capture_enabled != 0 }
     }
 
-    pub unsafe fn set_offsets_found(&self, found: bool) {
-        (*self.ptr).header.offsets_state = if found {
+    pub fn set_offsets_found(&self, found: bool) {
+        let state = if found {
             offsets_state::FOUND
         } else {
             offsets_state::NOT_FOUND
         };
+        unsafe { (*self.ptr).header.offsets_state = state };
     }
 
-    pub unsafe fn get_mouse_position(&self) -> (i32, i32) {
-        ((*self.ptr).header.mouse_x, (*self.ptr).header.mouse_y)
+    pub fn get_mouse_position(&self) -> (i32, i32) {
+        unsafe { ((*self.ptr).header.mouse_x, (*self.ptr).header.mouse_y) }
     }
 
-    pub unsafe fn set_mouse_position(&self, x: i32, y: i32) {
-        let header = &mut (*self.ptr).header;
-        header.mouse_x = x;
-        header.mouse_y = y;
+    pub fn set_mouse_position(&self, x: i32, y: i32) {
+        unsafe {
+            let header = &mut (*self.ptr).header;
+            header.mouse_x = x;
+            header.mouse_y = y;
+        }
     }
 
-    pub unsafe fn set_viewport(
+    pub fn set_viewport(
         &self,
         offset_x: i32,
         offset_y: i32,
@@ -255,12 +264,14 @@ impl MemoryManager {
         height: i32,
         window_height: i32,
     ) {
-        let header = &mut (*self.ptr).header;
-        header.width = width;
-        header.height = height;
-        header.offset_x = offset_x;
-        header.offset_y = offset_y;
-        header.window_height = window_height;
+        unsafe {
+            let header = &mut (*self.ptr).header;
+            header.width = width;
+            header.height = height;
+            header.offset_x = offset_x;
+            header.offset_y = offset_y;
+            header.window_height = window_height;
+        }
     }
 }
 

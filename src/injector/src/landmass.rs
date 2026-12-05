@@ -247,7 +247,8 @@ impl WorldMap {
         let mut distinct: Vec<u32> = masses.iter().copied().filter(|&m| m != 0).collect();
         distinct.sort_unstable();
         distinct.dedup();
-        let index: HashMap<u32, usize> = distinct.iter().enumerate().map(|(i, &m)| (m, i)).collect();
+        let index: HashMap<u32, usize> =
+            distinct.iter().enumerate().map(|(i, &m)| (m, i)).collect();
         let width = distinct.len();
         let mut safe = vec![false; width * width];
         let mut anywhere = vec![false; width * width];
@@ -269,9 +270,7 @@ impl WorldMap {
             groups += 1;
             group_of[row] = groups;
             for column in row + 1..width {
-                if group_of[column] == 0
-                    && safe[row * width + column]
-                    && safe[column * width + row]
+                if group_of[column] == 0 && safe[row * width + column] && safe[column * width + row]
                 {
                     group_of[column] = groups;
                 }
@@ -389,7 +388,10 @@ mod tests {
         closed.insert((inside, (1, 0)));
         closed.insert((outside, (-1, 0)));
         let masses = Landmasses::build(&world(Some(30)), &closed);
-        let (west, east) = (masses.raw(64 + 5, 64 + 5, 0), masses.raw(64 + 40, 64 + 5, 0));
+        let (west, east) = (
+            masses.raw(64 + 5, 64 + 5, 0),
+            masses.raw(64 + 40, 64 + 5, 0),
+        );
         assert!(west != 0 && east != 0 && west != east, "{west} {east}");
         let key = "door".to_owned();
         let map = WorldMap::new(
@@ -509,7 +511,11 @@ mod tests {
     #[test]
     fn a_group_is_the_points_that_walk_to_each_other_both_ways() {
         let none = Default::default();
-        let groups = |rows| map(rows).reach(&[WEST, EAST], &[false, false], &none).groups;
+        let groups = |rows| {
+            map(rows)
+                .reach(&[WEST, EAST], &[false, false], &none)
+                .groups
+        };
         let one_way = groups(vec![(WEST_DOOR, EAST_DOOR, None, false)]);
         assert_ne!(one_way[0], one_way[1]);
         let both = groups(vec![

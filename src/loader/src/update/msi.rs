@@ -4,6 +4,7 @@ use std::{
     fs,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -12,7 +13,7 @@ use std::{
 
 use windows_sys::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_SUCCESS, WAIT_OBJECT_0},
+        Foundation::{ERROR_SUCCESS, WAIT_OBJECT_0},
         System::{
             ApplicationInstallationAndServicing::{
                 INSTALLPROPERTY_ASSIGNMENTTYPE, INSTALLPROPERTY_INSTALLLOCATION,
@@ -156,15 +157,12 @@ fn system_folder() -> PathBuf {
 }
 
 fn wait_for_exit(pid: u32) -> bool {
-    unsafe {
-        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-        if process.is_null() {
-            return true;
-        }
-        let exited = WaitForSingleObject(process, WAIT_FOR_EXIT_MS) == WAIT_OBJECT_0;
-        CloseHandle(process);
-        exited
+    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if raw.is_null() {
+        return true;
     }
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    unsafe { WaitForSingleObject(process.as_raw_handle(), WAIT_FOR_EXIT_MS) == WAIT_OBJECT_0 }
 }
 
 pub fn finish_if_asked() -> bool {

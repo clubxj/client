@@ -169,7 +169,7 @@ impl FrameBuffers {
     }
 }
 
-pub fn read_frame(offset_x: i32, offset_y: i32, width: i32, height: i32, dest: *mut u8) {
+pub fn read_frame(offset_x: i32, offset_y: i32, width: i32, height: i32, dest: &mut [u8]) {
     let gl = gl();
     let size = width * height * 4;
     let mut buffers = FRAME_BUFFERS.lock().unwrap();
@@ -218,8 +218,9 @@ pub fn read_frame(offset_x: i32, offset_y: i32, width: i32, height: i32, dest: *
                 let src = buffers.mapped[copy_index];
                 for row in 0..height as usize {
                     let src_row = src.add(row * row_stride);
-                    let dest_row = dest.add((height as usize - 1 - row) * row_stride);
-                    copy_nonoverlapping(src_row, dest_row, row_stride);
+                    let at = (height as usize - 1 - row) * row_stride;
+                    let dest_row = &mut dest[at..at + row_stride];
+                    copy_nonoverlapping(src_row, dest_row.as_mut_ptr(), row_stride);
                 }
             }
         }
@@ -348,13 +349,16 @@ fn init_gl_texture(width: i32, height: i32) -> GLuint {
 
 pub fn draw_overlay(
     [offset_x, offset_y, width, height]: [i32; 4],
-    src: *const u8,
+    src: &[u8],
     [painted_width, painted_height]: [i32; 2],
     serial: u32,
     mask: &[Rect],
 ) {
     let (shown_width, shown_height) = (painted_width.min(width), painted_height.min(height));
     if shown_width <= 0 || shown_height <= 0 {
+        return;
+    }
+    if (painted_width as usize * shown_height as usize) * 4 > src.len() {
         return;
     }
 
@@ -390,7 +394,7 @@ pub fn draw_overlay(
                 shown_height,
                 BGRA,
                 UNSIGNED_BYTE,
-                src as *const c_void,
+                src.as_ptr().cast(),
             );
             glPixelStorei(UNPACK_ROW_LENGTH, prev_row_length);
         }

@@ -363,8 +363,9 @@ mod tests {
         let install = temp_dir("read-only");
         fs::set_permissions(&install, fs::Permissions::from_mode(0o555)).unwrap();
         let result = kind(&install.join("loader"));
+        let writable = fs::create_dir(install.join("probe")).is_ok();
         fs::set_permissions(&install, fs::Permissions::from_mode(0o755)).unwrap();
-        if unsafe { libc::geteuid() } != 0 {
+        if !writable {
             assert_eq!(result, Kind::Manual);
         }
         assert_eq!(kind(&install.join("loader")), Kind::Auto { admin: false });

@@ -13,7 +13,7 @@ use super::{
     hooks::{unhook_all, wndproc_can_be_restored},
     state::LAYOUT_MAP,
 };
-use crate::shared::{main::MODULE, memory::try_memory_manager};
+use crate::shared::{main::module, memory::try_memory_manager};
 
 static ACTIVE_CALLS: AtomicIsize = AtomicIsize::new(0);
 
@@ -72,7 +72,7 @@ pub unsafe fn unload(events: &[HANDLE]) {
     }
 
     println!("[Agent]: Unloaded.\r\n");
-    FreeLibraryAndExitThread(MODULE, 0);
+    FreeLibraryAndExitThread(module(), 0);
 }
 
 fn wait_for_hook_calls() -> bool {

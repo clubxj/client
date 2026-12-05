@@ -4,7 +4,11 @@
 extern crate alloc;
 
 use alloc::{format, string::String};
-use core::{marker::PhantomData, ptr::NonNull};
+use core::{
+    marker::PhantomData,
+    ptr::{addr_of, addr_of_mut, copy_nonoverlapping, write_bytes, NonNull},
+    sync::atomic::{fence, Ordering},
+};
 
 pub mod item_log;
 pub mod packets;
@@ -59,10 +63,6 @@ pub const fn image_fits(width: i32, height: i32) -> bool {
 }
 
 pub const OVERLAY_SLOTS: usize = 2;
-
-pub const fn overlay_offset(slot: usize) -> usize {
-    HEADER_SIZE + IMAGE_DATA_SIZE * (1 + slot)
-}
 
 pub const MASK_RECTS: usize = 32;
 
@@ -228,6 +228,175 @@ fn version_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into()
 }
 
+#[repr(C, packed)]
+pub struct AgentData {
+    pub header: Header,
+    pub image: [u8; IMAGE_DATA_SIZE],
+    pub overlays: [[u8; IMAGE_DATA_SIZE]; OVERLAY_SLOTS],
+}
+
+pub const AGENT_DATA_SIZE: usize = size_of::<AgentData>();
+
+impl Mapped<'_, Header> {
+    pub fn read(self) -> Result<Header, Incompatible> {
+        Header::from_bytes(&unsafe { self.as_ptr().cast::<[u8; HEADER_SIZE]>().read() })
+    }
+
+    pub fn set_cursor(self, style: u8, color: [u8; 3], size: u8) {
+        let this = self.as_ptr();
+        unsafe {
+            addr_of_mut!((*this).cursor_color).write_volatile(color);
+            addr_of_mut!((*this).cursor_size).write_volatile(size);
+            addr_of_mut!((*this).cursor_style).write_volatile(style);
+        }
+    }
+}
+
+pub struct OverlayPaint {
+    pub writer: u32,
+    pub size: [i32; 2],
+    pub mode: u8,
+    pub keep: bool,
+    pub hash: Option<u64>,
+}
+
+impl<'a> Mapped<'a, AgentData> {
+    pub fn header(self) -> Mapped<'a, Header> {
+        unsafe { self.part(addr_of_mut!((*self.as_ptr()).header)) }
+    }
+
+    pub fn capturing(self) -> bool {
+        unsafe { addr_of!((*self.as_ptr()).header.capture_enabled).read_volatile() != 0 }
+    }
+
+    pub fn set_capturing(self, on: bool) {
+        unsafe { addr_of_mut!((*self.as_ptr()).header.capture_enabled).write_volatile(on.into()) }
+    }
+
+    pub fn copy_image(self, out: &mut [u8]) {
+        let len = out.len().min(IMAGE_DATA_SIZE);
+        unsafe {
+            copy_nonoverlapping(
+                addr_of!((*self.as_ptr()).image).cast::<u8>(),
+                out.as_mut_ptr(),
+                len,
+            )
+        };
+    }
+
+    pub fn paint_overlay(self, request: OverlayPaint, paint: impl FnOnce(&mut Canvas<'_>)) {
+        let OverlayPaint {
+            writer,
+            size: [width, height],
+            mode,
+            keep,
+            hash,
+        } = request;
+        if !image_fits(width, height) {
+            return;
+        }
+        let this = self.as_ptr();
+        unsafe {
+            let header = addr_of_mut!((*this).header);
+            let serial_at = addr_of_mut!((*header).overlay_serial);
+            let hash_at = addr_of_mut!((*header).overlay_hash);
+            let mode_at = addr_of_mut!((*header).overlay_mode);
+            let writer_at = addr_of_mut!((*header).overlay_writer);
+            let sizes_at = addr_of_mut!((*header).overlay_sizes).cast::<[i32; 2]>();
+            let own = writer_at.read_unaligned() == writer;
+
+            let hash = hash.map(|h| (h ^ (width as u64) << 32 ^ height as u64) | 1);
+            if own && hash.is_some_and(|h| hash_at.read_unaligned() == h) && mode_at.read() == mode
+            {
+                return;
+            }
+
+            let serial = serial_at.read_unaligned();
+            let shown_slot = serial as usize % OVERLAY_SLOTS;
+            let back_slot = (shown_slot + 1) % OVERLAY_SLOTS;
+            let overlays = addr_of_mut!((*this).overlays).cast::<u8>();
+            let mut canvas = Canvas {
+                pixels: overlays.add(back_slot * IMAGE_DATA_SIZE),
+                width,
+                height,
+                view: PhantomData,
+            };
+            if keep && own {
+                canvas.keep(
+                    overlays.add(shown_slot * IMAGE_DATA_SIZE),
+                    sizes_at.add(shown_slot).read_unaligned(),
+                );
+            } else {
+                canvas.clear();
+            }
+            paint(&mut canvas);
+            sizes_at.add(back_slot).write_unaligned([width, height]);
+            fence(Ordering::Release);
+            hash_at.write_unaligned(hash.unwrap_or(0));
+            writer_at.write_unaligned(writer);
+            serial_at.write_unaligned(serial.wrapping_add(1));
+            mode_at.write(mode);
+        }
+    }
+}
+
+pub struct Canvas<'a> {
+    pixels: *mut u8,
+    width: i32,
+    height: i32,
+    view: PhantomData<&'a mut [u8]>,
+}
+
+impl Canvas<'_> {
+    pub fn width(&self) -> i32 {
+        self.width
+    }
+
+    pub fn height(&self) -> i32 {
+        self.height
+    }
+
+    pub fn clear(&mut self) {
+        unsafe {
+            write_bytes(
+                self.pixels,
+                0,
+                self.width as usize * self.height as usize * 4,
+            )
+        };
+    }
+
+    pub fn put(&mut self, x: i32, y: i32, bgra: [u8; 4]) {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return;
+        }
+        let at = (y as usize * self.width as usize + x as usize) * 4;
+        unsafe { self.pixels.add(at).cast::<[u8; 4]>().write(bgra) };
+    }
+
+    unsafe fn keep(&mut self, shown: *const u8, [shown_width, shown_height]: [i32; 2]) {
+        if [shown_width, shown_height] == [self.width, self.height] {
+            let bytes = self.width as usize * self.height as usize * 4;
+            unsafe { copy_nonoverlapping(shown, self.pixels, bytes) };
+            return;
+        }
+        self.clear();
+        if !image_fits(shown_width, shown_height) {
+            return;
+        }
+        let row = shown_width.min(self.width) as usize * 4;
+        for y in 0..shown_height.min(self.height) as usize {
+            unsafe {
+                copy_nonoverlapping(
+                    shown.add(y * shown_width as usize * 4),
+                    self.pixels.add(y * self.width as usize * 4),
+                    row,
+                )
+            };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +420,58 @@ mod tests {
             HEADER_SIZE,
             PREAMBLE_SIZE + 28 + 3 + 4 + 8 + 4 + 1 + 4 + 16 + 4
         );
+    }
+
+    #[test]
+    fn agent_data_layout() {
+        assert_eq!(core::mem::offset_of!(AgentData, image), HEADER_SIZE);
+        assert_eq!(
+            core::mem::offset_of!(AgentData, overlays),
+            HEADER_SIZE + IMAGE_DATA_SIZE
+        );
+        assert_eq!(AGENT_DATA_SIZE, HEADER_SIZE + IMAGE_DATA_SIZE * 3);
+    }
+
+    fn agent_data() -> alloc::boxed::Box<AgentData> {
+        unsafe { alloc::boxed::Box::new_zeroed().assume_init() }
+    }
+
+    fn painting(size: [i32; 2], keep: bool, hash: Option<u64>) -> OverlayPaint {
+        OverlayPaint {
+            writer: 7,
+            size,
+            mode: overlay_mode::ON_SERIAL,
+            keep,
+            hash,
+        }
+    }
+
+    #[test]
+    fn a_painter_keeps_its_shown_pixels_across_a_resize() {
+        let mut data = agent_data();
+        let mapped = unsafe { Mapped::attach(NonNull::from(&mut *data)) };
+        mapped.paint_overlay(painting([4, 3], false, None), |canvas| {
+            canvas.put(1, 2, [1, 2, 3, 4]);
+            canvas.put(4, 0, [9; 4]);
+        });
+        mapped.paint_overlay(painting([2, 5], true, None), |_| {});
+        assert_eq!(data.overlays[1][16..20], [0; 4]);
+        assert_eq!(data.overlays[0][20..24], [1, 2, 3, 4]);
+        assert_eq!({ data.header.overlay_sizes }, [[2, 5], [4, 3]]);
+        assert_eq!({ data.header.overlay_serial }, 2);
+        assert_eq!({ data.header.overlay_writer }, 7);
+    }
+
+    #[test]
+    fn an_unchanged_hash_skips_the_paint() {
+        let mut data = agent_data();
+        let mapped = unsafe { Mapped::attach(NonNull::from(&mut *data)) };
+        mapped.paint_overlay(painting([4, 3], false, Some(5)), |_| {});
+        mapped.paint_overlay(painting([4, 3], false, Some(5)), |canvas| {
+            canvas.put(0, 0, [1; 4])
+        });
+        assert_eq!({ data.header.overlay_serial }, 1);
+        assert_eq!(data.overlays[0][..4], [0; 4]);
     }
 
     #[test]

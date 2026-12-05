@@ -1,7 +1,9 @@
 use std::{
-    ffi::{c_void, CStr},
+    ffi::c_void,
     sync::atomic::{AtomicUsize, Ordering},
 };
+
+use ipc::read::Memory;
 
 use windows::Win32::{
     Foundation::HWND,
@@ -10,6 +12,8 @@ use windows::Win32::{
         Memory::{VirtualProtect, PAGE_PROTECTION_FLAGS, PAGE_READWRITE},
     },
 };
+
+use super::own::OwnMemory;
 
 type GetFocus = unsafe extern "system" fn() -> HWND;
 
@@ -27,42 +31,44 @@ unsafe extern "system" fn focused() -> HWND {
     }
 }
 
-unsafe fn import_slot(dll: &str, function: &str) -> Option<usize> {
-    unsafe {
-        let base = GetModuleHandleW(None).ok()?.0 as usize;
-        let read32 = |at: usize| (at as *const u32).read_unaligned() as usize;
-        let nt = base + read32(base + 0x3c);
-        let imports = read32(nt + 0x18 + 112 + 8);
-        if imports == 0 {
+fn name_is(at: u64, name: &str, same: fn(&[u8], &[u8]) -> bool) -> bool {
+    let mut bytes = vec![0u8; name.len() + 1];
+    OwnMemory.read(at, &mut bytes)
+        && bytes[name.len()] == 0
+        && same(&bytes[..name.len()], name.as_bytes())
+}
+
+fn import_slot(dll: &str, function: &str) -> Option<usize> {
+    let memory = OwnMemory;
+    let base = unsafe { GetModuleHandleW(None) }.ok()?.0 as u64;
+    let read32 = |at: u64| memory.i32(at).map(|value| value as u32 as u64);
+    let nt = base + read32(base + 0x3c)?;
+    let imports = read32(nt + 0x18 + 112 + 8)?;
+    if imports == 0 {
+        return None;
+    }
+    let mut descriptor = base + imports;
+    loop {
+        let names = read32(descriptor)?;
+        let name = read32(descriptor + 12)?;
+        let slots = read32(descriptor + 16)?;
+        if name == 0 {
             return None;
         }
-        let mut descriptor = base + imports;
-        loop {
-            let names = read32(descriptor);
-            let name = read32(descriptor + 12);
-            let slots = read32(descriptor + 16);
-            if name == 0 {
-                return None;
-            }
-            let module = CStr::from_ptr((base + name) as *const _).to_string_lossy();
-            if names != 0 && module.eq_ignore_ascii_case(dll) {
-                let mut i = 0;
-                loop {
-                    let thunk = ((base + names + i * 8) as *const u64).read_unaligned();
-                    if thunk == 0 {
-                        break;
-                    }
-                    if thunk >> 63 == 0 {
-                        let named = CStr::from_ptr((base + thunk as usize + 2) as *const _);
-                        if named.to_bytes() == function.as_bytes() {
-                            return Some(base + slots + i * 8);
-                        }
-                    }
-                    i += 1;
+        if names != 0 && name_is(base + name, dll, <[u8]>::eq_ignore_ascii_case) {
+            let mut i = 0;
+            loop {
+                let thunk = memory.u64(base + names + i * 8)?;
+                if thunk == 0 {
+                    break;
                 }
+                if thunk >> 63 == 0 && name_is(base + thunk + 2, function, |a, b| a == b) {
+                    return Some((base + slots + i * 8) as usize);
+                }
+                i += 1;
             }
-            descriptor += 20;
         }
+        descriptor += 20;
     }
 }
 
@@ -79,15 +85,15 @@ unsafe fn write_slot(slot: usize, value: usize) -> bool {
     }
 }
 
-pub unsafe fn hook() {
+pub fn hook() {
     if SLOT.load(Ordering::SeqCst) != 0 {
         return;
     }
+    let Some(slot) = import_slot("USER32.dll", "GetFocus") else {
+        println!("[Agent]: GetFocus import not found, keys need the client focused.\r\n");
+        return;
+    };
     unsafe {
-        let Some(slot) = import_slot("USER32.dll", "GetFocus") else {
-            println!("[Agent]: GetFocus import not found, keys need the client focused.\r\n");
-            return;
-        };
         let original = (slot as *const usize).read_volatile();
         ORIGINAL.store(original, Ordering::SeqCst);
         if write_slot(slot, focused as *const () as usize) {
@@ -97,7 +103,7 @@ pub unsafe fn hook() {
     }
 }
 
-pub unsafe fn unhook() {
+pub fn unhook() {
     let slot = SLOT.swap(0, Ordering::SeqCst);
     if slot != 0 {
         unsafe {

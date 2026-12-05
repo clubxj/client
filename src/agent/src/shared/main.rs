@@ -1,4 +1,8 @@
-use std::{ffi::c_void, ptr::null_mut};
+use std::{
+    ffi::c_void,
+    ptr::null_mut,
+    sync::atomic::{AtomicPtr, Ordering},
+};
 
 use windows::{
     core::BOOL,
@@ -16,7 +20,11 @@ use crate::{
     shared::{memory::try_memory_manager, windows::get_jagrenderview},
 };
 
-pub static mut MODULE: HMODULE = HMODULE(null_mut());
+static MODULE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+pub fn module() -> HMODULE {
+    HMODULE(MODULE.load(Ordering::Relaxed))
+}
 
 const PROCESS_DETACH: u32 = 0;
 const PROCESS_ATTACH: u32 = 1;
@@ -51,7 +59,7 @@ pub extern "system" fn DllMain(
     fdw_reason: u32,
     _lpv_reserved: *mut c_void,
 ) -> BOOL {
-    unsafe { MODULE = HMODULE(hinst_dll.0) };
+    MODULE.store(hinst_dll.0, Ordering::Relaxed);
     match fdw_reason {
         PROCESS_ATTACH => {
             if let Some(hwnd) = get_jagrenderview(unsafe { GetCurrentProcessId() }) {

@@ -32,11 +32,9 @@ pub unsafe fn close() {
 fn log(change: &Change) {
     let Some(log) = LOG.get() else { return };
     log.push(LOG.elapsed().as_millis() as u64, change);
-    unsafe {
-        wake(log.subscribers(), item_wake_event_name, |slot| {
-            log.unsubscribe(slot)
-        })
-    };
+    wake(log.subscribers(), item_wake_event_name, |slot| {
+        log.unsubscribe(slot)
+    });
 }
 
 unsafe extern "system" fn set_slot(container: i32, slot: i32, item: i32, quantity: i32) {
