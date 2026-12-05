@@ -2291,12 +2291,18 @@ type KeptWorldMap = ((WorldMovement, u64), Arc<crate::landmass::WorldMap>);
 
 const LANDMASS_RADIUS: i32 = 3;
 
-pub fn landmasses(pid: u32, points: &[[i32; 3]]) -> Result<Vec<u32>, String> {
+pub fn world_reach(
+    pid: u32,
+    points: &[crate::nav::Point],
+    allow_climbs: &[String],
+) -> Result<crate::landmass::Reach, String> {
     let map = world_map(pid)?;
-    Ok(points
+    let allowed: HashSet<&str> = allow_climbs.iter().map(String::as_str).collect();
+    let wild: Vec<bool> = points
         .iter()
-        .map(|&[x, y, plane]| map.masses.near(x, y, plane, LANDMASS_RADIUS))
-        .collect())
+        .map(|&(x, y, _)| crate::transports::in_wilderness(x, y))
+        .collect();
+    Ok(map.reach(points, &wild, &allowed))
 }
 
 fn world_map(pid: u32) -> Result<Arc<crate::landmass::WorldMap>, String> {

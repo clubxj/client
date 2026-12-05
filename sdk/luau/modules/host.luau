@@ -440,6 +440,12 @@ export type SubInterface = {
 	parent_child: number,
 }
 
+export type WorldReach = {
+	known: { boolean },
+	groups: { number },
+	walks: string,
+}
+
 export type WorldRoute = {
 	known: boolean,
 	reachable: boolean,
@@ -986,7 +992,6 @@ return {
 	varps = g.varps :: () -> { number }?,
 	varbit = g.varbit :: (id: number) -> number?,
 	enum_def = g.enum_def :: (id: number) -> EnumDef?,
-	landmasses = g.landmasses :: (points: { { x: number, y: number, plane: number } }) -> ({ number }?, string?),
 	cache_files = g.cache_files :: (index: number, files: { { number } }) -> ({ string | boolean }?, string?),
 	cache_file = g.cache_file :: (index: number, archive: number, file: number) -> (string?, string?),
 	item_params = g.item_params :: (ids: { number }) -> { { [number]: CacheValue }? }?,
@@ -1028,6 +1033,7 @@ return {
 	reach_route = g.reach_route :: (from: Tile, to: ReachTarget) -> (SceneRoute?, string?),
 	reach_tiles = g.reach_tiles :: (to: ReachTarget) -> ({ Tile }?, string?),
 	world_route = g.world_route :: (from: NavTile, to: NavTile, allow_climbs: { string }?) -> WorldRoute?,
+	world_reach = g.world_reach :: (points: { NavTile }, allow_climbs: { string }?) -> (WorldReach?, string?),
 	nav_plan = g.nav_plan :: (from: Tile | NavTile, to: Tile | NavTile, options: NavOptions?) -> (NavPlan?, string?),
 	loc_model = g.loc_model :: (loc: Loc) -> NpcModel?,
 	players = g.players :: () -> { PlayerInfo }?,

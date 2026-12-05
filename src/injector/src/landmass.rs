@@ -16,7 +16,6 @@ type Labels = Option<Box<[u32; TILES]>>;
 pub struct Landmasses {
     squares: Vec<Labels>,
     pub count: u32,
-    merged: HashMap<u32, u32>,
 }
 
 const STAND_BLOCKS: u16 = Movement::BLOCKS | Movement::NO_FLOOR;
@@ -89,11 +88,7 @@ impl Landmasses {
                 }
             }
         }
-        Self {
-            squares,
-            count,
-            merged: HashMap::new(),
-        }
+        Self { squares, count }
     }
 
     fn raw(&self, x: i32, y: i32, plane: i32) -> u32 {
@@ -103,29 +98,6 @@ impl Landmasses {
             }
             _ => 0,
         }
-    }
-
-    #[cfg(test)]
-    fn at(&self, x: i32, y: i32, plane: i32) -> u32 {
-        self.root(self.raw(x, y, plane))
-    }
-
-    fn root(&self, mut landmass: u32) -> u32 {
-        while let Some(&into) = self.merged.get(&landmass) {
-            landmass = into;
-        }
-        landmass
-    }
-
-    fn join(&mut self, a: u32, b: u32) {
-        let (a, b) = (self.root(a), self.root(b));
-        if a != 0 && b != 0 && a != b {
-            self.merged.insert(a, b);
-        }
-    }
-
-    pub fn near(&self, x: i32, y: i32, plane: i32, radius: i32) -> u32 {
-        self.root(self.raw_near(x, y, plane, radius))
     }
 
     fn raw_near(&self, x: i32, y: i32, plane: i32, radius: i32) -> u32 {
@@ -155,6 +127,12 @@ struct Link {
     wilderness: bool,
 }
 
+pub struct Reach {
+    pub known: Vec<bool>,
+    pub groups: Vec<u32>,
+    pub walks: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     Unknown,
@@ -178,7 +156,7 @@ pub struct WorldMap {
 
 impl WorldMap {
     pub fn new(
-        mut masses: Landmasses,
+        masses: Landmasses,
         rows: impl IntoIterator<Item = (Point, Point, Option<String>, bool)>,
         exits: impl IntoIterator<Item = (Point, Point)>,
         radius: i32,
@@ -189,7 +167,7 @@ impl WorldMap {
             let from_mass = masses.raw_near(from.0, from.1, from.2, radius);
             let to_mass = masses.raw_near(to.0, to.1, to.2, radius);
             if from_mass == 0 || to_mass == 0 || from_mass == to_mass {
-                return None;
+                return;
             }
             by_mass.entry(from_mass).or_default().push(links.len());
             links.push(Link {
@@ -199,20 +177,12 @@ impl WorldMap {
                 key,
                 wilderness,
             });
-            Some((from_mass, to_mass))
         };
-        let joins: Vec<(u32, u32)> = rows
-            .into_iter()
-            .filter_map(|(from, to, key, wilderness)| {
-                let joins = key.is_none();
-                link(from, to, key, wilderness).filter(|_| joins)
-            })
-            .collect();
+        for (from, to, key, wilderness) in rows {
+            link(from, to, key, wilderness);
+        }
         for (from, to) in exits {
             link(from, to, None, false);
-        }
-        for (a, b) in joins {
-            masses.join(a, b);
         }
         Self {
             masses,
@@ -237,10 +207,7 @@ impl WorldMap {
         if start == goal {
             return Route::Walk;
         }
-        let usable = |link: &Link| {
-            (wilderness || !link.wilderness)
-                && link.key.as_deref().is_none_or(|k| allowed.contains(k))
-        };
+        let usable = |link: &Link| usable(link, allowed, wilderness);
         let mut heap = BinaryHeap::new();
         let mut seen = vec![false; self.links.len()];
         for &i in self.by_mass.get(&start).into_iter().flatten() {
@@ -271,6 +238,90 @@ impl WorldMap {
         }
         Route::None
     }
+
+    pub fn reach(&self, points: &[Point], wild: &[bool], allowed: &HashSet<&str>) -> Reach {
+        let masses: Vec<u32> = points
+            .iter()
+            .map(|&(x, y, plane)| self.masses.raw_near(x, y, plane, self.radius))
+            .collect();
+        let mut distinct: Vec<u32> = masses.iter().copied().filter(|&m| m != 0).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        let index: HashMap<u32, usize> = distinct.iter().enumerate().map(|(i, &m)| (m, i)).collect();
+        let width = distinct.len();
+        let mut safe = vec![false; width * width];
+        let mut anywhere = vec![false; width * width];
+        for (row, &mass) in distinct.iter().enumerate() {
+            for (wilderness, table) in [(false, &mut safe), (true, &mut anywhere)] {
+                for reached in self.reached(mass, allowed, wilderness) {
+                    if let Some(&column) = index.get(&reached) {
+                        table[row * width + column] = true;
+                    }
+                }
+            }
+        }
+        let mut group_of = vec![0u32; width];
+        let mut groups = 0;
+        for row in 0..width {
+            if group_of[row] != 0 {
+                continue;
+            }
+            groups += 1;
+            group_of[row] = groups;
+            for column in row + 1..width {
+                if group_of[column] == 0
+                    && safe[row * width + column]
+                    && safe[column * width + row]
+                {
+                    group_of[column] = groups;
+                }
+            }
+        }
+        let count = points.len();
+        let mut walks = vec![0u8; (count * count).div_ceil(8)];
+        for (i, &a) in masses.iter().enumerate() {
+            for (j, &b) in masses.iter().enumerate() {
+                let walkable = a == 0 || b == 0 || a == b || {
+                    let cell = index[&a] * width + index[&b];
+                    if wild[i] || wild[j] {
+                        anywhere[cell]
+                    } else {
+                        safe[cell]
+                    }
+                };
+                if walkable {
+                    let bit = i * count + j;
+                    walks[bit / 8] |= 1 << (bit % 8);
+                }
+            }
+        }
+        Reach {
+            known: masses.iter().map(|&m| m != 0).collect(),
+            groups: masses
+                .iter()
+                .map(|m| index.get(m).map_or(0, |&i| group_of[i]))
+                .collect(),
+            walks,
+        }
+    }
+
+    fn reached(&self, start: u32, allowed: &HashSet<&str>, wilderness: bool) -> HashSet<u32> {
+        let mut seen = HashSet::from([start]);
+        let mut stack = vec![start];
+        while let Some(mass) = stack.pop() {
+            for &i in self.by_mass.get(&mass).into_iter().flatten() {
+                let link = &self.links[i];
+                if usable(link, allowed, wilderness) && seen.insert(link.to_mass) {
+                    stack.push(link.to_mass);
+                }
+            }
+        }
+        seen
+    }
+}
+
+fn usable(link: &Link, allowed: &HashSet<&str>, wilderness: bool) -> bool {
+    (wilderness || !link.wilderness) && link.key.as_deref().is_none_or(|k| allowed.contains(k))
 }
 
 #[cfg(test)]
@@ -296,34 +347,17 @@ mod tests {
     #[test]
     fn a_wall_splits_a_square_in_two_and_the_sides_are_numbered() {
         let l = Landmasses::build(&world(None), &Default::default());
-        let (west, east) = (l.at(64 + 5, 64 + 5, 0), l.at(64 + 40, 64 + 5, 0));
+        let (west, east) = (l.raw(64 + 5, 64 + 5, 0), l.raw(64 + 40, 64 + 5, 0));
         assert!(west != 0 && east != 0 && west != east);
         assert_eq!(l.count, 2 + 3, "and the three other planes are open");
-        assert_eq!(l.at(64 + 20, 64 + 5, 0), 0, "the wall itself has none");
-        assert_eq!(l.at(10, 10, 0), 0, "outside the map has none");
-    }
-
-    #[test]
-    fn a_join_makes_two_landmasses_one() {
-        let mut masses = Landmasses::build(&world(None), &Default::default());
-        let (west, east) = (masses.at(64 + 5, 64 + 5, 0), masses.at(64 + 40, 64 + 5, 0));
-        assert_eq!(masses.count, 2 + 3);
-        assert_ne!(west, east);
-        masses.join(west, east);
-        assert_eq!(masses.at(64 + 5, 64 + 5, 0), masses.at(64 + 40, 64 + 5, 0));
-        assert_eq!(
-            masses.near(64 + 5, 64 + 5, 0, 0),
-            masses.near(64 + 40, 64 + 5, 0, 0)
-        );
-        masses.join(west, east);
-        masses.join(0, east);
-        assert_eq!(masses.at(64 + 5, 64 + 5, 0), masses.at(64 + 40, 64 + 5, 0));
+        assert_eq!(l.raw(64 + 20, 64 + 5, 0), 0, "the wall itself has none");
+        assert_eq!(l.raw(10, 10, 0), 0, "outside the map has none");
     }
 
     #[test]
     fn a_closed_door_joins_the_sides() {
         let l = Landmasses::build(&world(Some(30)), &Default::default());
-        assert_eq!(l.at(64 + 5, 64 + 5, 0), l.at(64 + 40, 64 + 5, 0));
+        assert_eq!(l.raw(64 + 5, 64 + 5, 0), l.raw(64 + 40, 64 + 5, 0));
         assert_eq!(l.count, 1 + 3);
     }
 
@@ -331,12 +365,12 @@ mod tests {
     fn near_finds_the_closest_landmass() {
         let l = Landmasses::build(&world(None), &Default::default());
         assert_eq!(
-            l.near(64 + 20, 64 + 5, 0, 0),
+            l.raw_near(64 + 20, 64 + 5, 0, 0),
             0,
             "the wall has none of its own"
         );
-        assert_ne!(l.near(64 + 20, 64 + 5, 0, 2), 0);
-        assert_eq!(l.near(10, 10, 0, 3), 0);
+        assert_ne!(l.raw_near(64 + 20, 64 + 5, 0, 2), 0);
+        assert_eq!(l.raw_near(10, 10, 0, 3), 0);
     }
 
     fn map(rows: Vec<(Point, Point, Option<String>, bool)>) -> WorldMap {
@@ -355,7 +389,7 @@ mod tests {
         closed.insert((inside, (1, 0)));
         closed.insert((outside, (-1, 0)));
         let masses = Landmasses::build(&world(Some(30)), &closed);
-        let (west, east) = (masses.at(64 + 5, 64 + 5, 0), masses.at(64 + 40, 64 + 5, 0));
+        let (west, east) = (masses.raw(64 + 5, 64 + 5, 0), masses.raw(64 + 40, 64 + 5, 0));
         assert!(west != 0 && east != 0 && west != east, "{west} {east}");
         let key = "door".to_owned();
         let map = WorldMap::new(
@@ -381,10 +415,10 @@ mod tests {
             Route::Through(outside, inside),
             "out is free"
         );
-        assert_ne!(
-            map.masses.at(w.0, w.1, 0),
-            map.masses.at(e.0, e.1, 0),
-            "and doesn't join them"
+        assert_eq!(
+            walks(&map, &[w, e], &none),
+            [[true, false], [true, true]],
+            "and reach agrees"
         );
     }
 
@@ -419,14 +453,14 @@ mod tests {
             "it is one way"
         );
         assert_eq!(
-            m.masses.at(WEST.0, WEST.1, 0),
-            m.masses.at(EAST.0, EAST.1, 0),
-            "but it joins the landmasses"
+            walks(&m, &[WEST, EAST], &none),
+            [[true, true], [false, true]],
+            "and so does reach"
         );
     }
 
     #[test]
-    fn a_climb_that_asks_for_something_needs_allowing_and_doesnt_join() {
+    fn a_climb_that_asks_for_something_needs_allowing() {
         let m = map(vec![(WEST_DOOR, EAST_DOOR, Some("key".to_owned()), false)]);
         assert_eq!(m.route(WEST, EAST, &Default::default(), false), Route::None);
         let allowed = HashSet::from(["key"]);
@@ -434,9 +468,13 @@ mod tests {
             m.route(WEST, EAST, &allowed, false),
             Route::Through(WEST_DOOR, EAST_DOOR)
         );
-        assert_ne!(
-            m.masses.at(WEST.0, WEST.1, 0),
-            m.masses.at(EAST.0, EAST.1, 0)
+        assert_eq!(
+            walks(&m, &[WEST, EAST], &Default::default()),
+            [[true, false], [false, true]]
+        );
+        assert_eq!(
+            walks(&m, &[WEST, EAST], &allowed),
+            [[true, true], [false, true]]
         );
     }
 
@@ -447,6 +485,55 @@ mod tests {
         assert_eq!(
             m.route(WEST, EAST, &Default::default(), true),
             Route::Through(WEST_DOOR, EAST_DOOR)
+        );
+        let points = [WEST, EAST];
+        let none = Default::default();
+        let reach = |wild: [bool; 2]| m.reach(&points, &wild, &none).walks[0] & 0b10 != 0;
+        assert!(!reach([false, false]));
+        assert!(reach([false, true]), "a walk that ends there takes it");
+        assert!(reach([true, false]), "and one that starts there");
+    }
+
+    fn walks(m: &WorldMap, points: &[Point], allowed: &HashSet<&str>) -> Vec<Vec<bool>> {
+        let reach = m.reach(points, &vec![false; points.len()], allowed);
+        let n = points.len();
+        (0..n)
+            .map(|i| {
+                (0..n)
+                    .map(|j| reach.walks[(i * n + j) / 8] & (1 << ((i * n + j) % 8)) != 0)
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_group_is_the_points_that_walk_to_each_other_both_ways() {
+        let none = Default::default();
+        let groups = |rows| map(rows).reach(&[WEST, EAST], &[false, false], &none).groups;
+        let one_way = groups(vec![(WEST_DOOR, EAST_DOOR, None, false)]);
+        assert_ne!(one_way[0], one_way[1]);
+        let both = groups(vec![
+            (WEST_DOOR, EAST_DOOR, None, false),
+            (EAST_DOOR, WEST_DOOR, None, false),
+        ]);
+        assert_eq!(both[0], both[1]);
+        let wild = groups(vec![
+            (WEST_DOOR, EAST_DOOR, None, true),
+            (EAST_DOOR, WEST_DOOR, None, true),
+        ]);
+        assert_ne!(wild[0], wild[1], "a group never leans on the wilderness");
+    }
+
+    #[test]
+    fn reach_knows_only_points_on_a_landmass_and_lets_them_walk_anywhere() {
+        let m = map(vec![]);
+        let outside = (10, 10, 0);
+        let reach = m.reach(&[WEST, outside], &[false, false], &Default::default());
+        assert_eq!(reach.known, [true, false]);
+        assert_eq!(reach.groups, [1, 0]);
+        assert_eq!(
+            walks(&m, &[WEST, EAST, outside], &Default::default()),
+            [[true, false, true], [false, true, true], [true, true, true]]
         );
     }
 }

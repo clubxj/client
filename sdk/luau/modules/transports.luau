@@ -729,7 +729,6 @@ end
 
 type Gated = {
 	keys: { string },
-	across: { Transport },
 	by_ends: { [string]: { Transport } },
 	at: number,
 	guards_shut: number,
@@ -829,14 +828,12 @@ local function gated(shortcuts: boolean?, held_items: { [number]: number }?): Ga
 	local c = new_check()
 	c.held = held_items
 	local keys: { string } = {}
-	local across: { Transport } = {}
 	local by_ends: { [string]: { Transport } } = {}
 	local function allow(t: Transport)
 		local o, d = t.origin :: Host.TransportTile, t.destination :: Host.TransportTile
 		local ends = `{o.x},{o.y},{o.plane}>{d.x},{d.y},{d.plane}`
 		by_ends[ends] = by_ends[ends] or {}
 		table.insert(by_ends[ends], t)
-		table.insert(across, t)
 	end
 	for _, kind in { "climb_gated", "link_gated" } do
 		for _, t in ipairs(rows_of(kind)) do
@@ -874,7 +871,7 @@ local function gated(shortcuts: boolean?, held_items: { [number]: number }?): Ga
 			table.insert(keys, `{ends}|{t.menu}`)
 		end
 	end
-	local made = { keys = keys, across = across, by_ends = by_ends, at = time(), guards_shut = guards_shut }
+	local made = { keys = keys, by_ends = by_ends, at = time(), guards_shut = guards_shut }
 	if held_items == nil then
 		gated_rows[on] = made
 	else
@@ -889,34 +886,6 @@ end
 
 local function tile_key(x: number, y: number, plane: number): number
 	return x * 65536 + y * 4 + plane
-end
-
-local landmass_of: { [number]: number } = {}
-
-local function learn_landmasses(points: { Tile })
-	local missing: { { x: number, y: number, plane: number } } = {}
-	local keys: { number } = {}
-	for _, p in ipairs(points) do
-		local plane = p.plane or 0
-		local key = tile_key(p.x, p.y, plane)
-		if landmass_of[key] == nil then
-			landmass_of[key] = 0
-			table.insert(missing, { x = p.x, y = p.y, plane = plane })
-			table.insert(keys, key)
-		end
-	end
-	if #missing > 0 then
-		local numbers = Host.landmasses(missing)
-		if numbers ~= nil then
-			for i, key in ipairs(keys) do
-				landmass_of[key] = numbers[i]
-			end
-		end
-	end
-end
-
-local function landmass(p: Tile): number
-	return landmass_of[tile_key(p.x, p.y, p.plane or 0)] or 0
 end
 
 type Route = {
@@ -1731,7 +1700,7 @@ local function offers_now(start: HubStart): boolean?
 	return offers
 end
 
-type Node = { x: number, y: number, plane: number, folded_y: number, under: boolean, mass: number, house: boolean }
+type Node = { x: number, y: number, plane: number, folded_y: number, under: boolean, house: boolean }
 
 type Legs = { [number]: { [number]: number | false } }
 
@@ -1951,8 +1920,15 @@ local function climbing_walk_ticks(from: Tile, goal: Tile, opts: Options): numbe
 	return ticks + gap(at, b) * Transports.WALK_TICKS_PER_TILE
 end
 
+local function folded_gap(a: Tile, b: Tile): number
+	local function fold(y: number): number
+		return if y >= Transports.UNDERGROUND then y - Transports.UNDERGROUND else y
+	end
+	return math.max(math.abs(a.x - b.x), math.abs(fold(a.y) - fold(b.y)))
+end
+
 local function planner_reaches(from: Tile, goal: Tile, opts: Options): boolean
-	if gap(from, goal) > Transports.CONFIRM_WALK_TILES then
+	if folded_gap(from, goal) > Transports.CONFIRM_WALK_TILES then
 		return false
 	end
 	local a, b = endpoints(from, goal)
@@ -1965,7 +1941,7 @@ local function planner_reaches(from: Tile, goal: Tile, opts: Options): boolean
 end
 
 local function planned_walk_ticks(from: Tile, goal: Tile, opts: Options): number?
-	local far = gap(from, goal)
+	local far = folded_gap(from, goal)
 	local range = Transports.PLANNED_WALK_TILES
 	if far < range.min or far > range.max then
 		return nil
@@ -1987,7 +1963,7 @@ function Transports.walkable(from: Tile, goal: Tile, options: Options?): boolean
 	return foot_route(from, goal, opts) or planner_reaches(from, goal, opts)
 end
 
-type Graph = { nodes: { Node }, out: { [number]: { Edge } } }
+type Graph = { nodes: { Node }, out: { [number]: { Edge } }, walks: string?, known: { boolean }, groups: { number } }
 
 local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: boolean): Graph
 	local House = lib("@volcren/house")
@@ -2007,12 +1983,13 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 		local n = at[key]
 		if n == nil then
 			n = #nodes + 1
-			nodes[n] = { x = p.x, y = p.y, plane = p.plane, folded_y = p.y, under = false, mass = 0, house = false }
+			nodes[n] = { x = p.x, y = p.y, plane = p.plane, folded_y = p.y, under = false, house = false }
 			at[key] = n
 		end
 		return n
 	end
-	nodes[1] = { x = from.x, y = from.y, plane = plane, folded_y = from.y, under = false, mass = 0, house = false }
+	nodes[1] = { x = from.x, y = from.y, plane = plane, folded_y = from.y, under = false, house = false }
+	at[tile_key(from.x, from.y, plane)] = 1
 	for i, goal in ipairs(goals) do
 		nodes[1 + i] = {
 			x = goal.x,
@@ -2020,9 +1997,13 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 			plane = goal.plane or plane,
 			folded_y = goal.y,
 			under = false,
-			mass = 0,
 			house = false,
 		}
+	end
+
+	local function lands_beside(t: Transport): boolean
+		local d = t.destination :: Host.TransportTile
+		return t.origin == nil and d.plane == plane and gap(d, from) < Transports.LAND_DISTANCE
 	end
 
 	local out: { [number]: { Edge } } = { [1] = {} }
@@ -2041,6 +2022,7 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 				not excluded
 				and not off[route.setting or route.group]
 				and not_failed(route.id)
+				and not lands_beside(route.transport)
 				and family.usable(route, check)
 			then
 				local t = route.transport
@@ -2057,33 +2039,19 @@ local function build_graph(from: Tile, goals: { Tile }, opts: Options, inside: b
 		prefer_house(nodes, out, at[tile_key(House.TILE.x, House.TILE.y, House.TILE.plane)], inside)
 	end
 
-	local ways = gated(opts.shortcuts, opts.held).across
-	local points: { Tile } = table.clone(nodes) :: any
-	for _, t in ipairs(ways) do
-		table.insert(points, t.origin :: Tile)
-		table.insert(points, t.destination :: Tile)
-	end
-	learn_landmasses(points)
-	local merged: { [number]: number } = {}
-	local function root_of(mass: number): number
-		while merged[mass] ~= nil do
-			mass = merged[mass]
-		end
-		return mass
-	end
-	for _, t in ipairs(ways) do
-		local a, b = landmass(t.origin :: Tile), landmass(t.destination :: Tile)
-		if a ~= 0 and b ~= 0 and root_of(a) ~= root_of(b) then
-			merged[root_of(a)] = root_of(b)
-		end
-	end
 	for _, n in ipairs(nodes) do
 		n.under = n.y >= Transports.UNDERGROUND
 		n.folded_y = if n.under then n.y - Transports.UNDERGROUND else n.y
-		n.mass = root_of(landmass(n))
 		n.house = n.x == House.TILE.x and n.y == House.TILE.y
 	end
-	return { nodes = nodes, out = out }
+	local reach = Host.world_reach(nodes :: any, gated(opts.shortcuts, opts.held).keys)
+	return {
+		nodes = nodes,
+		out = out,
+		walks = if reach then reach.walks else nil,
+		known = if reach then reach.known else table.create(#nodes, false),
+		groups = if reach then reach.groups else table.create(#nodes, 0),
+	}
 end
 
 local function straight_ticks(a: Node, b: Node): number
@@ -2091,11 +2059,13 @@ local function straight_ticks(a: Node, b: Node): number
 	return if a.under ~= b.under or a.plane ~= b.plane then ticks + Transports.PLANE_CHANGE_TICKS else ticks
 end
 
-local function walk_ticks(a: Node, b: Node): number
-	if a.house ~= b.house then
-		return math.huge
-	end
-	if a.mass ~= 0 and b.mass ~= 0 and a.mass ~= b.mass then
+local function walks(bits: string?, bit: number): boolean
+	return bits == nil or bit32.btest(string.byte(bits, bit // 8 + 1), bit32.lshift(1, bit % 8))
+end
+
+local function walk_ticks(g: Graph, u: number, v: number): number
+	local a, b = g.nodes[u], g.nodes[v]
+	if a.house ~= b.house or not walks(g.walks, (u - 1) * #g.nodes + v - 1) then
 		return math.huge
 	end
 	return straight_ticks(a, b)
@@ -2111,10 +2081,10 @@ local function shortest(g: Graph, legs: Legs, goals: number): Search
 	local xs: { number } = table.create(count, 0)
 	local ys: { number } = table.create(count, 0)
 	local levels: { number } = table.create(count, 0)
-	local masses: { number } = table.create(count, 0)
 	local houses: { boolean } = table.create(count, false)
+	local bits, groups = g.walks, g.groups
 	for i, n in ipairs(nodes) do
-		xs[i], ys[i], masses[i], houses[i] = n.x, n.folded_y, n.mass, n.house
+		xs[i], ys[i], houses[i] = n.x, n.folded_y, n.house
 		levels[i] = n.plane + (if n.under then 4 else 0)
 	end
 	local per_tile = Transports.WALK_TICKS_PER_TILE
@@ -2180,7 +2150,8 @@ local function shortest(g: Graph, legs: Legs, goals: number): Search
 			end
 		end
 		if s == u then
-			local ux, uy, level, mass, house = xs[u], ys[u], levels[u], masses[u], houses[u]
+			local ux, uy, level, house = xs[u], ys[u], levels[u], houses[u]
+			local row, group = (u - 1) * count - 1, groups[u]
 			local known = legs[u]
 			for v = 1, count do
 				local w = count + v
@@ -2191,7 +2162,7 @@ local function shortest(g: Graph, legs: Legs, goals: number): Search
 				local cost
 				if planned then
 					cost = best + planned
-				elseif mass == 0 or masses[v] == 0 or masses[v] == mass then
+				elseif groups[v] == group or walks(bits, row + v) then
 					local dx, dy = math.abs(ux - xs[v]), math.abs(uy - ys[v])
 					cost = best + (if dx > dy then dx else dy) * per_tile + (if levels[v] ~= level then climb else 0)
 				else
@@ -2244,7 +2215,7 @@ function Transports.costs(from: Tile, goals: { Tile }, options: Options?): { num
 	local search = shortest(g, {}, #goals)
 	local costs: { number } = {}
 	for i = 1, #goals do
-		costs[i] = if g.nodes[1 + i].mass == 0 then math.huge else cost_to(search, 1 + i)
+		costs[i] = if g.known[1 + i] then cost_to(search, 1 + i) else math.huge
 	end
 	return costs
 end
@@ -2263,7 +2234,6 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 	local plane = goal.plane or from.plane or 0
 	local g = build_graph(from, { { x = goal.x, y = goal.y, plane = plane } }, opts, inside)
 	local nodes = g.nodes
-	local origin, target = nodes[1], nodes[2]
 	local legs: Legs = {}
 	local function remember(u: number, v: number, ticks: number | false)
 		local row = legs[u]
@@ -2276,7 +2246,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 	local function walked(u: number, v: number): number
 		local row = legs[u]
 		local ticks = if row ~= nil then row[v] else nil
-		return if ticks then ticks else walk_ticks(nodes[u], nodes[v])
+		return if ticks then ticks else walk_ticks(g, u, v)
 	end
 	local function plan(u: number, v: number): boolean
 		local row = legs[u]
@@ -2284,20 +2254,15 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 			return false
 		end
 		local a, b = nodes[u], nodes[v]
-		local ticks = if walk_ticks(a, b) == math.huge then nil else planned_walk_ticks(a, b, opts)
-		if ticks == nil and walk_ticks(a, b) ~= math.huge then
+		local ticks = if walk_ticks(g, u, v) == math.huge then nil else planned_walk_ticks(a, b, opts)
+		if ticks == nil and walk_ticks(g, u, v) ~= math.huge then
 			ticks = climbing_walk_ticks(a, b, opts)
 		end
 		remember(u, v, ticks or false)
 		return true
 	end
 
-	local on_foot = origin.mass ~= 0
-		and target.mass ~= 0
-		and origin.mass ~= target.mass
-		and origin.house == target.house
-		and foot_route(from, goal, opts)
-	local base = if on_foot then straight_ticks(origin, target) else walk_ticks(origin, target)
+	local base = walk_ticks(g, 1, 2)
 	local planned = if not inside and base ~= math.huge then planned_walk_ticks(from, goal, opts) else nil
 	local climbing = if not inside
 			and base ~= math.huge
@@ -2305,7 +2270,7 @@ function Transports.choose(from: Tile, goal: Tile, options: Options?): Choice?
 		then climbing_walk_ticks(from, goal, opts)
 		else nil
 	local direct = planned or climbing or base
-	remember(1, 2, if planned ~= nil or climbing ~= nil or on_foot then direct else false)
+	remember(1, 2, if planned ~= nil or climbing ~= nil then direct else false)
 
 	local best: { Step }? = nil
 	local ticks = math.huge

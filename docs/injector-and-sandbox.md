@@ -18,7 +18,7 @@ Library and CLI for everything outside the client: find clients, inject the agen
 | `async_input.rs`, `input_jobs.rs`          | Per-run input `Worker`, `Pace`, held button/key tracking                                        |
 | `cache.rs`, `collision.rs`, `pathfinding.rs` | Cache collision maps, `find_path`, the game's own walk-click router (`game_route`, `target_route`) |
 | `scene_collision.rs`, `scene_graph.rs`     | Live scene collision; randomized `scene_route` lattice                                          |
-| `nav.rs`, `landmass.rs`, `transports.rs`   | `nav_plan` planner, world landmasses/`world_route`, transport rows                              |
+| `nav.rs`, `landmass.rs`, `transports.rs`   | `nav_plan` planner, world landmasses/`world_route`/`world_reach`, transport rows                |
 | `config.rs`                                | Cache config definitions                                                                        |
 | `debug_shapes.rs`                          | The run's world drawings (`debug_shapes`), shown only while Script debugging is on              |
 | `form.rs`                                  | Settings form spec/validation and all `\u{1e}` line prefixes shared with the loader             |

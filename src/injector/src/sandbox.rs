@@ -30,13 +30,13 @@ use crate::{
     ItemWatcher, PacketWatcher, ScriptWatcher, cache_files, cache_locs, chat_messages, client_cycle, connection,
     draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path, game_state, game_val_names,
     ground_items, in_instance, item_container, item_names, item_params, item_placeholder,
-    item_stackable, item_two_handed, landmasses, loc_model, loc_shown, locs, map_regions, menu,
+    item_stackable, item_two_handed, loc_model, loc_shown, locs, map_regions, menu,
     menu_click, menu_layout, menu_open, movement, nav_plan, npc_actions, npc_hitsplats, npc_model,
     last_script_run, npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats, player_model,
     player_overhead_text, player_plane, players, project_from, projectiles, raw_packet_layouts,
     reach_route, reach_tiles, scene_collision, scene_route, selected_widget, send_input,
     send_input_with, server_tile, spot_anims, sub_interfaces, varbit, varc, varp_value, varps,
-    wait_watchers, widget, widget_children, widget_model, world_route, world_select,
+    wait_watchers, widget, widget_children, widget_model, world_reach, world_route, world_select,
 };
 #[cfg(not(windows))]
 use offline::*;
@@ -149,7 +149,7 @@ mod offline {
         fn varp_value(u32, usize) -> Option<i32>;
         fn varps(u32) -> Option<Vec<i32>>;
         fn varbit(u32, i32) -> Option<i32>;
-        fn landmasses(u32, &[[i32; 3]]) -> Vec<u32>;
+        fn world_reach(u32, &[crate::nav::Point], &[String]) -> crate::landmass::Reach;
         fn cache_files(u32, u32, &[[i32; 2]]) -> Vec<Option<Vec<u8>>>;
         fn enum_def(u32, i32) -> Option<crate::config::EnumDef>;
         fn item_params(u32, &[i32]) -> Vec<Option<BTreeMap<u32, crate::config::Value>>>;
@@ -1968,13 +1968,23 @@ pub fn run_with_modules(
         },
         |lua, file| file_value(lua, file, mlua::Value::Nil),
     )?;
-    s.query("landmasses", |pid, points: Vec<mlua::Table>| {
-        let points = points
-            .iter()
-            .map(|t| point_arg(t, "a point").map(|(x, y, plane)| [x, y, plane]))
-            .collect::<Result<Vec<[i32; 3]>, String>>()?;
-        landmasses(pid, &points)
-    })?;
+    s.query_with(
+        "world_reach",
+        |pid, (points, allow): (Vec<mlua::Table>, Option<Vec<String>>)| {
+            let points = points
+                .iter()
+                .map(|t| point_arg(t, "a point"))
+                .collect::<Result<Vec<_>, String>>()?;
+            world_reach(pid, &points, &allow.unwrap_or_default())
+        },
+        |lua, reach| {
+            let table = lua.create_table()?;
+            table.set("known", reach.known)?;
+            table.set("groups", reach.groups)?;
+            table.set("walks", lua.create_string(&reach.walks)?)?;
+            Ok(mlua::Value::Table(table))
+        },
+    )?;
     s.query(
         "world_route",
         |pid, (from, to, allow): (mlua::Table, mlua::Table, Option<Vec<String>>)| {
@@ -3318,10 +3328,25 @@ Host.game_state = function() return { game_state = 30, skills = { { name = 'Magi
 Host.varbit = function() return 0 end
 Host.varp = function() return 0 end
 Host.item_container = function(id) return if id == T.INVENTORY then stage.inventory elseif id == T.WORN then stage.worn elseif id == 95 then stage.bank else {} end
-Host.landmasses = function(points)
-    local out = {}
-    for i, p in ipairs(points) do out[i] = if p.x >= 5000 then 2 else 1 end
-    return out
+Host.world_reach = function(points, keys)
+    local n = #points
+    local bytes = table.create((n * n + 7) // 8, 0)
+    for i, a in ipairs(points) do
+        for j, b in ipairs(points) do
+            local route = Host.world_route(a, b, keys)
+            if route == nil or route.reachable then
+                local bit = (i - 1) * n + j - 1
+                bytes[bit // 8 + 1] = bit32.bor(bytes[bit // 8 + 1], bit32.lshift(1, bit % 8))
+            end
+        end
+    end
+    local walks = ''
+    for at = 1, #bytes, 4096 do
+        walks ..= string.char(table.unpack(bytes, at, math.min(at + 4095, #bytes)))
+    end
+    local groups = table.create(n, 0)
+    for i in ipairs(points) do groups[i] = i end
+    return { known = table.create(n, true), groups = groups, walks = walks }
 end
 Host.nav_plan = function() stage.nav_plans += 1 return { reached = stage.plan_reaches, tiles = stage.plan_tiles, actions = {} } end
 Host.world_route = function(a, b, keys)
@@ -3375,6 +3400,25 @@ stage.plan_reaches = true
 stage.plan_tiles = table.create(120, home)
 local c = T.choose(home, goal)
 assert(c and c.spell == 'Near Teleport', 'a 120-tile route makes the teleport worth it')
+"#,
+        );
+    }
+
+    #[test]
+    fn a_winding_walk_underground_is_costed_along_the_planners_route() {
+        chooser_test(
+            r#"
+local cave = tile(3030, 9400)
+stage.rows = { row('teleportation_spells', 'Cave Teleport', nil, cave) }
+Host.world_route = function(a, b)
+    if (a.y >= 6400) == (b.y >= 6400) then return { known = true, reachable = true } end
+    return { known = true, reachable = true, from = home, to = tile(3000, 9400) }
+end
+assert(T.choose(home, cave) == nil, 'down the ladder at home and thirty tiles on')
+stage.plan_reaches = true
+stage.plan_tiles = table.create(120, home)
+local c = T.choose(home, cave)
+assert(c and c.spell == 'Cave Teleport', 'not 6400 tiles away, so the 120-tile route is costed')
 "#,
         );
     }
@@ -4334,6 +4378,18 @@ assert(c and c.kind == 'charter', 'not a teleport to the spot it stands on, just
     }
 
     #[test]
+    fn a_teleport_that_lands_beside_the_player_is_no_way() {
+        chooser_test(
+            r#"
+local nook = tile(3003, 3000)
+stage.rows = { row('teleportation_spells', 'Nook Teleport', nil, nook) }
+Host.world_route = function(a, b) return { known = true, reachable = a.x ~= home.x or b.x == home.x } end
+assert(T.choose(home, far) == nil, 'landing beside home is not a way out of it')
+"#,
+        );
+    }
+
+    #[test]
     fn a_walk_out_from_underground_is_costed_along_its_climbs() {
         chooser_test(
             r#"
@@ -4356,7 +4412,7 @@ assert(T.choose(home, far).spell == 'Good Teleport', 'the way out of the cave co
     }
 
     #[test]
-    fn gated_rows_are_told_to_the_planner_and_ways_across_join_landmasses() {
+    fn gated_rows_are_told_to_the_planner_and_ways_across_let_a_walk_through() {
         chooser_test(
             r#"
 local chop = row('climb_gated', '', tile(1, 1), tile(1, 1, 1), { items = 'AXE=1' })
@@ -4375,7 +4431,7 @@ assert(keys['1,1,0>1,1,1'] and keys['4999,3000,0>5001,3000,0'], 'a worn axe coun
 assert(not keys['4999,3100,0>5001,3100,0'], 'a boost does not count for a shortcut')
 assert(not keys['3100,3600,0>3100,3610,0'], 'and a shortcut in the wilderness never does')
 T.MIN_SAVING_TICKS = 1000
-assert(T.choose(from, to) == nil, 'the stile joins the landmasses: walking is possible')
+assert(T.choose(from, to) == nil, 'the stile lets the walk across')
 "#,
         );
     }

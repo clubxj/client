@@ -649,6 +649,26 @@ for _, e in ipairs((Host.enum_def(1981) or { entries = {} }).entries) do
 end
 ```
 
+## Host.world_reach
+
+Definition:
+```luau
+Host.world_reach: (points: { NavTile }, allow_climbs: { string }?) -> (WorldReach?, string?)
+```
+Which of `points` can walk to which, by the rules of `Host.world_route`: every climb, link and exit in its own direction, the gated ones in `allow_climbs`, and Wilderness ones only for a walk that starts or ends there. `walks` holds a bit per pair, row by row: the walk from point `i` to point `j` is bit `(i - 1) * #points + (j - 1)`, counted from the lowest bit of the first byte. `known[i]` is false for a point on no landmass (no standable tile within 3 tiles); a walk from or to it counts as possible, as `world_route` calls it unknown. `groups[i]` numbers the points that can walk to each other both ways without the Wilderness (0 for a point on no landmass): two points in one group can always walk between them, so the planner reads `walks` only for points in different groups, which keeps its search as quick as comparing landmass numbers. The planner (`Transports.choose`) asks this once per plan, so a walk it weighs is one the walker can make.
+
+Example:
+```luau
+local Transports = require("@volcren/transports")
+
+local points = { { x = 3592, y = 3337, plane = 0 }, { x = 3552, y = 3440, plane = 0 } }
+local reach = Host.world_reach(points, Transports.allowed_climbs())
+if reach then
+	local bit = (1 - 1) * #points + (2 - 1)
+	print(bit32.btest(string.byte(reach.walks, bit // 8 + 1), bit32.lshift(1, bit % 8)))
+end
+```
+
 ## Host.world_route
 
 Definition:
@@ -663,20 +683,6 @@ local Transports = require("@volcren/transports")
 
 local way = Host.world_route({ x = 3222, y = 3218, plane = 0 }, { x = 2884, y = 9798, plane = 0 }, Transports.allowed_climbs())
 print(way and way.reachable)
-```
-
-## Host.landmasses
-
-Definition:
-```luau
-Host.landmasses: (points: { { x: number, y: number, plane: number } }) -> ({ number }?, string?)
-```
-Landmass number per point, from a flood fill of the cache collision on every plane (closed doors open, climbs not followed): equal numbers are walkable between. 0 means no standable tile within 3 tiles. The first call after a game update takes a few seconds.
-
-Example:
-```luau
-local n = Host.landmasses({ { x = 3213, y = 3424, plane = 0 }, { x = 2797, y = 3175, plane = 0 } })
-print(n and n[1] == n[2])
 ```
 
 ## Host.cache_file
