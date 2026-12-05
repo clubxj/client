@@ -6,6 +6,7 @@ use std::{
     hash::{Hash, Hasher},
     io,
     iter::once,
+    marker::PhantomData,
     mem::{self, size_of, transmute},
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
@@ -60,13 +61,13 @@ use windows_sys::{
 };
 
 use decode::shapes::Shape;
-use ipc::world_shapes::{self, Channel, World};
+use ipc::world_shapes::{self, World};
 use ipc::{
-    HEADER_SIZE, Header, IMAGE_DATA_SIZE, INITIAL_CURSOR_SIZE, Incompatible, frame_event_name,
-    image_fits, initial_cursor_name,
+    HEADER_SIZE, Header, IMAGE_DATA_SIZE, INITIAL_CURSOR_SIZE, Incompatible, Mapped,
+    frame_event_name, image_fits, initial_cursor_name,
     item_log::{self, item_log_memory_name, item_wake_event_name},
     overlay_mode, overlay_offset,
-    packets::{self as packet_log, LOG_SIZE, Log, direction, packets_memory_name},
+    packets::{self as packet_log, Log, direction, packets_memory_name},
     proxy::{self as proxy_memory, Request as ProxyRequest},
     read::short_string_text,
     request_mutex_name,
@@ -78,10 +79,10 @@ use ipc::{
     state::{
         ActRequest, ActState, CACHE_BATCH, CACHE_FILE_MISSING, CACHE_FILE_NO_ROOM, CacheReply,
         CacheRequest, HiderRequest, HiderStatus, ITEM_ICON_HEIGHT, ITEM_ICON_SHOW_COUNT,
-        ITEM_ICON_WIDTH, LAYOUT_SIZE, Layout, ModelRequest, ReadError, Shared,
-        TotalXpRequest, WorkerRequest, WorldLayout, cache_status, game_state::LOGGED_IN,
-        hider_status, model_target, name_status, part, state_memory_name, total_xp_status,
-        worker_kind, worker_status,
+        ITEM_ICON_WIDTH, LAYOUT_SIZE, Layout, ModelRequest, ReadError, Shared, TotalXpRequest,
+        WorkerRequest, WorldLayout, cache_status, game_state::LOGGED_IN, hider_status,
+        model_target, name_status, part, state_memory_name, total_xp_status, worker_kind,
+        worker_status,
     },
     unload_event_name,
     varc_log::{self, varc_log_memory_name},
@@ -714,15 +715,20 @@ impl Session {
         Ok(self.shared.get_or_init(|| view))
     }
 
-    fn world(&self, pid: u32) -> Result<*mut World, String> {
-        if let Some(view) = self.world.get() {
-            return Ok(view.ptr::<World>().as_ptr());
-        }
-        let mapping = open_mapping(world_shapes::mapping_name(pid), FILE_MAP_WRITE)
-            .ok_or_else(|| format!("agent in client {pid} has no world drawings; reload it"))?;
-        let view = View::new(mapping, FILE_MAP_WRITE, world_shapes::SIZE)
-            .map_err(|e| format!("Cannot map client {pid}'s world drawings: {e}"))?;
-        Ok(self.world.get_or_init(|| view).ptr::<World>().as_ptr())
+    fn world(&self, pid: u32) -> Result<Mapped<'_, World>, String> {
+        let view = match self.world.get() {
+            Some(view) => view,
+            None => {
+                let mapping = open_mapping(world_shapes::mapping_name(pid), FILE_MAP_WRITE)
+                    .ok_or_else(|| {
+                        format!("agent in client {pid} has no world drawings; reload it")
+                    })?;
+                let view = View::new(mapping, FILE_MAP_WRITE, world_shapes::SIZE)
+                    .map_err(|e| format!("Cannot map client {pid}'s world drawings: {e}"))?;
+                self.world.get_or_init(|| view)
+            }
+        };
+        Ok(unsafe { Mapped::attach(view.ptr()) })
     }
 
     fn request_mutex(&self, pid: u32, message: u32) -> Option<Arc<Handle>> {
@@ -3740,44 +3746,50 @@ struct LogKind<L> {
     what: &'static str,
     finds: &'static str,
     memory_name: fn(u32) -> String,
-    size: usize,
-    compatible: unsafe fn(*const L) -> bool,
+    compatible: fn(Mapped<'_, L>) -> bool,
+}
+
+struct LogView<L> {
+    view: View,
+    layout: PhantomData<L>,
+}
+
+impl<L> LogView<L> {
+    fn log(&self) -> Mapped<'_, L> {
+        unsafe { Mapped::attach(self.view.ptr()) }
+    }
 }
 
 const PACKET_LOG: LogKind<Log> = LogKind {
     what: "packet",
     finds: "the packet functions",
     memory_name: packets_memory_name,
-    size: LOG_SIZE,
-    compatible: packet_log::is_compatible,
+    compatible: |log| log.is_compatible(),
 };
 
 const SCRIPT_LOG: LogKind<script_log::Log> = LogKind {
     what: "script",
     finds: "the script runner",
     memory_name: script_runs_memory_name,
-    size: script_log::LOG_SIZE,
-    compatible: script_log::is_compatible,
+    compatible: |log| log.is_compatible(),
 };
 
 const VARC_LOG: LogKind<varc_log::Log> = LogKind {
     what: "varc",
     finds: "the varc setters",
     memory_name: varc_log_memory_name,
-    size: varc_log::LOG_SIZE,
-    compatible: varc_log::is_compatible,
+    compatible: |log| log.is_compatible(),
 };
 
 const ITEM_LOG: LogKind<item_log::Log> = LogKind {
     what: "item",
     finds: "the item container writes",
     memory_name: item_log_memory_name,
-    size: item_log::LOG_SIZE,
-    compatible: item_log::is_compatible,
+    compatible: |log| log.is_compatible(),
 };
 
 impl<L> LogKind<L> {
-    fn open(&self, pid: u32, access: FILE_MAP, unmapped_hint: &str) -> Result<View, String> {
+    fn open(&self, pid: u32, access: FILE_MAP, unmapped_hint: &str) -> Result<LogView<L>, String> {
         let what = self.what;
         let mapping = open_mapping((self.memory_name)(pid), access).ok_or_else(|| {
             format!(
@@ -3785,9 +3797,13 @@ impl<L> LogKind<L> {
                 self.finds
             )
         })?;
-        let view = View::new(mapping, access, self.size)
+        let view = View::new(mapping, access, size_of::<L>())
             .map_err(|_| format!("Cannot map the {what} log of client {pid}{unmapped_hint}"))?;
-        if !unsafe { (self.compatible)(view.ptr::<L>().as_ptr()) } {
+        let view = LogView {
+            view,
+            layout: PhantomData,
+        };
+        if !(self.compatible)(view.log()) {
             return Err(format!(
                 "The {what} log of client {pid} has another layout{RELOAD}"
             ));
@@ -3795,9 +3811,9 @@ impl<L> LogKind<L> {
         Ok(view)
     }
 
-    fn read<T>(&self, pid: u32, read: impl FnOnce(*const L) -> T) -> Result<T, String> {
+    fn read<T>(&self, pid: u32, read: impl FnOnce(Mapped<'_, L>) -> T) -> Result<T, String> {
         let view = self.open(pid, FILE_MAP_READ, "")?;
-        Ok(read(view.ptr::<L>().as_ptr()))
+        Ok(read(view.log()))
     }
 }
 
@@ -3817,9 +3833,7 @@ fn claim_slot(
 }
 
 pub fn packets(pid: u32, since: u64, limit: usize) -> Result<crate::PacketPage, String> {
-    let page = PACKET_LOG.read(pid, |log| unsafe {
-        packet_log::read_since(log, since, limit)
-    })?;
+    let page = PACKET_LOG.read(pid, |log| log.read_since(since, limit))?;
     Ok(crate::PacketPage {
         next: page.next,
         dropped: page.dropped,
@@ -3839,7 +3853,7 @@ pub fn packets(pid: u32, since: u64, limit: usize) -> Result<crate::PacketPage, 
 }
 
 pub fn raw_packet_layouts(pid: u32) -> Result<Option<Vec<packet_log::Layout>>, String> {
-    PACKET_LOG.read(pid, |log| unsafe { packet_log::read_layouts(log) })
+    PACKET_LOG.read(pid, |log| log.read_layouts())
 }
 
 pub fn packet_layouts(pid: u32) -> Result<Option<Vec<crate::PacketLayout>>, String> {
@@ -3864,7 +3878,7 @@ pub fn packet_layouts(pid: u32) -> Result<Option<Vec<crate::PacketLayout>>, Stri
 }
 
 pub fn movement(pid: u32) -> Result<Option<crate::Movement>, String> {
-    let Some(seen) = PACKET_LOG.read(pid, |log| unsafe { packet_log::movement(log) })? else {
+    let Some(seen) = PACKET_LOG.read(pid, |log| log.movement())? else {
         return Ok(None);
     };
     let (layout, memory) = reader(
@@ -3893,7 +3907,7 @@ pub fn movement(pid: u32) -> Result<Option<crate::Movement>, String> {
 }
 
 pub struct PacketWatcher {
-    view: View,
+    view: LogView<Log>,
     event: Handle,
     slot: u32,
     filter: packet_log::Filter,
@@ -3903,13 +3917,13 @@ pub struct PacketWatcher {
 impl PacketWatcher {
     pub fn new(pid: u32) -> Result<Self, String> {
         let view = PACKET_LOG.open(pid, FILE_MAP_READ | FILE_MAP_WRITE, RELOAD)?;
-        let log = view.ptr::<Log>().as_ptr();
+        let log = view.log();
         let (slot, event) = claim_slot(
-            |create| unsafe { packet_log::subscribe(log, create) },
+            |create| log.subscribe(create),
             |slot| packet_log::packet_wake_event_name(pid, slot),
         )
         .ok_or_else(|| format!("Too many readers are waiting for packets in client {pid}"))?;
-        let next = unsafe { packet_log::written(log) };
+        let next = log.written();
         Ok(Self {
             view,
             event,
@@ -3919,17 +3933,17 @@ impl PacketWatcher {
         })
     }
 
-    fn log(&self) -> *const Log {
-        self.view.ptr::<Log>().as_ptr()
+    fn log(&self) -> Mapped<'_, Log> {
+        self.view.log()
     }
 
     pub fn set_filter(&mut self, filter: packet_log::Filter) {
         self.filter = filter;
-        unsafe { packet_log::set_filter(self.log(), self.slot, &filter) };
+        self.log().set_filter(self.slot, &filter);
     }
 
     pub fn written(&self) -> u64 {
-        unsafe { packet_log::written(self.log()) }
+        self.log().written()
     }
 
     fn pending(&self) -> bool {
@@ -3937,7 +3951,7 @@ impl PacketWatcher {
     }
 
     pub fn read(&mut self, limit: usize) -> packet_log::Page {
-        let mut page = unsafe { packet_log::read_since(self.log(), self.next, limit) };
+        let mut page = self.log().read_since(self.next, limit);
         self.next = page.next;
         page.entries
             .retain(|entry| packet_log::filter_has(&self.filter, entry.direction, entry.opcode));
@@ -3947,12 +3961,12 @@ impl PacketWatcher {
 
 impl Drop for PacketWatcher {
     fn drop(&mut self) {
-        unsafe { packet_log::unsubscribe(self.log(), self.slot) };
+        self.log().unsubscribe(self.slot);
     }
 }
 
 pub struct ScriptWatcher {
-    view: View,
+    view: LogView<script_log::Log>,
     event: Handle,
     slot: u32,
     filter: script_log::Filter,
@@ -3962,13 +3976,13 @@ pub struct ScriptWatcher {
 impl ScriptWatcher {
     pub fn new(pid: u32) -> Result<Self, String> {
         let view = SCRIPT_LOG.open(pid, FILE_MAP_READ | FILE_MAP_WRITE, RELOAD)?;
-        let log = view.ptr::<script_log::Log>().as_ptr();
+        let log = view.log();
         let (slot, event) = claim_slot(
-            |create| unsafe { script_log::subscribe(log, create) },
+            |create| log.subscribe(create),
             |slot| script_wake_event_name(pid, slot),
         )
         .ok_or_else(|| format!("Too many readers are waiting for script runs in client {pid}"))?;
-        let next = unsafe { script_log::written(log) };
+        let next = log.written();
         Ok(Self {
             view,
             event,
@@ -3978,21 +3992,21 @@ impl ScriptWatcher {
         })
     }
 
-    fn log(&self) -> *const script_log::Log {
-        self.view.ptr::<script_log::Log>().as_ptr()
+    fn log(&self) -> Mapped<'_, script_log::Log> {
+        self.view.log()
     }
 
     pub fn set_filter(&mut self, filter: script_log::Filter) {
         self.filter = filter;
-        unsafe { script_log::set_filter(self.log(), self.slot, &filter) };
+        self.log().set_filter(self.slot, &filter);
     }
 
     pub fn written(&self) -> u64 {
-        unsafe { script_log::written(self.log()) }
+        self.log().written()
     }
 
     pub fn read(&mut self, limit: usize) -> Vec<script_log::Entry> {
-        let page = unsafe { script_log::read_since(self.log(), self.next, limit) };
+        let page = self.log().read_since(self.next, limit);
         self.next = page.next;
         page.entries
             .into_iter()
@@ -4006,15 +4020,14 @@ impl ScriptWatcher {
 
 impl Drop for ScriptWatcher {
     fn drop(&mut self) {
-        unsafe { script_log::unsubscribe(self.log(), self.slot) };
+        self.log().unsubscribe(self.slot);
     }
 }
 
 pub fn last_script_run(pid: u32, id: i32) -> Result<Option<script_log::Entry>, String> {
-    SCRIPT_LOG.read(pid, |log| unsafe {
-        let written = script_log::written(log);
-        let page = script_log::read_since(
-            log,
+    SCRIPT_LOG.read(pid, |log| {
+        let written = log.written();
+        let page = log.read_since(
             written.saturating_sub(script_log::SLOT_COUNT as u64),
             script_log::SLOT_COUNT,
         );
@@ -4169,47 +4182,46 @@ pub fn set_cursor(pid: u32, cursor: &crate::Cursor) -> Result<(), String> {
 pub fn publish_world(pid: u32, channel: usize, shapes: &[Shape]) -> Result<(), String> {
     let session = session(pid)?;
     let world = session.world(pid)?;
-    unsafe {
-        let font = World::font(world);
-        if world_shapes::Font::sequence(font) == 0
-            && shapes
-                .iter()
-                .any(|s| matches!(s, Shape::Label { .. } | Shape::ScreenLabel { .. }))
-        {
-            let bold = cache_font(pid, crate::font::B12_FULL)?;
-            let plain = label_font(pid)?;
-            let fonts = crate::font::Font::encode_all(&[&plain, &bold]);
-            world_shapes::Font::publish(font, std::process::id(), &fonts)?;
-        }
-        let at = World::channel(world, channel)
-            .ok_or_else(|| format!("there is no world channel {channel}"))?;
-        let bytes = decode::shapes::encode(shapes);
-        let mut hasher = DefaultHasher::new();
-        bytes.hash(&mut hasher);
-        let hash = hasher.finish();
-        let mut published = lock(&PUBLISHED);
-        let last = published
-            .iter_mut()
-            .find(|p| p.pid == pid && p.channel == channel);
-        if last
-            .as_ref()
-            .is_some_and(|p| p.sequence == Channel::sequence(at) && p.hash == hash)
-        {
-            return Ok(());
-        }
-        Channel::publish(at, std::process::id(), &bytes)?;
-        let sequence = Channel::sequence(at);
-        match last {
-            Some(last) => (last.sequence, last.hash) = (sequence, hash),
-            None => published.push(Published {
-                pid,
-                channel,
-                sequence,
-                hash,
-            }),
-        }
-        Ok(())
+    let font = world.font();
+    if font.sequence() == 0
+        && shapes
+            .iter()
+            .any(|s| matches!(s, Shape::Label { .. } | Shape::ScreenLabel { .. }))
+    {
+        let bold = cache_font(pid, crate::font::B12_FULL)?;
+        let plain = label_font(pid)?;
+        let fonts = crate::font::Font::encode_all(&[&plain, &bold]);
+        font.publish(std::process::id(), &fonts)?;
     }
+    let at = world
+        .channel(channel)
+        .ok_or_else(|| format!("there is no world channel {channel}"))?;
+    let bytes = decode::shapes::encode(shapes);
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let hash = hasher.finish();
+    let mut published = lock(&PUBLISHED);
+    let last = published
+        .iter_mut()
+        .find(|p| p.pid == pid && p.channel == channel);
+    if last
+        .as_ref()
+        .is_some_and(|p| p.sequence == at.sequence() && p.hash == hash)
+    {
+        return Ok(());
+    }
+    at.publish(std::process::id(), &bytes)?;
+    let sequence = at.sequence();
+    match last {
+        Some(last) => (last.sequence, last.hash) = (sequence, hash),
+        None => published.push(Published {
+            pid,
+            channel,
+            sequence,
+            hash,
+        }),
+    }
+    Ok(())
 }
 
 struct Published {
@@ -5614,9 +5626,7 @@ unsafe fn put_layer_pixel(
 }
 
 pub fn script_runs(pid: u32, since: u64, limit: usize) -> Result<crate::ScriptPage, String> {
-    let page = SCRIPT_LOG.read(pid, |log| unsafe {
-        script_log::read_since(log, since, limit)
-    })?;
+    let page = SCRIPT_LOG.read(pid, |log| log.read_since(since, limit))?;
     Ok(crate::ScriptPage {
         next: page.next,
         dropped: page.dropped,
@@ -5646,9 +5656,7 @@ pub fn script_runs(pid: u32, since: u64, limit: usize) -> Result<crate::ScriptPa
 }
 
 pub fn varc_changes(pid: u32, since: u64, limit: usize) -> Result<crate::VarcPage, String> {
-    let page = VARC_LOG.read(pid, |log| unsafe {
-        varc_log::read_since(log, since, limit)
-    })?;
+    let page = VARC_LOG.read(pid, |log| log.read_since(since, limit))?;
     let text = |bytes: &[u8], length: u32| {
         let mut text = String::from_utf8_lossy(bytes).into_owned();
         if (bytes.len() as u32) < length {
@@ -5688,21 +5696,21 @@ pub fn varc_changes(pid: u32, since: u64, limit: usize) -> Result<crate::VarcPag
 }
 
 pub fn item_changes(pid: u32, since: u64, limit: usize) -> Result<crate::ItemPage, String> {
-    let page = ITEM_LOG.read(pid, |log| unsafe {
+    let page = ITEM_LOG.read(pid, |log| {
         if since == crate::ITEM_CHANGES_NOW {
             item_log::Page {
-                next: item_log::written(log),
+                next: log.written(),
                 ..Default::default()
             }
         } else {
-            item_log::read_since(log, since, limit)
+            log.read_since(since, limit)
         }
     })?;
     Ok(item_page(page))
 }
 
 pub struct ItemWatcher {
-    view: View,
+    view: LogView<item_log::Log>,
     event: Handle,
     slot: u32,
     next: u64,
@@ -5711,13 +5719,13 @@ pub struct ItemWatcher {
 impl ItemWatcher {
     pub fn new(pid: u32) -> Result<Self, String> {
         let view = ITEM_LOG.open(pid, FILE_MAP_READ | FILE_MAP_WRITE, "")?;
-        let log = view.ptr::<item_log::Log>().as_ptr();
+        let log = view.log();
         let (slot, event) = claim_slot(
-            |create| unsafe { item_log::subscribe(log, create) },
+            |create| log.subscribe(create),
             |slot| item_wake_event_name(pid, slot),
         )
         .ok_or_else(|| format!("Too many readers are waiting for item changes in client {pid}"))?;
-        let next = unsafe { item_log::written(log) };
+        let next = log.written();
         Ok(Self {
             view,
             event,
@@ -5726,12 +5734,12 @@ impl ItemWatcher {
         })
     }
 
-    fn log(&self) -> *const item_log::Log {
-        self.view.ptr::<item_log::Log>().as_ptr()
+    fn log(&self) -> Mapped<'_, item_log::Log> {
+        self.view.log()
     }
 
     fn pending(&self) -> bool {
-        unsafe { item_log::written(self.log()) > self.next }
+        self.log().written() > self.next
     }
 
     fn wait(&self, timeout: Duration) -> bool {
@@ -5740,7 +5748,7 @@ impl ItemWatcher {
     }
 
     pub fn read(&mut self, limit: usize) -> crate::ItemPage {
-        let page = unsafe { item_log::read_since(self.log(), self.next, limit) };
+        let page = self.log().read_since(self.next, limit);
         self.next = page.next;
         item_page(page)
     }
@@ -5748,7 +5756,7 @@ impl ItemWatcher {
 
 impl Drop for ItemWatcher {
     fn drop(&mut self) {
-        unsafe { item_log::unsubscribe(self.log(), self.slot) };
+        self.log().unsubscribe(self.slot);
     }
 }
 

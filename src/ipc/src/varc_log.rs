@@ -1,4 +1,4 @@
-use crate::ring;
+use crate::{ring, Mapped};
 use alloc::{format, string::String, vec::Vec};
 use core::{
     ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
@@ -36,8 +36,8 @@ pub(crate) struct Slot {
 }
 
 impl ring::Slot for Slot {
-    fn commit(&self) -> &AtomicU64 {
-        &self.commit
+    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
+        &*addr_of!((*slot).commit)
     }
 }
 
@@ -79,59 +79,69 @@ pub struct Change<'a> {
 
 pub(crate) type Page = ring::Page<Entry>;
 
-pub unsafe fn init(log: *mut Log) {
-    ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*log).header));
-}
+impl Mapped<'_, Log> {
+    pub fn init(self) {
+        unsafe { ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*self.as_ptr()).header)) }
+    }
 
-pub unsafe fn is_compatible(log: *const Log) -> bool {
-    ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*log).header))
-}
+    pub fn is_compatible(self) -> bool {
+        unsafe {
+            ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*self.as_ptr()).header))
+        }
+    }
 
-pub unsafe fn push(log: *const Log, time_ms: u64, change: &Change) {
-    let (old_text, old_stored) = ring::prefix::<TEXT_SIZE>(change.old_text);
-    let (new_text, new_stored) = ring::prefix::<TEXT_SIZE>(change.new_text);
-    ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
-        write_volatile(addr_of_mut!((*slot).time_ms), time_ms);
-        write_volatile(addr_of_mut!((*slot).index), change.index);
-        write_volatile(addr_of_mut!((*slot).kind), change.kind);
-        write_volatile(addr_of_mut!((*slot).old_known), change.old_known as u8);
-        write_volatile(addr_of_mut!((*slot).old_int), change.old_int);
-        write_volatile(addr_of_mut!((*slot).new_int), change.new_int);
-        write_volatile(addr_of_mut!((*slot).old_length), change.old_length);
-        write_volatile(addr_of_mut!((*slot).new_length), change.new_length);
-        write_volatile(addr_of_mut!((*slot).old_text), old_text);
-        write_volatile(addr_of_mut!((*slot).new_text), new_text);
-        write_volatile(addr_of_mut!((*slot).old_stored), old_stored);
-        write_volatile(addr_of_mut!((*slot).new_stored), new_stored);
-    });
-}
+    pub fn push(self, time_ms: u64, change: &Change) {
+        let (old_text, old_stored) = ring::prefix::<TEXT_SIZE>(change.old_text);
+        let (new_text, new_stored) = ring::prefix::<TEXT_SIZE>(change.new_text);
+        let log = self.as_ptr();
+        unsafe {
+            ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
+                write_volatile(addr_of_mut!((*slot).time_ms), time_ms);
+                write_volatile(addr_of_mut!((*slot).index), change.index);
+                write_volatile(addr_of_mut!((*slot).kind), change.kind);
+                write_volatile(addr_of_mut!((*slot).old_known), change.old_known as u8);
+                write_volatile(addr_of_mut!((*slot).old_int), change.old_int);
+                write_volatile(addr_of_mut!((*slot).new_int), change.new_int);
+                write_volatile(addr_of_mut!((*slot).old_length), change.old_length);
+                write_volatile(addr_of_mut!((*slot).new_length), change.new_length);
+                write_volatile(addr_of_mut!((*slot).old_text), old_text);
+                write_volatile(addr_of_mut!((*slot).new_text), new_text);
+                write_volatile(addr_of_mut!((*slot).old_stored), old_stored);
+                write_volatile(addr_of_mut!((*slot).new_stored), new_stored);
+            });
+        }
+    }
 
-pub unsafe fn read_since(log: *const Log, since: u64, limit: usize) -> Page {
-    ring::read_since(
-        &(*log).header,
-        addr_of!((*log).entries),
-        since,
-        limit,
-        |at, slot| Entry {
-            sequence: at,
-            time_ms: read_volatile(addr_of!((*slot).time_ms)),
-            index: read_volatile(addr_of!((*slot).index)),
-            kind: read_volatile(addr_of!((*slot).kind)),
-            old_known: read_volatile(addr_of!((*slot).old_known)) != 0,
-            old_int: read_volatile(addr_of!((*slot).old_int)),
-            new_int: read_volatile(addr_of!((*slot).new_int)),
-            old_length: read_volatile(addr_of!((*slot).old_length)),
-            new_length: read_volatile(addr_of!((*slot).new_length)),
-            old_text: ring::read_prefix(
-                addr_of!((*slot).old_text),
-                read_volatile(addr_of!((*slot).old_stored)),
-            ),
-            new_text: ring::read_prefix(
-                addr_of!((*slot).new_text),
-                read_volatile(addr_of!((*slot).new_stored)),
-            ),
-        },
-    )
+    pub fn read_since(self, since: u64, limit: usize) -> Page {
+        let log = self.as_ptr();
+        unsafe {
+            ring::read_since(
+                &(*log).header,
+                addr_of!((*log).entries),
+                since,
+                limit,
+                |at, slot| Entry {
+                    sequence: at,
+                    time_ms: read_volatile(addr_of!((*slot).time_ms)),
+                    index: read_volatile(addr_of!((*slot).index)),
+                    kind: read_volatile(addr_of!((*slot).kind)),
+                    old_known: read_volatile(addr_of!((*slot).old_known)) != 0,
+                    old_int: read_volatile(addr_of!((*slot).old_int)),
+                    new_int: read_volatile(addr_of!((*slot).new_int)),
+                    old_length: read_volatile(addr_of!((*slot).old_length)),
+                    new_length: read_volatile(addr_of!((*slot).new_length)),
+                    old_text: ring::read_prefix(
+                        addr_of!((*slot).old_text),
+                        read_volatile(addr_of!((*slot).old_stored)),
+                    ),
+                    new_text: ring::read_prefix(
+                        addr_of!((*slot).new_text),
+                        read_volatile(addr_of!((*slot).new_stored)),
+                    ),
+                },
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -140,7 +150,7 @@ mod tests {
     use crate::ring::Zeroed;
 
     fn memory() -> Zeroed<Log> {
-        Zeroed::init(init)
+        Zeroed::<Log>::init(|log| log.init())
     }
 
     fn int(index: i32, old: i32, new: i32) -> Change<'static> {
@@ -181,67 +191,64 @@ mod tests {
     #[test]
     fn reads_what_was_pushed_in_order() {
         let memory = memory();
-        unsafe {
-            assert!(is_compatible(memory.0));
-            push(memory.0, 10, &int(5, 0, 7));
-            push(
-                memory.0,
-                11,
-                &Change {
-                    old_known: false,
-                    ..string(6, &[], b"hello")
-                },
-            );
-            let page = read_since(memory.0, 0, 10);
-            assert_eq!((page.next, page.dropped), (2, 0));
-            let first = &page.entries[0];
-            assert_eq!(
-                (
-                    first.sequence,
-                    first.time_ms,
-                    first.index,
-                    first.kind,
-                    first.old_known,
-                    first.old_int,
-                    first.new_int
-                ),
-                (0, 10, 5, kind::INT, true, 0, 7)
-            );
-            let second = &page.entries[1];
-            assert_eq!(
-                (
-                    second.kind,
-                    second.old_known,
-                    second.new_text.as_slice(),
-                    second.new_length
-                ),
-                (kind::STRING, false, b"hello".as_slice(), 5)
-            );
+        let log = memory.mapped();
+        assert!(log.is_compatible());
+        log.push(10, &int(5, 0, 7));
+        log.push(
+            11,
+            &Change {
+                old_known: false,
+                ..string(6, &[], b"hello")
+            },
+        );
+        let page = log.read_since(0, 10);
+        assert_eq!((page.next, page.dropped), (2, 0));
+        let first = &page.entries[0];
+        assert_eq!(
+            (
+                first.sequence,
+                first.time_ms,
+                first.index,
+                first.kind,
+                first.old_known,
+                first.old_int,
+                first.new_int
+            ),
+            (0, 10, 5, kind::INT, true, 0, 7)
+        );
+        let second = &page.entries[1];
+        assert_eq!(
+            (
+                second.kind,
+                second.old_known,
+                second.new_text.as_slice(),
+                second.new_length
+            ),
+            (kind::STRING, false, b"hello".as_slice(), 5)
+        );
 
-            push(memory.0, 12, &int(5, 7, 8));
-            let page = read_since(memory.0, page.next, 10);
-            assert_eq!(
-                (page.entries.len(), page.entries[0].sequence, page.next),
-                (1, 2, 3)
-            );
-        }
+        log.push(12, &int(5, 7, 8));
+        let page = log.read_since(page.next, 10);
+        assert_eq!(
+            (page.entries.len(), page.entries[0].sequence, page.next),
+            (1, 2, 3)
+        );
     }
 
     #[test]
     fn keeps_the_start_of_a_long_string_but_its_whole_length() {
         let memory = memory();
+        let log = memory.mapped();
         let text = [b'x'; 200];
-        unsafe {
-            push(memory.0, 0, &string(1, b"old", &text));
-            let entry = &read_since(memory.0, 0, 1).entries[0];
-            assert_eq!(
-                (
-                    entry.new_length,
-                    entry.new_text.len(),
-                    entry.old_text.as_slice()
-                ),
-                (200, TEXT_SIZE, b"old".as_slice())
-            );
-        }
+        log.push(0, &string(1, b"old", &text));
+        let entry = &log.read_since(0, 1).entries[0];
+        assert_eq!(
+            (
+                entry.new_length,
+                entry.new_text.len(),
+                entry.old_text.as_slice()
+            ),
+            (200, TEXT_SIZE, b"old".as_slice())
+        );
     }
 }

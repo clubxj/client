@@ -1,4 +1,9 @@
-use std::{collections::HashSet, ffi::CString, sync::Mutex};
+use std::{
+    collections::HashSet,
+    ffi::{c_void, CString},
+    ptr::NonNull,
+    sync::Mutex,
+};
 
 use decode::{
     font::Font,
@@ -9,6 +14,7 @@ use decode::{
 use ipc::{
     state::{model_target, ModelRequest},
     world_shapes::{self, Channel, Fetch, World, CHANNELS},
+    Mapped,
 };
 use windows::{
     core::PCSTR,
@@ -66,7 +72,8 @@ pub fn create(pid: u32) {
             return;
         }
         *state = Some(State {
-            world: view.Value.cast(),
+            world: Mapped::attach(NonNull::new_unchecked(view.Value.cast())),
+            view: view.Value,
             mapping: mapping.0 as isize,
             channels: Default::default(),
             font_sequence: None,
@@ -94,12 +101,12 @@ struct Shown {
 }
 
 impl Shown {
-    fn refresh(&mut self, channel: *const Channel) {
+    fn refresh(&mut self, channel: Mapped<'_, Channel>) {
         if let Fetch::Changed {
             sequence,
             writer,
             bytes,
-        } = unsafe { Channel::fetch(channel, self.sequence) }
+        } = channel.fetch(self.sequence)
         {
             self.sequence = Some(sequence);
             self.shapes = shapes::decode(&bytes).unwrap_or_default();
@@ -182,7 +189,8 @@ impl Glyphs {
 }
 
 struct State {
-    world: *mut World,
+    world: Mapped<'static, World>,
+    view: *mut c_void,
     mapping: isize,
     channels: [Shown; CHANNELS],
     font_sequence: Option<u32>,
@@ -196,9 +204,7 @@ unsafe impl Send for State {}
 impl Drop for State {
     fn drop(&mut self) {
         unsafe {
-            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
-                Value: self.world.cast(),
-            });
+            let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.view });
             let _ = CloseHandle(HANDLE(self.mapping as *mut _));
         }
     }
@@ -212,10 +218,10 @@ fn with_state<T>(use_state: impl FnOnce(&mut State) -> T) -> Option<T> {
 }
 
 pub fn refresh() -> bool {
-    with_state(|state| unsafe {
+    with_state(|state| {
         let world = state.world;
         for (i, shown) in state.channels.iter_mut().enumerate() {
-            if let Some(channel) = World::channel(world, i) {
+            if let Some(channel) = world.channel(i) {
                 shown.refresh(channel);
             }
         }
@@ -223,7 +229,7 @@ pub fn refresh() -> bool {
         if any {
             if let Fetch::Changed {
                 sequence, bytes, ..
-            } = world_shapes::Font::fetch(World::font(world), state.font_sequence)
+            } = world.font().fetch(state.font_sequence)
             {
                 state.font_sequence = Some(sequence);
                 state.glyphs = Font::decode_all(&bytes)

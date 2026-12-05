@@ -1,11 +1,10 @@
 use alloc::{format, string::String, vec::Vec};
 use core::{
-    marker::PhantomData,
     ptr::{addr_of, addr_of_mut, NonNull},
     sync::atomic::{fence, AtomicU32, Ordering},
 };
 
-use crate::PROTOCOL_VERSION;
+use crate::{Mapped, PROTOCOL_VERSION};
 
 pub fn state_memory_name(pid: u32) -> String {
     format!("AGENT_STATE_{pid}")
@@ -885,16 +884,12 @@ pub enum ReadError {
     Busy,
 }
 
-#[derive(Clone, Copy)]
-pub struct Shared<'a> {
-    ptr: NonNull<LayoutMemory>,
-    view: PhantomData<&'a LayoutMemory>,
-}
+pub type Shared<'a> = Mapped<'a, LayoutMemory>;
 
 macro_rules! seqlocked {
     ($sequence:ident, $field:ident: $ty:ty; write $write:ident) => {
         pub fn $write(self, value: &$ty) -> u32 {
-            let this = self.this();
+            let this = self.as_ptr();
             unsafe {
                 seqlock_write(
                     addr_of_mut!((*this).$sequence),
@@ -906,7 +901,7 @@ macro_rules! seqlocked {
     };
     ($sequence:ident, $field:ident: $ty:ty; read $read:ident) => {
         pub fn $read(self, attempts: usize) -> Option<$ty> {
-            let this = self.this();
+            let this = self.as_ptr();
             unsafe {
                 seqlock_read(
                     addr_of!((*this).$sequence),
@@ -919,7 +914,7 @@ macro_rules! seqlocked {
     };
     ($sequence:ident, $field:ident: $ty:ty; fill $write:ident) => {
         pub fn $write(self, fill: impl FnOnce(&mut $ty)) {
-            let this = self.this();
+            let this = self.as_ptr();
             unsafe {
                 seqlock_write_with(
                     addr_of_mut!((*this).$sequence),
@@ -933,7 +928,7 @@ macro_rules! seqlocked {
         seqlocked!($sequence, $field: $ty; write $write);
 
         pub fn $read(self) -> Option<(u32, $ty)> {
-            let this = self.this();
+            let this = self.as_ptr();
             unsafe {
                 seqlock_read(
                     addr_of!((*this).$sequence),
@@ -949,7 +944,7 @@ macro_rules! seqlocked {
     };
 }
 
-impl<'a> Shared<'a> {
+impl Shared<'_> {
     pub unsafe fn create(ptr: NonNull<LayoutMemory>) -> Self {
         let this = ptr.as_ptr();
         unsafe {
@@ -959,19 +954,8 @@ impl<'a> Shared<'a> {
         Self::attach(ptr)
     }
 
-    pub unsafe fn attach(ptr: NonNull<LayoutMemory>) -> Self {
-        Self {
-            ptr,
-            view: PhantomData,
-        }
-    }
-
-    fn this(self) -> *mut LayoutMemory {
-        self.ptr.as_ptr()
-    }
-
     pub fn read(self, attempts: usize) -> Result<Layout, ReadError> {
-        let this = self.this();
+        let this = self.as_ptr();
         unsafe {
             let protocol = addr_of!((*this).protocol).read_volatile();
             if protocol != PROTOCOL_VERSION as u32 {
@@ -1002,7 +986,7 @@ impl<'a> Shared<'a> {
     seqlocked!(hider_status_sequence, hider_status: HiderStatus; reply write_hider_status, read_hider_status);
 
     pub fn worker_reply_answers(self) -> Option<u32> {
-        let this = self.this();
+        let this = self.as_ptr();
         unsafe {
             seqlock_read_with(addr_of!((*this).worker_reply_sequence), 1, || {
                 addr_of!((*this).worker_reply.sequence).read_volatile()
@@ -1012,7 +996,7 @@ impl<'a> Shared<'a> {
     }
 
     pub fn read_worker_reply(self, sequence: u32, data: &mut Vec<u8>) -> Option<i32> {
-        let this = self.this();
+        let this = self.as_ptr();
         unsafe {
             seqlock_read_with(addr_of!((*this).worker_reply_sequence), 1, || {
                 let reply = addr_of!((*this).worker_reply);
@@ -1032,7 +1016,7 @@ impl<'a> Shared<'a> {
     }
 
     pub fn read_cache_reply_into(self, out: &mut CacheReply, attempts: usize) -> bool {
-        let this = self.this();
+        let this = self.as_ptr();
         unsafe {
             let reply = addr_of!((*this).cache_reply);
             seqlock_read_with(addr_of!((*this).cache_reply_sequence), attempts, || {

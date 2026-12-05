@@ -5,7 +5,7 @@ use core::{
 };
 
 pub(crate) trait Slot {
-    fn commit(&self) -> &AtomicU64;
+    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64;
 }
 
 #[repr(C)]
@@ -68,10 +68,10 @@ pub(crate) unsafe fn push<S: Slot, const N: usize>(
     let sequence = header.written.fetch_add(1, Ordering::AcqRel);
     let slot = entries.cast::<S>().add(sequence as usize % N) as *mut S;
 
-    (*slot).commit().store(0, Ordering::Release);
+    S::commit(slot).store(0, Ordering::Release);
     fence(Ordering::Release);
     write(slot);
-    (*slot).commit().store(sequence + 1, Ordering::Release);
+    S::commit(slot).store(sequence + 1, Ordering::Release);
 }
 
 pub(crate) unsafe fn read_since<S: Slot, E, const N: usize>(
@@ -95,14 +95,14 @@ pub(crate) unsafe fn read_since<S: Slot, E, const N: usize>(
 
     while at < written && page.entries.len() < limit {
         let slot = entries.cast::<S>().add(at as usize % N);
-        let before = (*slot).commit().load(Ordering::Acquire);
+        let before = S::commit(slot).load(Ordering::Acquire);
         if before < at + 1 {
             break;
         }
         let entry = (before == at + 1).then(|| read(at, slot));
         fence(Ordering::Acquire);
         match entry {
-            Some(entry) if (*slot).commit().load(Ordering::Acquire) == before => {
+            Some(entry) if S::commit(slot).load(Ordering::Acquire) == before => {
                 page.entries.push(entry)
             }
             _ => page.dropped += 1,
@@ -156,10 +156,14 @@ impl<T> Zeroed<T> {
         Self(unsafe { alloc::alloc::alloc_zeroed(alloc::alloc::Layout::new::<T>()) }.cast())
     }
 
-    pub(crate) fn init(init: unsafe fn(*mut T)) -> Self {
+    pub(crate) fn init(init: fn(crate::Mapped<'_, T>)) -> Self {
         let memory = Self::new();
-        unsafe { init(memory.0) };
+        init(memory.mapped());
         memory
+    }
+
+    pub(crate) fn mapped(&self) -> crate::Mapped<'_, T> {
+        unsafe { crate::Mapped::attach(core::ptr::NonNull::new(self.0).unwrap()) }
     }
 }
 
@@ -184,8 +188,8 @@ mod tests {
     }
 
     impl Slot for TestSlot {
-        fn commit(&self) -> &AtomicU64 {
-            &self.commit
+        unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
+            &*addr_of!((*slot).commit)
         }
     }
 

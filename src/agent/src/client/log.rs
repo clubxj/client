@@ -1,5 +1,6 @@
 use std::{
     ffi::{c_void, CString},
+    ptr::NonNull,
     sync::{
         atomic::{AtomicIsize, AtomicPtr, Ordering},
         OnceLock,
@@ -7,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ipc::read::Memory;
+use ipc::{read::Memory, Mapped};
 use windows::{
     core::{PCSTR, PCWSTR},
     Win32::{
@@ -45,7 +46,7 @@ impl<T> SharedLog<T> {
         name: fn(u32) -> String,
         size: usize,
         what: &str,
-        init: unsafe fn(*mut T),
+        init: fn(Mapped<'_, T>),
     ) -> bool {
         if self.get().is_some() {
             return true;
@@ -69,7 +70,7 @@ impl<T> SharedLog<T> {
                 println!("[Agent]: Cannot map the {what} log.\r\n");
                 return false;
             }
-            init(view.Value.cast());
+            init(Mapped::attach(NonNull::new_unchecked(view.Value.cast())));
             self.mapping.store(mapping.0 as isize, Ordering::Release);
             self.view.store(view.Value.cast(), Ordering::Release);
         }
@@ -77,9 +78,8 @@ impl<T> SharedLog<T> {
         true
     }
 
-    pub fn get(&self) -> Option<*mut T> {
-        let view = self.view.load(Ordering::Acquire);
-        (!view.is_null()).then_some(view)
+    pub fn get(&self) -> Option<Mapped<'_, T>> {
+        NonNull::new(self.view.load(Ordering::Acquire)).map(|view| unsafe { Mapped::attach(view) })
     }
 
     pub fn elapsed(&self) -> Duration {

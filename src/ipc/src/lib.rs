@@ -4,6 +4,7 @@
 extern crate alloc;
 
 use alloc::{format, string::String};
+use core::{marker::PhantomData, ptr::NonNull};
 
 pub mod item_log;
 pub mod packets;
@@ -16,6 +17,36 @@ pub mod varc_log;
 pub mod world_shapes;
 
 pub const PROTOCOL_VERSION: u8 = 73;
+
+pub struct Mapped<'a, T> {
+    ptr: NonNull<T>,
+    view: PhantomData<&'a T>,
+}
+
+impl<T> Clone for Mapped<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Mapped<'_, T> {}
+
+impl<'a, T> Mapped<'a, T> {
+    pub unsafe fn attach(ptr: NonNull<T>) -> Self {
+        Self {
+            ptr,
+            view: PhantomData,
+        }
+    }
+
+    pub(crate) fn as_ptr(self) -> *mut T {
+        self.ptr.as_ptr()
+    }
+
+    pub(crate) unsafe fn part<U>(self, part: *mut U) -> Mapped<'a, U> {
+        Mapped::attach(NonNull::new_unchecked(part))
+    }
+}
 
 pub fn shared_memory_name(pid: u32) -> String {
     format!("AGENT_DATA_{pid}")

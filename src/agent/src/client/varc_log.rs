@@ -39,7 +39,7 @@ pub unsafe fn close() {
 
 fn log(change: &Change) {
     if let Some(log) = LOG.get() {
-        unsafe { ipc::varc_log::push(log, LOG.elapsed().as_millis() as u64, change) };
+        log.push(LOG.elapsed().as_millis() as u64, change);
     }
 }
 
@@ -127,7 +127,7 @@ unsafe extern "system" fn set_object(varcs: *mut c_void, index: i32, variant: *c
 
 pub unsafe fn hook(module_base: u64, rule: VarcSetters) {
     if SET_INT.get().is_some()
-        || !LOG.open(varc_log_memory_name, LOG_SIZE, "varc", ipc::varc_log::init)
+        || !LOG.open(varc_log_memory_name, LOG_SIZE, "varc", |log| log.init())
     {
         return;
     }

@@ -11,6 +11,7 @@ Shared-memory contract between the agent (writer, in the client) and the injecto
 ## Concurrency invariants
 
 - State (`AGENT_STATE_<pid>`) is sequence-locked (`AtomicU32` + fences). One writer per field group; readers detect torn reads and retry. Always read through the `Shared` accessors, never raw.
+- Every mapping except the proxy page is reached through an `ipc::Mapped<'a, T>` handle (`state::Shared` is `Mapped<LayoutMemory>`), whose methods are safe. The one unsafe step is `Mapped::attach` where the mapping is opened: the view must cover `size_of::<T>()` and stay mapped for `'a`. Writing methods also need a writable view. The proxy page keeps its own `proxy::Shared<'a>`, which is `Send + Sync`.
 - Logs (packets, scripts, items, varcs) share `ring.rs`: writers on any thread claim a sequence with `fetch_add`, blank the slot's `commit`, fill, then publish the sequence in `commit`. Readers in other processes copy lock-free; an entry counts only if `commit` matched before and after the copy, otherwise it is counted as dropped. `ring::Header::is_compatible` checks slot count and size.
 - Each log exists only when its offset rule matched; readers must handle its absence.
 - Log subscribers: a reader creates an auto-reset wake event, claims a bit in `subscribers`, and blocks. The agent signals matching subscribers per entry and clears bits whose event it can no longer open. Packet subscribers also set a per-opcode `Filter`; script-run subscribers set up to 16 script ids and are woken when a run of one starts (its first argument is the script id).

@@ -1,10 +1,11 @@
 use crate::{
     ring,
     state::{seqlock_read_with, seqlock_write_with},
+    Mapped,
 };
 use alloc::{format, string::String, vec::Vec};
 use core::{
-    ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
+    ptr::{addr_of, addr_of_mut, from_ref, read_volatile, write_volatile},
     sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering},
 };
 
@@ -62,8 +63,8 @@ pub(crate) struct Slot {
 }
 
 impl ring::Slot for Slot {
-    fn commit(&self) -> &AtomicU64 {
-        &self.commit
+    unsafe fn commit<'a>(slot: *const Self) -> &'a AtomicU64 {
+        &*addr_of!((*slot).commit)
     }
 }
 
@@ -399,178 +400,204 @@ pub fn decode_named(layout: &Layout, payload: &[u8]) -> Option<Vec<(&'static str
         .collect()
 }
 
-pub unsafe fn publish_layouts(log: *const Log, layouts: &[Layout]) {
-    for (id, layout) in layouts.iter().enumerate().take(LAYOUT_IDS) {
-        let slot = addr_of!((*log).layouts[id]) as *mut LayoutSlot;
-        write_volatile(addr_of_mut!((*slot).size), layout.size);
-        let codes = layout
-            .fields
-            .as_ref()
-            .and_then(|fields| fields.iter().map(encode_field).collect::<Option<Vec<_>>>())
-            .filter(|codes| codes.len() <= LAYOUT_FIELDS);
-        let count = match codes {
-            Some(codes) => {
-                for (i, &code) in codes.iter().enumerate() {
-                    write_volatile(addr_of_mut!((*slot).fields[i]), code);
-                }
-                codes.len() as u8
-            }
-            None => NO_LAYOUT,
-        };
-        write_volatile(addr_of_mut!((*slot).fields_count), count);
-        let named = layout.name.filter(|name| {
-            layout.order.len() == name.roles().len() && layout.order.len() <= LAYOUT_ROLES
-        });
-        let mut order = [0u8; LAYOUT_ROLES];
-        if named.is_some() {
-            order[..layout.order.len()].copy_from_slice(&layout.order);
-        }
-        write_volatile(addr_of_mut!((*slot).order), order);
-        write_volatile(
-            addr_of_mut!((*slot).name),
-            named.map_or(NO_NAME, |name| name as u8),
-        );
+impl<'a> Mapped<'a, Log> {
+    pub fn init(self) {
+        unsafe { ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*self.as_ptr()).header)) }
     }
-    (*log)
-        .layouts_ready
-        .store(layouts.len().min(LAYOUT_IDS) as u32 + 1, Ordering::Release);
-}
 
-pub unsafe fn read_layouts(log: *const Log) -> Option<Vec<Layout>> {
-    let ready = (*log).layouts_ready.load(Ordering::Acquire) as usize;
-    let count = ready.checked_sub(1)?.min(LAYOUT_IDS);
-    Some(
-        (0..count)
-            .map(|id| {
-                let slot = addr_of!((*log).layouts[id]);
-                let n = read_volatile(addr_of!((*slot).fields_count));
-                let fields = (n != NO_LAYOUT && (n as usize) <= LAYOUT_FIELDS)
-                    .then(|| {
-                        (0..n as usize)
-                            .map(|i| decode_field(read_volatile(addr_of!((*slot).fields[i]))))
-                            .collect::<Option<Vec<_>>>()
-                    })
-                    .flatten();
-                let name = Name::from_code(read_volatile(addr_of!((*slot).name)));
-                let order = read_volatile(addr_of!((*slot).order));
-                Layout {
-                    opcode: id as u16,
-                    size: read_volatile(addr_of!((*slot).size)),
-                    fields,
-                    name,
-                    order: name.map_or(Vec::new(), |name| order[..name.roles().len()].to_vec()),
+    pub fn is_compatible(self) -> bool {
+        unsafe {
+            ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*self.as_ptr()).header))
+        }
+    }
+
+    fn layouts_ready(self) -> &'a AtomicU32 {
+        unsafe { &(*self.as_ptr()).layouts_ready }
+    }
+
+    pub fn publish_layouts(self, layouts: &[Layout]) {
+        let log = self.as_ptr();
+        for (id, layout) in layouts.iter().enumerate().take(LAYOUT_IDS) {
+            let codes = layout
+                .fields
+                .as_ref()
+                .and_then(|fields| fields.iter().map(encode_field).collect::<Option<Vec<_>>>())
+                .filter(|codes| codes.len() <= LAYOUT_FIELDS);
+            let named = layout.name.filter(|name| {
+                layout.order.len() == name.roles().len() && layout.order.len() <= LAYOUT_ROLES
+            });
+            let mut order = [0u8; LAYOUT_ROLES];
+            if named.is_some() {
+                order[..layout.order.len()].copy_from_slice(&layout.order);
+            }
+            unsafe {
+                let slot = addr_of_mut!((*log).layouts[id]);
+                write_volatile(addr_of_mut!((*slot).size), layout.size);
+                let count = match codes {
+                    Some(codes) => {
+                        for (i, &code) in codes.iter().enumerate() {
+                            write_volatile(addr_of_mut!((*slot).fields[i]), code);
+                        }
+                        codes.len() as u8
+                    }
+                    None => NO_LAYOUT,
+                };
+                write_volatile(addr_of_mut!((*slot).fields_count), count);
+                write_volatile(addr_of_mut!((*slot).order), order);
+                write_volatile(
+                    addr_of_mut!((*slot).name),
+                    named.map_or(NO_NAME, |name| name as u8),
+                );
+            }
+        }
+        self.layouts_ready()
+            .store(layouts.len().min(LAYOUT_IDS) as u32 + 1, Ordering::Release);
+    }
+
+    pub fn read_layouts(self) -> Option<Vec<Layout>> {
+        let ready = self.layouts_ready().load(Ordering::Acquire) as usize;
+        let count = ready.checked_sub(1)?.min(LAYOUT_IDS);
+        let log = self.as_ptr();
+        Some(
+            (0..count)
+                .map(|id| unsafe {
+                    let slot = addr_of!((*log).layouts[id]);
+                    let n = read_volatile(addr_of!((*slot).fields_count));
+                    let fields = (n != NO_LAYOUT && (n as usize) <= LAYOUT_FIELDS)
+                        .then(|| {
+                            (0..n as usize)
+                                .map(|i| decode_field(read_volatile(addr_of!((*slot).fields[i]))))
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .flatten();
+                    let name = Name::from_code(read_volatile(addr_of!((*slot).name)));
+                    let order = read_volatile(addr_of!((*slot).order));
+                    Layout {
+                        opcode: id as u16,
+                        size: read_volatile(addr_of!((*slot).size)),
+                        fields,
+                        name,
+                        order: name.map_or(Vec::new(), |name| order[..name.roles().len()].to_vec()),
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    pub fn push(self, time_ms: u64, direction: u8, opcode: u16, length: u32, data: &[u8]) {
+        let (payload, stored) = ring::prefix::<PAYLOAD_SIZE>(data);
+        let log = self.as_ptr();
+        unsafe {
+            ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
+                write_volatile(addr_of_mut!((*slot).time_ms), time_ms);
+                write_volatile(addr_of_mut!((*slot).length), length);
+                write_volatile(addr_of_mut!((*slot).opcode), opcode);
+                write_volatile(addr_of_mut!((*slot).direction), direction);
+                write_volatile(addr_of_mut!((*slot).stored), stored);
+                write_volatile(addr_of_mut!((*slot).payload), payload);
+            });
+        }
+    }
+
+    fn movement_fields(self) -> (&'a AtomicU32, &'a [AtomicI32; MOVEMENT_FIELDS]) {
+        unsafe {
+            let log = self.as_ptr();
+            (&(*log).movement_sequence, &(*log).movement)
+        }
+    }
+
+    pub fn set_movement(self, movement: &Movement) {
+        let (sequence, fields) = self.movement_fields();
+        unsafe {
+            seqlock_write_with(sequence.as_ptr(), from_ref(fields).cast_mut(), |fields| {
+                for (field, value) in (*fields).iter().zip(movement.fields()) {
+                    field.store(value, Ordering::Relaxed);
                 }
+            });
+        }
+    }
+
+    pub fn movement(self) -> Option<Movement> {
+        let (sequence, fields) = self.movement_fields();
+        let (sequence, [x, y, plane, moved_tick, from_x, from_y, from_plane]) = unsafe {
+            seqlock_read_with(sequence.as_ptr(), 100, || {
+                core::array::from_fn(|i| fields[i].load(Ordering::Relaxed))
             })
-            .collect(),
-    )
-}
-
-pub unsafe fn init(log: *mut Log) {
-    ring::Header::init::<Slot, SLOT_COUNT>(addr_of_mut!((*log).header));
-}
-
-pub unsafe fn is_compatible(log: *const Log) -> bool {
-    ring::Header::is_compatible::<Slot, SLOT_COUNT>(addr_of!((*log).header))
-}
-
-pub unsafe fn push(
-    log: *const Log,
-    time_ms: u64,
-    direction: u8,
-    opcode: u16,
-    length: u32,
-    data: &[u8],
-) {
-    let (payload, stored) = ring::prefix::<PAYLOAD_SIZE>(data);
-    ring::push(&(*log).header, addr_of!((*log).entries), |slot| {
-        write_volatile(addr_of_mut!((*slot).time_ms), time_ms);
-        write_volatile(addr_of_mut!((*slot).length), length);
-        write_volatile(addr_of_mut!((*slot).opcode), opcode);
-        write_volatile(addr_of_mut!((*slot).direction), direction);
-        write_volatile(addr_of_mut!((*slot).stored), stored);
-        write_volatile(addr_of_mut!((*slot).payload), payload);
-    });
-}
-
-pub unsafe fn set_movement(log: *const Log, movement: &Movement) {
-    seqlock_write_with(
-        (*log).movement_sequence.as_ptr(),
-        addr_of!((*log).movement).cast_mut(),
-        |fields| {
-            for (field, value) in (*fields).iter().zip(movement.fields()) {
-                field.store(value, Ordering::Relaxed);
-            }
-        },
-    );
-}
-
-pub unsafe fn movement(log: *const Log) -> Option<Movement> {
-    let (sequence, [x, y, plane, moved_tick, from_x, from_y, from_plane]) =
-        seqlock_read_with((*log).movement_sequence.as_ptr(), 100, || {
-            core::array::from_fn(|i| (*log).movement[i].load(Ordering::Relaxed))
-        })?;
-    (sequence != 0).then_some(Movement {
-        x,
-        y,
-        plane,
-        moved_tick,
-        from_x,
-        from_y,
-        from_plane,
-    })
-}
-
-pub unsafe fn subscribers_for(log: *const Log, direction: u8, opcode: u16) -> u32 {
-    let Some((word, mask)) = filter_bit(direction, opcode) else {
-        return 0;
-    };
-    ring::subscribers_where(&(*log).subscribers, |slot| {
-        (*log).filters[slot][word].load(Ordering::Acquire) & mask != 0
-    })
-}
-
-pub unsafe fn subscribe(log: *const Log, mut create_event: impl FnMut(u32) -> bool) -> Option<u32> {
-    ring::subscribe(&(*log).subscribers, SUBSCRIBER_SLOTS, |slot| {
-        let created = create_event(slot);
-        if created {
-            set_filter(log, slot, &[0; FILTER_WORDS]);
-        }
-        created
-    })
-}
-
-pub unsafe fn set_filter(log: *const Log, slot: u32, filter: &Filter) {
-    for (word, &bits) in (*log).filters[slot as usize].iter().zip(filter) {
-        word.store(bits, Ordering::Release);
+        }?;
+        (sequence != 0).then_some(Movement {
+            x,
+            y,
+            plane,
+            moved_tick,
+            from_x,
+            from_y,
+            from_plane,
+        })
     }
-}
 
-pub unsafe fn unsubscribe(log: *const Log, slot: u32) {
-    ring::unsubscribe(&(*log).subscribers, slot);
-}
+    fn subscriber_bits(self) -> &'a AtomicU32 {
+        unsafe { &(*self.as_ptr()).subscribers }
+    }
 
-pub unsafe fn written(log: *const Log) -> u64 {
-    (*log).header.written()
-}
+    fn filter_words(self, slot: usize) -> &'a [AtomicU32; FILTER_WORDS] {
+        unsafe { &(*self.as_ptr()).filters[slot] }
+    }
 
-pub unsafe fn read_since(log: *const Log, since: u64, limit: usize) -> Page {
-    ring::read_since(
-        &(*log).header,
-        addr_of!((*log).entries),
-        since,
-        limit,
-        |at, slot| Entry {
-            sequence: at,
-            time_ms: read_volatile(addr_of!((*slot).time_ms)),
-            direction: read_volatile(addr_of!((*slot).direction)),
-            opcode: read_volatile(addr_of!((*slot).opcode)),
-            length: read_volatile(addr_of!((*slot).length)),
-            payload: ring::read_prefix(
-                addr_of!((*slot).payload),
-                read_volatile(addr_of!((*slot).stored)),
-            ),
-        },
-    )
+    pub fn subscribers_for(self, direction: u8, opcode: u16) -> u32 {
+        let Some((word, mask)) = filter_bit(direction, opcode) else {
+            return 0;
+        };
+        ring::subscribers_where(self.subscriber_bits(), |slot| {
+            self.filter_words(slot)[word].load(Ordering::Acquire) & mask != 0
+        })
+    }
+
+    pub fn subscribe(self, mut create_event: impl FnMut(u32) -> bool) -> Option<u32> {
+        ring::subscribe(self.subscriber_bits(), SUBSCRIBER_SLOTS, |slot| {
+            let created = create_event(slot);
+            if created {
+                self.set_filter(slot, &[0; FILTER_WORDS]);
+            }
+            created
+        })
+    }
+
+    pub fn set_filter(self, slot: u32, filter: &Filter) {
+        for (word, &bits) in self.filter_words(slot as usize).iter().zip(filter) {
+            word.store(bits, Ordering::Release);
+        }
+    }
+
+    pub fn unsubscribe(self, slot: u32) {
+        ring::unsubscribe(self.subscriber_bits(), slot);
+    }
+
+    pub fn written(self) -> u64 {
+        unsafe { (*self.as_ptr()).header.written() }
+    }
+
+    pub fn read_since(self, since: u64, limit: usize) -> Page {
+        let log = self.as_ptr();
+        unsafe {
+            ring::read_since(
+                &(*log).header,
+                addr_of!((*log).entries),
+                since,
+                limit,
+                |at, slot| Entry {
+                    sequence: at,
+                    time_ms: read_volatile(addr_of!((*slot).time_ms)),
+                    direction: read_volatile(addr_of!((*slot).direction)),
+                    opcode: read_volatile(addr_of!((*slot).opcode)),
+                    length: read_volatile(addr_of!((*slot).length)),
+                    payload: ring::read_prefix(
+                        addr_of!((*slot).payload),
+                        read_volatile(addr_of!((*slot).stored)),
+                    ),
+                },
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -580,7 +607,7 @@ mod tests {
     use alloc::vec;
 
     fn memory() -> Zeroed<Log> {
-        Zeroed::init(init)
+        Zeroed::<Log>::init(|log| log.init())
     }
 
     fn int(shifts: &[u8], signed: bool, transform: Transform) -> Field {
@@ -659,35 +686,32 @@ mod tests {
     #[test]
     fn layouts_are_unpublished_until_the_agent_publishes_them() {
         let memory = memory();
+        let log = memory.mapped();
         let u16le = int(&[0, 1], false, Transform::None);
-        unsafe {
-            assert_eq!(read_layouts(memory.0), None);
-            publish_layouts(
-                memory.0,
-                &[
-                    unnamed(0, 0, Some(vec![])),
-                    unnamed(1, -1, None),
-                    unnamed(2, 2, Some(vec![u16le.clone()])),
-                    unnamed(3, 32, Some(vec![u16le.clone(); LAYOUT_FIELDS])),
-                    unnamed(4, 34, Some(vec![u16le.clone(); LAYOUT_FIELDS + 1])),
-                ],
-            );
-            let layouts = read_layouts(memory.0).unwrap();
-            assert_eq!(layouts.len(), 5);
-            assert_eq!(
-                layouts[3].fields.as_ref().map(Vec::len),
-                Some(LAYOUT_FIELDS)
-            );
-            assert_eq!(layouts[4].fields, None);
-            assert_eq!(layouts[0], unnamed(0, 0, Some(vec![])));
-            assert_eq!(layouts[1], unnamed(1, -1, None));
-            assert_eq!(layouts[2], unnamed(2, 2, Some(vec![u16le])));
-        }
+        assert_eq!(log.read_layouts(), None);
+        log.publish_layouts(&[
+            unnamed(0, 0, Some(vec![])),
+            unnamed(1, -1, None),
+            unnamed(2, 2, Some(vec![u16le.clone()])),
+            unnamed(3, 32, Some(vec![u16le.clone(); LAYOUT_FIELDS])),
+            unnamed(4, 34, Some(vec![u16le.clone(); LAYOUT_FIELDS + 1])),
+        ]);
+        let layouts = log.read_layouts().unwrap();
+        assert_eq!(layouts.len(), 5);
+        assert_eq!(
+            layouts[3].fields.as_ref().map(Vec::len),
+            Some(LAYOUT_FIELDS)
+        );
+        assert_eq!(layouts[4].fields, None);
+        assert_eq!(layouts[0], unnamed(0, 0, Some(vec![])));
+        assert_eq!(layouts[1], unnamed(1, -1, None));
+        assert_eq!(layouts[2], unnamed(2, 2, Some(vec![u16le])));
     }
 
     #[test]
     fn names_and_role_order_survive_publishing() {
         let memory = memory();
+        let log = memory.mapped();
         let large = varp_large(1);
         let wrong_roles = Layout {
             opcode: 2,
@@ -695,22 +719,17 @@ mod tests {
             ..large.clone()
         };
         let chat = message_game(3);
-        unsafe {
-            publish_layouts(
-                memory.0,
-                &[
-                    unnamed(0, 0, Some(vec![])),
-                    large.clone(),
-                    wrong_roles,
-                    chat.clone(),
-                ],
-            );
-            let layouts = read_layouts(memory.0).unwrap();
-            assert_eq!(layouts[0].name, None);
-            assert_eq!(layouts[1], large);
-            assert_eq!(layouts[2].name, None);
-            assert_eq!(layouts[3], chat);
-        }
+        log.publish_layouts(&[
+            unnamed(0, 0, Some(vec![])),
+            large.clone(),
+            wrong_roles,
+            chat.clone(),
+        ]);
+        let layouts = log.read_layouts().unwrap();
+        assert_eq!(layouts[0].name, None);
+        assert_eq!(layouts[1], large);
+        assert_eq!(layouts[2].name, None);
+        assert_eq!(layouts[3], chat);
         assert_eq!(large.field_names(), vec![Some("value"), Some("id")]);
         for name in Name::ALL {
             assert_eq!(Name::from_spelling(name.spelling()), Some(name));
@@ -803,36 +822,35 @@ mod tests {
     #[test]
     fn movement_is_published_whole_and_says_when_it_changed() {
         let memory = memory();
-        unsafe {
-            assert_eq!(movement(memory.0), None);
-            let standing = Movement {
-                x: 3200,
-                y: 3200,
-                plane: 0,
-                moved_tick: NO_TICK,
-                from_x: 3200,
-                from_y: 3200,
-                from_plane: 0,
-            };
-            set_movement(memory.0, &standing);
-            assert_eq!(movement(memory.0), Some(standing));
-            assert!(!standing.moving(500));
+        let log = memory.mapped();
+        assert_eq!(log.movement(), None);
+        let standing = Movement {
+            x: 3200,
+            y: 3200,
+            plane: 0,
+            moved_tick: NO_TICK,
+            from_x: 3200,
+            from_y: 3200,
+            from_plane: 0,
+        };
+        log.set_movement(&standing);
+        assert_eq!(log.movement(), Some(standing));
+        assert!(!standing.moving(500));
 
-            let walked = Movement {
-                x: 3201,
-                moved_tick: 100,
-                ..standing
-            };
-            set_movement(memory.0, &walked);
-            assert_eq!(movement(memory.0), Some(walked));
-            assert!(walked.moving(100) && walked.moving(101));
-            assert!(!walked.moving(102) && !walked.moving(99) && !walked.moving(0));
-            assert!(Movement {
-                moved_tick: i32::MAX,
-                ..walked
-            }
-            .moving(i32::MIN));
+        let walked = Movement {
+            x: 3201,
+            moved_tick: 100,
+            ..standing
+        };
+        log.set_movement(&walked);
+        assert_eq!(log.movement(), Some(walked));
+        assert!(walked.moving(100) && walked.moving(101));
+        assert!(!walked.moving(102) && !walked.moving(99) && !walked.moving(0));
+        assert!(Movement {
+            moved_tick: i32::MAX,
+            ..walked
         }
+        .moving(i32::MIN));
     }
 
     #[test]
@@ -851,80 +869,70 @@ mod tests {
     #[test]
     fn subscribers_are_woken_only_for_their_packets() {
         let memory = memory();
-        unsafe {
-            assert_eq!(subscribe(memory.0, |_| true), Some(0));
-            assert_eq!(subscribe(memory.0, |slot| slot != 1), Some(2));
-            assert_eq!(subscribers_for(memory.0, direction::RECEIVED, 2), 0);
+        let log = memory.mapped();
+        assert_eq!(log.subscribe(|_| true), Some(0));
+        assert_eq!(log.subscribe(|slot| slot != 1), Some(2));
+        assert_eq!(log.subscribers_for(direction::RECEIVED, 2), 0);
 
-            let mut ticks = [0; FILTER_WORDS];
-            filter_add(&mut ticks, direction::RECEIVED, 2);
-            set_filter(memory.0, 0, &ticks);
-            filter_add(&mut ticks, direction::SENT, 75);
-            set_filter(memory.0, 2, &ticks);
-            assert_eq!(subscribers_for(memory.0, direction::RECEIVED, 2), 0b101);
-            assert_eq!(subscribers_for(memory.0, direction::SENT, 75), 0b100);
-            assert_eq!(subscribers_for(memory.0, direction::RECEIVED, 40), 0);
+        let mut ticks = [0; FILTER_WORDS];
+        filter_add(&mut ticks, direction::RECEIVED, 2);
+        log.set_filter(0, &ticks);
+        filter_add(&mut ticks, direction::SENT, 75);
+        log.set_filter(2, &ticks);
+        assert_eq!(log.subscribers_for(direction::RECEIVED, 2), 0b101);
+        assert_eq!(log.subscribers_for(direction::SENT, 75), 0b100);
+        assert_eq!(log.subscribers_for(direction::RECEIVED, 40), 0);
 
-            unsubscribe(memory.0, 0);
-            assert_eq!(subscribers_for(memory.0, direction::RECEIVED, 2), 0b100);
-            assert_eq!(subscribe(memory.0, |_| true), Some(0));
-            assert_eq!(subscribers_for(memory.0, direction::RECEIVED, 2), 0b100);
-            for _ in 0..SUBSCRIBER_SLOTS {
-                subscribe(memory.0, |_| true);
-            }
-            assert_eq!(subscribe(memory.0, |_| true), None);
+        log.unsubscribe(0);
+        assert_eq!(log.subscribers_for(direction::RECEIVED, 2), 0b100);
+        assert_eq!(log.subscribe(|_| true), Some(0));
+        assert_eq!(log.subscribers_for(direction::RECEIVED, 2), 0b100);
+        for _ in 0..SUBSCRIBER_SLOTS {
+            log.subscribe(|_| true);
         }
+        assert_eq!(log.subscribe(|_| true), None);
     }
 
     #[test]
     fn reads_what_was_pushed_in_order() {
         let memory = memory();
-        unsafe {
-            assert!(is_compatible(memory.0));
-            push(
-                memory.0,
-                10,
-                direction::RECEIVED,
-                40,
-                6,
-                &[1, 2, 3, 4, 5, 6],
-            );
-            push(memory.0, 11, direction::SENT, 75, 0, &[]);
-            let page = read_since(memory.0, 0, 10);
-            assert_eq!(page.next, 2);
-            assert_eq!(page.dropped, 0);
-            assert_eq!(
-                page.entries[0],
-                Entry {
-                    sequence: 0,
-                    time_ms: 10,
-                    direction: direction::RECEIVED,
-                    opcode: 40,
-                    length: 6,
-                    payload: vec![1, 2, 3, 4, 5, 6]
-                }
-            );
-            assert_eq!(page.entries[1].opcode, 75);
-            assert!(page.entries[1].payload.is_empty());
+        let log = memory.mapped();
+        assert!(log.is_compatible());
+        log.push(10, direction::RECEIVED, 40, 6, &[1, 2, 3, 4, 5, 6]);
+        log.push(11, direction::SENT, 75, 0, &[]);
+        let page = log.read_since(0, 10);
+        assert_eq!(page.next, 2);
+        assert_eq!(page.dropped, 0);
+        assert_eq!(
+            page.entries[0],
+            Entry {
+                sequence: 0,
+                time_ms: 10,
+                direction: direction::RECEIVED,
+                opcode: 40,
+                length: 6,
+                payload: vec![1, 2, 3, 4, 5, 6]
+            }
+        );
+        assert_eq!(page.entries[1].opcode, 75);
+        assert!(page.entries[1].payload.is_empty());
 
-            push(memory.0, 12, direction::RECEIVED, 2, 0, &[]);
-            let page = read_since(memory.0, page.next, 10);
-            assert_eq!(
-                (page.entries.len(), page.entries[0].sequence, page.next),
-                (1, 2, 3)
-            );
-        }
+        log.push(12, direction::RECEIVED, 2, 0, &[]);
+        let page = log.read_since(page.next, 10);
+        assert_eq!(
+            (page.entries.len(), page.entries[0].sequence, page.next),
+            (1, 2, 3)
+        );
     }
 
     #[test]
     fn keeps_only_the_start_of_a_long_payload_but_the_whole_length() {
         let memory = memory();
+        let log = memory.mapped();
         let data: Vec<u8> = (0..200u32).map(|i| i as u8).collect();
-        unsafe {
-            push(memory.0, 0, direction::RECEIVED, 7, 200, &data);
-            let entry = &read_since(memory.0, 0, 1).entries[0];
-            assert_eq!(entry.length, 200);
-            assert_eq!(entry.payload, data[..PAYLOAD_SIZE]);
-        }
+        log.push(0, direction::RECEIVED, 7, 200, &data);
+        let entry = &log.read_since(0, 1).entries[0];
+        assert_eq!(entry.length, 200);
+        assert_eq!(entry.payload, data[..PAYLOAD_SIZE]);
     }
 }

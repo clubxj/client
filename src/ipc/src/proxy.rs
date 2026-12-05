@@ -1,5 +1,6 @@
 use alloc::{boxed::Box, format, string::String};
 use core::{
+    marker::PhantomData,
     ptr::{addr_of, addr_of_mut, NonNull},
     sync::atomic::{AtomicI32, AtomicU32, Ordering},
 };
@@ -209,16 +210,20 @@ pub enum Setting {
 }
 
 #[derive(Clone, Copy)]
-pub struct Shared {
+pub struct Shared<'a> {
     ptr: NonNull<ProxyMemory>,
+    view: PhantomData<&'a ProxyMemory>,
 }
 
-unsafe impl Send for Shared {}
-unsafe impl Sync for Shared {}
+unsafe impl Send for Shared<'_> {}
+unsafe impl Sync for Shared<'_> {}
 
-impl Shared {
+impl<'a> Shared<'a> {
     pub unsafe fn attach(ptr: NonNull<u8>) -> Self {
-        Self { ptr: ptr.cast() }
+        Self {
+            ptr: ptr.cast(),
+            view: PhantomData,
+        }
     }
 
     fn this(self) -> *mut ProxyMemory {
@@ -260,7 +265,7 @@ impl Shared {
         }
     }
 
-    pub fn status<'a>(self) -> &'a Status {
+    pub fn status(self) -> &'a Status {
         unsafe { &*addr_of!((*self.this()).status) }
     }
 }
@@ -360,7 +365,7 @@ mod tests {
         Box::new([0; MEMORY_SIZE])
     }
 
-    fn shared(memory: &mut [u8; MEMORY_SIZE]) -> Shared {
+    fn shared(memory: &mut [u8; MEMORY_SIZE]) -> Shared<'_> {
         unsafe { Shared::attach(NonNull::new(memory.as_mut_ptr()).unwrap()) }
     }
 

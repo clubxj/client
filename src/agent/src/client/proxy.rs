@@ -120,7 +120,7 @@ static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 struct Mapping {
     handle: isize,
     view: usize,
-    shared: Shared,
+    shared: Shared<'static>,
 }
 
 #[repr(C)]

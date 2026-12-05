@@ -40,21 +40,20 @@ pub unsafe fn close() {
 
 fn log(direction: u8, opcode: u16, length: u32, payload: &[u8]) {
     let Some(log) = LOG.get() else { return };
+    log.push(
+        LOG.elapsed().as_millis() as u64,
+        direction,
+        opcode,
+        length,
+        payload,
+    );
     unsafe {
-        ipc::packets::push(
-            log,
-            LOG.elapsed().as_millis() as u64,
-            direction,
-            opcode,
-            length,
-            payload,
-        );
         wake(
-            ipc::packets::subscribers_for(log, direction, opcode),
+            log.subscribers_for(direction, opcode),
             packet_wake_event_name,
-            |slot| ipc::packets::unsubscribe(log, slot),
-        );
-    }
+            |slot| log.unsubscribe(slot),
+        )
+    };
 }
 
 type Payload = [u8; PAYLOAD_SIZE + 1];
@@ -93,7 +92,7 @@ fn observe_player() -> Option<()> {
         from_plane,
     };
     *last = Some(next);
-    unsafe { ipc::packets::set_movement(log, &next) };
+    log.set_movement(&next);
     Some(())
 }
 
@@ -164,7 +163,7 @@ pub unsafe fn hook(
     names: &[(Name, NamedPacket)],
 ) {
     if RECEIVE.get().is_some()
-        || !LOG.open(packets_memory_name, LOG_SIZE, "packet", ipc::packets::init)
+        || !LOG.open(packets_memory_name, LOG_SIZE, "packet", |log| log.init())
     {
         return;
     }
@@ -187,7 +186,7 @@ pub unsafe fn hook(
                 }
             })
             .collect();
-        ipc::packets::publish_layouts(log, &published);
+        log.publish_layouts(&published);
     }
     let what = "packet functions";
     let (Some(receive), Some(send)) = (

@@ -31,14 +31,12 @@ pub unsafe fn close() {
 
 fn log(change: &Change) {
     let Some(log) = LOG.get() else { return };
+    log.push(LOG.elapsed().as_millis() as u64, change);
     unsafe {
-        ipc::item_log::push(log, LOG.elapsed().as_millis() as u64, change);
-        wake(
-            ipc::item_log::subscribers(log),
-            item_wake_event_name,
-            |slot| ipc::item_log::unsubscribe(log, slot),
-        );
-    }
+        wake(log.subscribers(), item_wake_event_name, |slot| {
+            log.unsubscribe(slot)
+        })
+    };
 }
 
 unsafe extern "system" fn set_slot(container: i32, slot: i32, item: i32, quantity: i32) {
@@ -83,7 +81,7 @@ pub unsafe fn hook(
     tick: Option<(u32, u32)>,
 ) {
     if SET_SLOT.get().is_some()
-        || !LOG.open(item_log_memory_name, LOG_SIZE, "item", ipc::item_log::init)
+        || !LOG.open(item_log_memory_name, LOG_SIZE, "item", |log| log.init())
     {
         return;
     }

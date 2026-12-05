@@ -3,7 +3,7 @@ use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_
 
 use crate::{
     state::{copy_bytes, seqlock_read_with, seqlock_write_with},
-    PROTOCOL_VERSION,
+    Mapped, PROTOCOL_VERSION,
 };
 
 pub fn mapping_name(pid: u32) -> String {
@@ -36,13 +36,14 @@ pub struct World {
 
 pub const SIZE: usize = size_of::<World>();
 
-impl World {
-    pub unsafe fn font(this: *mut Self) -> *mut Font {
-        addr_of_mut!((*this).font)
+impl<'a> Mapped<'a, World> {
+    pub fn font(self) -> Mapped<'a, Font> {
+        unsafe { self.part(addr_of_mut!((*self.as_ptr()).font)) }
     }
 
-    pub unsafe fn channel(this: *mut Self, channel: usize) -> Option<*mut Channel> {
-        (channel < CHANNELS).then(|| addr_of_mut!((*this).channels[channel]))
+    pub fn channel(self, channel: usize) -> Option<Mapped<'a, Channel>> {
+        (channel < CHANNELS)
+            .then(|| unsafe { self.part(addr_of_mut!((*self.as_ptr()).channels[channel])) })
     }
 }
 
@@ -57,41 +58,47 @@ pub enum Fetch {
     },
 }
 
-impl<const N: usize> Block<N> {
-    pub unsafe fn publish(this: *mut Self, writer: u32, bytes: &[u8]) -> Result<(), String> {
+impl<const N: usize> Mapped<'_, Block<N>> {
+    pub fn publish(self, writer: u32, bytes: &[u8]) -> Result<(), String> {
         if bytes.len() > N {
             return Err(format!(
                 "{} bytes of world shapes don't fit in {N}",
                 bytes.len()
             ));
         }
-        seqlock_write_with(addr_of_mut!((*this).sequence), this, |this| {
-            copy_nonoverlapping(
-                bytes.as_ptr(),
-                addr_of_mut!((*this).data).cast::<u8>(),
-                bytes.len(),
-            );
-            write_volatile(addr_of_mut!((*this).len), bytes.len() as u32);
-            write_volatile(addr_of_mut!((*this).writer), writer);
-        });
+        let this = self.as_ptr();
+        unsafe {
+            seqlock_write_with(addr_of_mut!((*this).sequence), this, |this| {
+                copy_nonoverlapping(
+                    bytes.as_ptr(),
+                    addr_of_mut!((*this).data).cast::<u8>(),
+                    bytes.len(),
+                );
+                write_volatile(addr_of_mut!((*this).len), bytes.len() as u32);
+                write_volatile(addr_of_mut!((*this).writer), writer);
+            });
+        }
         Ok(())
     }
 
-    pub unsafe fn sequence(this: *const Self) -> u32 {
-        read_volatile(addr_of!((*this).sequence))
+    pub fn sequence(self) -> u32 {
+        unsafe { read_volatile(addr_of!((*self.as_ptr()).sequence)) }
     }
 
-    pub unsafe fn fetch(this: *const Self, seen: Option<u32>) -> Fetch {
-        let sequence = Self::sequence(this);
-        if sequence % 2 == 0 && Some(sequence) == seen {
+    pub fn fetch(self, seen: Option<u32>) -> Fetch {
+        let sequence = self.sequence();
+        if sequence.is_multiple_of(2) && Some(sequence) == seen {
             return Fetch::Same;
         }
-        let read = seqlock_read_with(addr_of!((*this).sequence), READ_ATTEMPTS, || {
-            let len = (read_volatile(addr_of!((*this).len)) as usize).min(N);
-            let mut bytes = Vec::new();
-            copy_bytes(addr_of!((*this).data).cast(), len, &mut bytes);
-            (read_volatile(addr_of!((*this).writer)), bytes)
-        });
+        let this = self.as_ptr();
+        let read = unsafe {
+            seqlock_read_with(addr_of!((*this).sequence), READ_ATTEMPTS, || {
+                let len = (read_volatile(addr_of!((*this).len)) as usize).min(N);
+                let mut bytes = Vec::new();
+                copy_bytes(addr_of!((*this).data).cast(), len, &mut bytes);
+                (read_volatile(addr_of!((*this).writer)), bytes)
+            })
+        };
         match read {
             Some((sequence, _)) if Some(sequence) == seen => Fetch::Same,
             Some((sequence, (writer, bytes))) => Fetch::Changed {
@@ -113,38 +120,33 @@ mod tests {
     #[test]
     fn a_published_channel_reads_back_once() {
         let memory = Zeroed::<World>::new();
-        let world = memory.0;
-        unsafe {
-            let channel = World::channel(world, SCRIPT).unwrap();
-            assert!(
-                matches!(Channel::fetch(channel, None), Fetch::Changed { ref bytes, .. } if bytes.is_empty())
-            );
-            Channel::publish(channel, 42, &[1, 2, 3]).unwrap();
-            let Fetch::Changed {
-                sequence,
-                writer,
-                bytes,
-            } = Channel::fetch(channel, None)
-            else {
-                panic!("expected a change");
-            };
-            assert_eq!((writer, bytes), (42, vec![1, 2, 3]));
-            assert_eq!(Channel::fetch(channel, Some(sequence)), Fetch::Same);
-        }
+        let channel = memory.mapped().channel(SCRIPT).unwrap();
+        assert!(
+            matches!(channel.fetch(None), Fetch::Changed { ref bytes, .. } if bytes.is_empty())
+        );
+        channel.publish(42, &[1, 2, 3]).unwrap();
+        let Fetch::Changed {
+            sequence,
+            writer,
+            bytes,
+        } = channel.fetch(None)
+        else {
+            panic!("expected a change");
+        };
+        assert_eq!((writer, bytes), (42, vec![1, 2, 3]));
+        assert_eq!(channel.fetch(Some(sequence)), Fetch::Same);
     }
 
     #[test]
     fn too_many_bytes_are_refused_and_leave_the_channel_alone() {
         let memory = Zeroed::<World>::new();
-        let world = memory.0;
-        unsafe {
-            let font = World::font(world);
-            Font::publish(font, 1, &[9]).unwrap();
-            let before = Font::sequence(font);
-            assert!(Font::publish(font, 1, &vec![0; FONT_BYTES + 1]).is_err());
-            assert_eq!(Font::sequence(font), before);
-            assert!(World::channel(world, CHANNELS).is_none());
-        }
+        let world = memory.mapped();
+        let font = world.font();
+        font.publish(1, &[9]).unwrap();
+        let before = font.sequence();
+        assert!(font.publish(1, &vec![0; FONT_BYTES + 1]).is_err());
+        assert_eq!(font.sequence(), before);
+        assert!(world.channel(CHANNELS).is_none());
     }
 
     #[test]
