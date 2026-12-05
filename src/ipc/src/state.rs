@@ -877,7 +877,7 @@ pub struct LayoutMemory {
     pub hider_status: HiderStatus,
 }
 
-pub const LAYOUT_SIZE: usize = core::mem::size_of::<LayoutMemory>();
+pub const LAYOUT_SIZE: usize = size_of::<LayoutMemory>();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
@@ -970,6 +970,23 @@ impl<'a> Shared<'a> {
         self.ptr.as_ptr()
     }
 
+    pub fn read(self, attempts: usize) -> Result<Layout, ReadError> {
+        let this = self.this();
+        unsafe {
+            let protocol = addr_of!((*this).protocol).read_volatile();
+            if protocol != PROTOCOL_VERSION as u32 {
+                return Err(ReadError::Incompatible(protocol));
+            }
+            seqlock_read(
+                addr_of!((*this).sequence),
+                addr_of!((*this).layout),
+                attempts,
+            )
+            .map(|(_, layout)| layout)
+            .ok_or(ReadError::Busy)
+        }
+    }
+
     seqlocked!(sequence, layout: Layout; write write);
     seqlocked!(request_sequence, name_request: NameRequest; request write_name_request, read_name_request(1));
     seqlocked!(status_sequence, name_status: NameStatus; reply write_name_status, read_name_status);
@@ -1007,14 +1024,7 @@ impl<'a> Shared<'a> {
                 if answers != sequence {
                     return None;
                 }
-                data.clear();
-                data.reserve(length);
-                core::ptr::copy_nonoverlapping(
-                    addr_of!((*reply).data) as *const u8,
-                    data.as_mut_ptr(),
-                    length,
-                );
-                data.set_len(length);
+                copy_bytes(addr_of!((*reply).data).cast(), length, data);
                 Some(status)
             })
             .and_then(|(_, status)| status)
@@ -1043,36 +1053,11 @@ impl<'a> Shared<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct LayoutView<'a> {
-    ptr: NonNull<LayoutMemory>,
-    view: PhantomData<&'a LayoutMemory>,
-}
-
-impl<'a> LayoutView<'a> {
-    pub unsafe fn attach(ptr: NonNull<LayoutMemory>) -> Self {
-        Self {
-            ptr,
-            view: PhantomData,
-        }
-    }
-
-    pub fn read(self, attempts: usize) -> Result<Layout, ReadError> {
-        let this = self.ptr.as_ptr();
-        unsafe {
-            let protocol = addr_of!((*this).protocol).read_volatile();
-            if protocol != PROTOCOL_VERSION as u32 {
-                return Err(ReadError::Incompatible(protocol));
-            }
-            seqlock_read(
-                addr_of!((*this).sequence),
-                addr_of!((*this).layout),
-                attempts,
-            )
-            .map(|(_, layout)| layout)
-            .ok_or(ReadError::Busy)
-        }
-    }
+pub(crate) unsafe fn copy_bytes(source: *const u8, length: usize, out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(length);
+    core::ptr::copy_nonoverlapping(source, out.as_mut_ptr(), length);
+    out.set_len(length);
 }
 
 pub(crate) unsafe fn seqlock_write_with<T>(
@@ -1126,10 +1111,14 @@ pub(crate) unsafe fn seqlock_read<T: Copy>(
 mod tests {
     use super::*;
     use alloc::boxed::Box;
-    use core::mem::{offset_of, size_of, MaybeUninit};
+    use core::mem::{offset_of, MaybeUninit};
 
     fn memory() -> Box<MaybeUninit<LayoutMemory>> {
         Box::new_uninit()
+    }
+
+    fn create(ptr: *mut LayoutMemory) -> Shared<'static> {
+        unsafe { Shared::create(NonNull::new(ptr).unwrap()) }
     }
 
     #[test]
@@ -1195,25 +1184,23 @@ mod tests {
     fn hider_requests_and_status_round_trip() {
         let mut memory = memory();
         let ptr = memory.as_mut_ptr();
-        unsafe {
-            let shared = Shared::create(NonNull::new(ptr).unwrap());
-            assert_eq!(
-                shared.read_hider_request(),
-                Some((0, HiderRequest::default()))
-            );
-            let request = HiderRequest {
-                mask: hide::OTHERS | hide::WALLS,
-            };
-            assert_eq!(shared.write_hider_request(&request), 2);
-            assert_eq!(shared.read_hider_request(), Some((2, request)));
-            let status = HiderStatus {
-                sequence: 2,
-                status: hider_status::ON,
-                mask: hide::OTHERS,
-            };
-            shared.write_hider_status(&status);
-            assert_eq!(shared.read_hider_status(1), Some(status));
-        }
+        let shared = create(ptr);
+        assert_eq!(
+            shared.read_hider_request(),
+            Some((0, HiderRequest::default()))
+        );
+        let request = HiderRequest {
+            mask: hide::OTHERS | hide::WALLS,
+        };
+        assert_eq!(shared.write_hider_request(&request), 2);
+        assert_eq!(shared.read_hider_request(), Some((2, request)));
+        let status = HiderStatus {
+            sequence: 2,
+            status: hider_status::ON,
+            mask: hide::OTHERS,
+        };
+        shared.write_hider_status(&status);
+        assert_eq!(shared.read_hider_status(1), Some(status));
     }
 
     #[test]
@@ -1221,9 +1208,8 @@ mod tests {
         let mut memory = memory();
         let ptr = memory.as_mut_ptr();
         unsafe {
-            let shared = Shared::create(NonNull::new(ptr).unwrap());
-            let view = LayoutView::attach(NonNull::new(ptr).unwrap());
-            assert_eq!(view.read(1), Ok(Layout::default()));
+            let shared = create(ptr);
+            assert_eq!(shared.read(1), Ok(Layout::default()));
 
             let layout = Layout {
                 found: part::GAME_STATE | part::SKILLS,
@@ -1240,7 +1226,7 @@ mod tests {
             };
             shared.write(&layout);
             assert_eq!((*ptr).sequence, 2);
-            let read = view.read(1).unwrap();
+            let read = shared.read(1).unwrap();
             assert!(read.has(part::GAME_STATE | part::SKILLS));
             assert!(!read.has(part::GAME_STATE | part::VARPS));
             assert_eq!(read, layout);
@@ -1251,63 +1237,58 @@ mod tests {
     fn total_xp_requests_and_status_round_trip() {
         let mut memory = memory();
         let ptr = memory.as_mut_ptr();
-        unsafe {
-            let shared = Shared::create(NonNull::new(ptr).unwrap());
-            assert_eq!(
-                shared.read_total_xp_request(),
-                Some((0, TotalXpRequest::default()))
-            );
-            let request = TotalXpRequest {
-                enabled: 1,
-                offset: -1_234_567,
-                ..TotalXpRequest::default()
-            };
-            assert_eq!(shared.write_total_xp_request(&request), 2);
-            assert_eq!(shared.read_total_xp_request(), Some((2, request)));
-            let status = TotalXpStatus {
-                sequence: 2,
-                status: total_xp_status::ON,
-            };
-            shared.write_total_xp_status(&status);
-            assert_eq!(shared.read_total_xp_status(1), Some(status));
-            assert_eq!(
-                shared.read_name_request(),
-                Some((0, NameRequest::default()))
-            );
-        }
+        let shared = create(ptr);
+        assert_eq!(
+            shared.read_total_xp_request(),
+            Some((0, TotalXpRequest::default()))
+        );
+        let request = TotalXpRequest {
+            enabled: 1,
+            offset: -1_234_567,
+            ..TotalXpRequest::default()
+        };
+        assert_eq!(shared.write_total_xp_request(&request), 2);
+        assert_eq!(shared.read_total_xp_request(), Some((2, request)));
+        let status = TotalXpStatus {
+            sequence: 2,
+            status: total_xp_status::ON,
+        };
+        shared.write_total_xp_status(&status);
+        assert_eq!(shared.read_total_xp_status(1), Some(status));
+        assert_eq!(
+            shared.read_name_request(),
+            Some((0, NameRequest::default()))
+        );
     }
 
     #[test]
     fn name_requests_and_status_round_trip() {
         let mut memory = memory();
         let ptr = memory.as_mut_ptr();
-        unsafe {
-            let shared = Shared::create(NonNull::new(ptr).unwrap());
-            let view = LayoutView::attach(NonNull::new(ptr).unwrap());
-            assert_eq!(
-                shared.read_name_request(),
-                Some((0, NameRequest::default()))
-            );
-            let request = NameRequest {
-                enabled: 1,
-                display: crate::read::short_string(b"Test\xc2\xa0Player").unwrap(),
-                account: crate::read::short_string(b"p_4i_n").unwrap(),
-                ..NameRequest::default()
-            };
-            let sequence = shared.write_name_request(&request);
-            assert_eq!(sequence, 2);
-            assert_eq!(shared.read_name_request(), Some((2, request)));
-            assert_eq!(shared.write_name_request(&request), 4);
+        let shared = create(ptr);
+        assert_eq!(
+            shared.read_name_request(),
+            Some((0, NameRequest::default()))
+        );
+        let request = NameRequest {
+            enabled: 1,
+            display: crate::read::short_string(b"Test\xc2\xa0Player").unwrap(),
+            account: crate::read::short_string(b"p_4i_n").unwrap(),
+            ..NameRequest::default()
+        };
+        let sequence = shared.write_name_request(&request);
+        assert_eq!(sequence, 2);
+        assert_eq!(shared.read_name_request(), Some((2, request)));
+        assert_eq!(shared.write_name_request(&request), 4);
 
-            let status = NameStatus {
-                sequence: 4,
-                status: name_status::KEPT,
-                real: [1; 24],
-            };
-            shared.write_name_status(&status);
-            assert_eq!(shared.read_name_status(1), Some(status));
-            assert_eq!(view.read(1), Ok(Layout::default()));
-        }
+        let status = NameStatus {
+            sequence: 4,
+            status: name_status::KEPT,
+            real: [1; 24],
+        };
+        shared.write_name_status(&status);
+        assert_eq!(shared.read_name_status(1), Some(status));
+        assert_eq!(shared.read(1), Ok(Layout::default()));
     }
 
     #[test]
@@ -1315,14 +1296,13 @@ mod tests {
         let mut memory = memory();
         let ptr = memory.as_mut_ptr();
         unsafe {
-            Shared::create(NonNull::new(ptr).unwrap());
-            let view = LayoutView::attach(NonNull::new(ptr).unwrap());
+            let shared = create(ptr);
             (*ptr).sequence = 1;
-            assert_eq!(view.read(3), Err(ReadError::Busy));
+            assert_eq!(shared.read(3), Err(ReadError::Busy));
 
             (*ptr).protocol = PROTOCOL_VERSION as u32 + 1;
             assert_eq!(
-                view.read(3),
+                shared.read(3),
                 Err(ReadError::Incompatible(PROTOCOL_VERSION as u32 + 1))
             );
         }

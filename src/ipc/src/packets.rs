@@ -1,8 +1,11 @@
-use crate::ring;
+use crate::{
+    ring,
+    state::{seqlock_read_with, seqlock_write_with},
+};
 use alloc::{format, string::String, vec::Vec};
 use core::{
     ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
-    sync::atomic::{fence, AtomicI32, AtomicU32, AtomicU64, Ordering},
+    sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering},
 };
 
 pub fn packets_memory_name(pid: u32) -> String {
@@ -19,20 +22,22 @@ pub const FILTER_WORDS: usize = 16;
 
 pub type Filter = [u32; FILTER_WORDS];
 
-fn filter_bit(direction: u8, opcode: u16) -> Option<usize> {
-    (direction <= direction::SENT && opcode < 256)
-        .then(|| direction as usize * 256 + opcode as usize)
+fn filter_bit(direction: u8, opcode: u16) -> Option<(usize, u32)> {
+    (direction <= direction::SENT && opcode < 256).then(|| {
+        let bit = direction as usize * 256 + opcode as usize;
+        (bit / 32, 1 << (bit % 32))
+    })
 }
 
 pub fn filter_has(filter: &Filter, direction: u8, opcode: u16) -> bool {
-    filter_bit(direction, opcode).is_some_and(|bit| filter[bit / 32] & (1 << (bit % 32)) != 0)
+    filter_bit(direction, opcode).is_some_and(|(word, mask)| filter[word] & mask != 0)
 }
 
 pub fn filter_add(filter: &mut Filter, direction: u8, opcode: u16) -> bool {
-    let Some(bit) = filter_bit(direction, opcode) else {
+    let Some((word, mask)) = filter_bit(direction, opcode) else {
         return false;
     };
-    filter[bit / 32] |= 1 << (bit % 32);
+    filter[word] |= mask;
     true
 }
 
@@ -142,7 +147,7 @@ impl Name {
     }
 }
 
-pub const LOG_SIZE: usize = core::mem::size_of::<Log>();
+pub const LOG_SIZE: usize = size_of::<Log>();
 
 const MOVEMENT_FIELDS: usize = 7;
 
@@ -488,63 +493,40 @@ pub unsafe fn push(
 }
 
 pub unsafe fn set_movement(log: *const Log, movement: &Movement) {
-    let sequence = (*log).movement_sequence.load(Ordering::Relaxed);
-    (*log)
-        .movement_sequence
-        .store(sequence.wrapping_add(1) | 1, Ordering::Relaxed);
-    fence(Ordering::Release);
-    for (field, value) in (*log).movement.iter().zip(movement.fields()) {
-        field.store(value, Ordering::Relaxed);
-    }
-    (*log)
-        .movement_sequence
-        .store((sequence | 1).wrapping_add(1).max(2), Ordering::Release);
+    seqlock_write_with(
+        (*log).movement_sequence.as_ptr(),
+        addr_of!((*log).movement).cast_mut(),
+        |fields| {
+            for (field, value) in (*fields).iter().zip(movement.fields()) {
+                field.store(value, Ordering::Relaxed);
+            }
+        },
+    );
 }
 
 pub unsafe fn movement(log: *const Log) -> Option<Movement> {
-    for _ in 0..100 {
-        let before = (*log).movement_sequence.load(Ordering::Acquire);
-        if before == 0 {
-            return None;
-        }
-        if before & 1 == 1 {
-            core::hint::spin_loop();
-            continue;
-        }
-        let [x, y, plane, moved_tick, from_x, from_y, from_plane] =
-            core::array::from_fn(|i| (*log).movement[i].load(Ordering::Relaxed));
-        fence(Ordering::Acquire);
-        if (*log).movement_sequence.load(Ordering::Relaxed) == before {
-            return Some(Movement {
-                x,
-                y,
-                plane,
-                moved_tick,
-                from_x,
-                from_y,
-                from_plane,
-            });
-        }
-    }
-    None
+    let (sequence, [x, y, plane, moved_tick, from_x, from_y, from_plane]) =
+        seqlock_read_with((*log).movement_sequence.as_ptr(), 100, || {
+            core::array::from_fn(|i| (*log).movement[i].load(Ordering::Relaxed))
+        })?;
+    (sequence != 0).then_some(Movement {
+        x,
+        y,
+        plane,
+        moved_tick,
+        from_x,
+        from_y,
+        from_plane,
+    })
 }
 
 pub unsafe fn subscribers_for(log: *const Log, direction: u8, opcode: u16) -> u32 {
-    let mask = (*log).subscribers.load(Ordering::Acquire);
-    let Some(bit) = filter_bit(direction, opcode).filter(|_| mask != 0) else {
+    let Some((word, mask)) = filter_bit(direction, opcode) else {
         return 0;
     };
-    let mut wanted = 0;
-    let mut rest = mask;
-    while rest != 0 {
-        let slot = rest.trailing_zeros();
-        rest &= rest - 1;
-        if (*log).filters[slot as usize][bit / 32].load(Ordering::Acquire) & (1 << (bit % 32)) != 0
-        {
-            wanted |= 1 << slot;
-        }
-    }
-    wanted
+    ring::subscribers_where(&(*log).subscribers, |slot| {
+        (*log).filters[slot][word].load(Ordering::Acquire) & mask != 0
+    })
 }
 
 pub unsafe fn subscribe(log: *const Log, mut create_event: impl FnMut(u32) -> bool) -> Option<u32> {
@@ -598,18 +580,57 @@ mod tests {
     use alloc::vec;
 
     fn memory() -> Zeroed<Log> {
-        let memory = Zeroed::new();
-        unsafe { init(memory.0) };
-        memory
+        Zeroed::init(init)
+    }
+
+    fn int(shifts: &[u8], signed: bool, transform: Transform) -> Field {
+        Field {
+            signed,
+            shifts: shifts.to_vec(),
+            transform,
+        }
+    }
+
+    fn unnamed(opcode: u16, size: i32, fields: Option<Vec<Field>>) -> Layout {
+        Layout {
+            opcode,
+            size,
+            fields,
+            name: None,
+            order: Vec::new(),
+        }
+    }
+
+    fn varp_large(opcode: u16) -> Layout {
+        Layout {
+            opcode,
+            size: 6,
+            fields: Some(vec![
+                int(&[1, 0, 3, 2], true, Transform::None),
+                int(&[1, 0], false, Transform::None),
+            ]),
+            name: Some(Name::VarpLarge),
+            order: vec![1, 0],
+        }
+    }
+
+    fn message_game(opcode: u16) -> Layout {
+        Layout {
+            opcode,
+            size: -1,
+            fields: None,
+            name: Some(Name::MessageGame),
+            order: vec![],
+        }
     }
 
     #[test]
     fn layout() {
-        assert_eq!(core::mem::size_of::<Slot>(), 128);
+        assert_eq!(size_of::<Slot>(), 128);
         assert_eq!(core::mem::offset_of!(Log, movement), 24);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
         assert_eq!(core::mem::offset_of!(Log, filters), 64 + SLOT_COUNT * 128);
-        assert_eq!(core::mem::size_of::<LayoutSlot>(), 44);
+        assert_eq!(size_of::<LayoutSlot>(), 44);
         assert_eq!(
             core::mem::offset_of!(Log, layouts),
             64 + SLOT_COUNT * 128 + SUBSCRIBER_SLOTS as usize * FILTER_WORDS * 4
@@ -624,60 +645,21 @@ mod tests {
     #[test]
     fn fields_survive_the_two_byte_form_and_spell_like_the_loader_table() {
         for (field, spelling) in [
-            (
-                Field {
-                    signed: false,
-                    shifts: vec![0],
-                    transform: Transform::Add,
-                },
-                "u8add",
-            ),
-            (
-                Field {
-                    signed: true,
-                    shifts: vec![1, 0],
-                    transform: Transform::None,
-                },
-                "i16be",
-            ),
-            (
-                Field {
-                    signed: false,
-                    shifts: vec![0, 1],
-                    transform: Transform::Add,
-                },
-                "u16leadd",
-            ),
-            (
-                Field {
-                    signed: true,
-                    shifts: vec![2, 3, 0, 1],
-                    transform: Transform::None,
-                },
-                "i32:2.3.0.1",
-            ),
+            (int(&[0], false, Transform::Add), "u8add"),
+            (int(&[1, 0], true, Transform::None), "i16be"),
+            (int(&[0, 1], false, Transform::Add), "u16leadd"),
+            (int(&[2, 3, 0, 1], true, Transform::None), "i32:2.3.0.1"),
         ] {
             assert_eq!(field.spelling(), spelling);
             assert_eq!(decode_field(encode_field(&field).unwrap()), Some(field));
         }
-        assert_eq!(
-            encode_field(&Field {
-                signed: false,
-                shifts: vec![],
-                transform: Transform::None
-            }),
-            None
-        );
+        assert_eq!(encode_field(&int(&[], false, Transform::None)), None);
     }
 
     #[test]
     fn layouts_are_unpublished_until_the_agent_publishes_them() {
         let memory = memory();
-        let u16le = Field {
-            signed: false,
-            shifts: vec![0, 1],
-            transform: Transform::None,
-        };
+        let u16le = int(&[0, 1], false, Transform::None);
         unsafe {
             assert_eq!(read_layouts(memory.0), None);
             publish_layouts(
@@ -703,49 +685,16 @@ mod tests {
         }
     }
 
-    fn unnamed(opcode: u16, size: i32, fields: Option<Vec<Field>>) -> Layout {
-        Layout {
-            opcode,
-            size,
-            fields,
-            name: None,
-            order: Vec::new(),
-        }
-    }
-
-    fn int(shifts: &[u8], signed: bool, transform: Transform) -> Field {
-        Field {
-            signed,
-            shifts: shifts.to_vec(),
-            transform,
-        }
-    }
-
     #[test]
     fn names_and_role_order_survive_publishing() {
         let memory = memory();
-        let large = Layout {
-            opcode: 1,
-            size: 6,
-            fields: Some(vec![
-                int(&[1, 0, 3, 2], true, Transform::None),
-                int(&[1, 0], false, Transform::None),
-            ]),
-            name: Some(Name::VarpLarge),
-            order: vec![1, 0],
-        };
+        let large = varp_large(1);
         let wrong_roles = Layout {
             opcode: 2,
             order: vec![0],
             ..large.clone()
         };
-        let chat = Layout {
-            opcode: 3,
-            size: -1,
-            fields: None,
-            name: Some(Name::MessageGame),
-            order: vec![],
-        };
+        let chat = message_game(3);
         unsafe {
             publish_layouts(
                 memory.0,
@@ -773,16 +722,7 @@ mod tests {
 
     #[test]
     fn fixed_packets_decode_into_their_roles() {
-        let large = Layout {
-            opcode: 66,
-            size: 6,
-            fields: Some(vec![
-                int(&[1, 0, 3, 2], true, Transform::None),
-                int(&[1, 0], false, Transform::None),
-            ]),
-            name: Some(Name::VarpLarge),
-            order: vec![1, 0],
-        };
+        let large = varp_large(66);
         assert_eq!(
             decode_named(&large, &[0x02, 0x01, 0xff, 0xff, 0x0b, 0x75]),
             Some(vec![
@@ -834,13 +774,7 @@ mod tests {
 
     #[test]
     fn game_messages_decode_their_type_name_and_text() {
-        let chat = Layout {
-            opcode: 85,
-            size: -1,
-            fields: None,
-            name: Some(Name::MessageGame),
-            order: vec![],
-        };
+        let chat = message_game(85);
         assert_eq!(
             decode_named(&chat, b"\x69\x00You lose a Hammer to the fire.\x00"),
             Some(vec![
@@ -967,7 +901,7 @@ mod tests {
                     direction: direction::RECEIVED,
                     opcode: 40,
                     length: 6,
-                    payload: alloc::vec![1, 2, 3, 4, 5, 6]
+                    payload: vec![1, 2, 3, 4, 5, 6]
                 }
             );
             assert_eq!(page.entries[1].opcode, 75);

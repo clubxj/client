@@ -47,7 +47,7 @@ pub struct Log {
     entries: [Slot; SLOT_COUNT],
 }
 
-pub const LOG_SIZE: usize = core::mem::size_of::<Log>();
+pub const LOG_SIZE: usize = size_of::<Log>();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Change {
@@ -137,9 +137,7 @@ mod tests {
     use crate::ring::Zeroed;
 
     fn memory() -> Zeroed<Log> {
-        let memory = Zeroed::new();
-        unsafe { init(memory.0) };
-        memory
+        Zeroed::init(init)
     }
 
     fn change(slot: i32, new_item: i32) -> Change {
@@ -157,7 +155,7 @@ mod tests {
 
     #[test]
     fn layout() {
-        assert_eq!(core::mem::size_of::<Slot>(), 48);
+        assert_eq!(size_of::<Slot>(), 48);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
         assert_eq!(LOG_SIZE, 64 + SLOT_COUNT * 48);
     }

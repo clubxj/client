@@ -355,8 +355,6 @@ pub mod socks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::boxed::Box;
-    use core::mem::size_of;
 
     fn memory() -> Box<[u8; MEMORY_SIZE]> {
         Box::new([0; MEMORY_SIZE])

@@ -48,7 +48,7 @@ pub struct Log {
     entries: [Slot; SLOT_COUNT],
 }
 
-pub const LOG_SIZE: usize = core::mem::size_of::<Log>();
+pub const LOG_SIZE: usize = size_of::<Log>();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -140,9 +140,7 @@ mod tests {
     use crate::ring::Zeroed;
 
     fn memory() -> Zeroed<Log> {
-        let memory = Zeroed::new();
-        unsafe { init(memory.0) };
-        memory
+        Zeroed::init(init)
     }
 
     fn int(index: i32, old: i32, new: i32) -> Change<'static> {
@@ -159,9 +157,23 @@ mod tests {
         }
     }
 
+    fn string<'a>(index: i32, old: &'a [u8], new: &'a [u8]) -> Change<'a> {
+        Change {
+            index,
+            kind: kind::STRING,
+            old_known: true,
+            old_int: 0,
+            new_int: 0,
+            old_text: old,
+            old_length: old.len() as u32,
+            new_text: new,
+            new_length: new.len() as u32,
+        }
+    }
+
     #[test]
     fn layout() {
-        assert_eq!(core::mem::size_of::<Slot>(), 160);
+        assert_eq!(size_of::<Slot>(), 160);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
         assert_eq!(LOG_SIZE, 64 + SLOT_COUNT * 160);
     }
@@ -176,15 +188,8 @@ mod tests {
                 memory.0,
                 11,
                 &Change {
-                    index: 6,
-                    kind: kind::STRING,
                     old_known: false,
-                    old_int: 0,
-                    new_int: 0,
-                    old_text: &[],
-                    old_length: 0,
-                    new_text: b"hello",
-                    new_length: 5,
+                    ..string(6, &[], b"hello")
                 },
             );
             let page = read_since(memory.0, 0, 10);
@@ -227,21 +232,7 @@ mod tests {
         let memory = memory();
         let text = [b'x'; 200];
         unsafe {
-            push(
-                memory.0,
-                0,
-                &Change {
-                    index: 1,
-                    kind: kind::STRING,
-                    old_known: true,
-                    old_int: 0,
-                    new_int: 0,
-                    old_text: b"old",
-                    old_length: 3,
-                    new_text: &text,
-                    new_length: 200,
-                },
-            );
+            push(memory.0, 0, &string(1, b"old", &text));
             let entry = &read_since(memory.0, 0, 1).entries[0];
             assert_eq!(
                 (

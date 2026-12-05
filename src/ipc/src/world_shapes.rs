@@ -1,11 +1,8 @@
 use alloc::{format, string::String, vec::Vec};
-use core::{
-    mem::size_of,
-    ptr::{addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_volatile},
-};
+use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, read_volatile, write_volatile};
 
 use crate::{
-    state::{seqlock_read_with, seqlock_write_with},
+    state::{copy_bytes, seqlock_read_with, seqlock_write_with},
     PROTOCOL_VERSION,
 };
 
@@ -91,9 +88,8 @@ impl<const N: usize> Block<N> {
         }
         let read = seqlock_read_with(addr_of!((*this).sequence), READ_ATTEMPTS, || {
             let len = (read_volatile(addr_of!((*this).len)) as usize).min(N);
-            let mut bytes = Vec::with_capacity(len);
-            copy_nonoverlapping(addr_of!((*this).data).cast::<u8>(), bytes.as_mut_ptr(), len);
-            bytes.set_len(len);
+            let mut bytes = Vec::new();
+            copy_bytes(addr_of!((*this).data).cast(), len, &mut bytes);
             (read_volatile(addr_of!((*this).writer)), bytes)
         });
         match read {
@@ -110,20 +106,14 @@ impl<const N: usize> Block<N> {
 
 #[cfg(test)]
 mod tests {
-    extern crate std;
-
     use super::*;
-    use alloc::{boxed::Box, vec};
-
-    fn zeroed<T>() -> Box<T> {
-        let layout = core::alloc::Layout::new::<T>();
-        unsafe { Box::from_raw(std::alloc::alloc_zeroed(layout).cast()) }
-    }
+    use crate::ring::Zeroed;
+    use alloc::vec;
 
     #[test]
     fn a_published_channel_reads_back_once() {
-        let mut world = zeroed::<World>();
-        let world: *mut World = &mut *world;
+        let memory = Zeroed::<World>::new();
+        let world = memory.0;
         unsafe {
             let channel = World::channel(world, SCRIPT).unwrap();
             assert!(
@@ -145,8 +135,8 @@ mod tests {
 
     #[test]
     fn too_many_bytes_are_refused_and_leave_the_channel_alone() {
-        let mut world = zeroed::<World>();
-        let world: *mut World = &mut *world;
+        let memory = Zeroed::<World>::new();
+        let world = memory.0;
         unsafe {
             let font = World::font(world);
             Font::publish(font, 1, &[9]).unwrap();

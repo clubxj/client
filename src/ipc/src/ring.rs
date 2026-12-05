@@ -1,6 +1,5 @@
 use alloc::vec::Vec;
 use core::{
-    mem::size_of,
     ptr::{addr_of, addr_of_mut, read_volatile, write_volatile},
     sync::atomic::{fence, AtomicU32, AtomicU64, Ordering},
 };
@@ -135,6 +134,19 @@ pub(crate) fn unsubscribe(subscribers: &AtomicU32, slot: u32) {
     subscribers.fetch_and(!(1u32 << slot), Ordering::AcqRel);
 }
 
+pub(crate) fn subscribers_where(subscribers: &AtomicU32, wants: impl Fn(usize) -> bool) -> u32 {
+    let mut wanted = 0;
+    let mut rest = subscribers.load(Ordering::Acquire);
+    while rest != 0 {
+        let slot = rest.trailing_zeros();
+        rest &= rest - 1;
+        if wants(slot as usize) {
+            wanted |= 1 << slot;
+        }
+    }
+    wanted
+}
+
 #[cfg(test)]
 pub(crate) struct Zeroed<T>(pub *mut T);
 
@@ -142,6 +154,12 @@ pub(crate) struct Zeroed<T>(pub *mut T);
 impl<T> Zeroed<T> {
     pub(crate) fn new() -> Self {
         Self(unsafe { alloc::alloc::alloc_zeroed(alloc::alloc::Layout::new::<T>()) }.cast())
+    }
+
+    pub(crate) fn init(init: unsafe fn(*mut T)) -> Self {
+        let memory = Self::new();
+        unsafe { init(memory.0) };
+        memory
     }
 }
 

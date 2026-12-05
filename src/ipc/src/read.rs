@@ -78,8 +78,7 @@ pub fn read_string(memory: &impl Memory, address: u64) -> Option<String> {
                 .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
         )
     } else {
-        let len = 23usize.checked_sub(b[23] as usize)?;
-        Some(String::from_utf8_lossy(&b[..len]).into_owned())
+        Some(String::from_utf8_lossy(short_string_text(&b)?).into_owned())
     }
 }
 

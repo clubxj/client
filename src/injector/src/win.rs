@@ -78,7 +78,7 @@ use ipc::{
     state::{
         ActRequest, ActState, CACHE_BATCH, CACHE_FILE_MISSING, CACHE_FILE_NO_ROOM, CacheReply,
         CacheRequest, HiderRequest, HiderStatus, ITEM_ICON_HEIGHT, ITEM_ICON_SHOW_COUNT,
-        ITEM_ICON_WIDTH, LAYOUT_SIZE, Layout, LayoutView, ModelRequest, ReadError, Shared,
+        ITEM_ICON_WIDTH, LAYOUT_SIZE, Layout, ModelRequest, ReadError, Shared,
         TotalXpRequest, WorkerRequest, WorldLayout, cache_status, game_state::LOGGED_IN,
         hider_status, model_target, name_status, part, state_memory_name, total_xp_status,
         worker_kind, worker_status,
@@ -784,10 +784,6 @@ impl StateView {
 
     fn shared(&self) -> Shared<'_> {
         unsafe { Shared::attach(self.0.ptr()) }
-    }
-
-    fn layout(&self) -> LayoutView<'_> {
-        unsafe { LayoutView::attach(self.0.ptr()) }
     }
 }
 
@@ -4065,7 +4061,7 @@ pub fn world_select(pid: u32) -> Result<Option<WorldSelect>, String> {
 }
 
 fn read_layout(pid: u32, session: &Session) -> Result<Layout, String> {
-    match session.view.layout().read(1000) {
+    match session.view.shared().read(1000) {
         Ok(layout) => Ok(layout),
         Err(ReadError::Incompatible(protocol)) => {
             forget(pid);

@@ -65,7 +65,7 @@ pub struct Log {
     filters: [[AtomicI32; FILTER_IDS]; SUBSCRIBER_SLOTS as usize],
 }
 
-pub const LOG_SIZE: usize = core::mem::size_of::<Log>();
+pub const LOG_SIZE: usize = size_of::<Log>();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -93,20 +93,11 @@ pub unsafe fn subscribers_for(log: *const Log, id: i32) -> u32 {
     if id < 0 {
         return 0;
     }
-    let mask = (*log).subscribers.load(Ordering::Acquire);
-    let mut wanted = 0;
-    let mut rest = mask;
-    while rest != 0 {
-        let slot = rest.trailing_zeros();
-        rest &= rest - 1;
-        if (*log).filters[slot as usize]
+    ring::subscribers_where(&(*log).subscribers, |slot| {
+        (*log).filters[slot]
             .iter()
-            .any(|wanted_id| wanted_id.load(Ordering::Acquire) == id)
-        {
-            wanted |= 1 << slot;
-        }
-    }
-    wanted
+            .any(|wanted| wanted.load(Ordering::Acquire) == id)
+    })
 }
 
 pub unsafe fn subscribe(log: *const Log, mut create_event: impl FnMut(u32) -> bool) -> Option<u32> {
@@ -216,9 +207,7 @@ mod tests {
     use crate::ring::Zeroed;
 
     fn memory() -> Zeroed<Log> {
-        let memory = Zeroed::new();
-        unsafe { init(memory.0) };
-        memory
+        Zeroed::init(init)
     }
 
     fn run<'a>(
@@ -240,7 +229,7 @@ mod tests {
 
     #[test]
     fn layout() {
-        assert_eq!(core::mem::size_of::<Slot>(), 112);
+        assert_eq!(size_of::<Slot>(), 112);
         assert_eq!(core::mem::offset_of!(Log, entries), 64);
         assert_eq!(
             LOG_SIZE,
@@ -342,7 +331,10 @@ mod tests {
             set_filter(memory.0, first, &filter(&[5980, 6697]).unwrap());
             set_filter(memory.0, second, &filter(&[6697]).unwrap());
             assert_eq!(subscribers_for(memory.0, 5980), 1 << first);
-            assert_eq!(subscribers_for(memory.0, 6697), (1 << first) | (1 << second));
+            assert_eq!(
+                subscribers_for(memory.0, 6697),
+                (1 << first) | (1 << second)
+            );
             assert_eq!(subscribers_for(memory.0, -1), 0);
             unsubscribe(memory.0, first);
             assert_eq!(subscribers_for(memory.0, 5980), 0);

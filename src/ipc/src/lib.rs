@@ -156,7 +156,7 @@ pub struct Header {
     pub overlay_writer: u32,
 }
 
-pub const HEADER_SIZE: usize = core::mem::size_of::<Header>();
+pub const HEADER_SIZE: usize = size_of::<Header>();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Incompatible {
