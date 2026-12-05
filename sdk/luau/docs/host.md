@@ -1208,6 +1208,8 @@ Host.reach_route: (from: Tile, to: ReachTarget) -> (SceneRoute?, string?)
 ```
 The route the player walks when they pick an option on `to` from `from`, start first, on the live scene. The server walks the player for NPC, object and item options, not the client, so this follows the server's reach rules: an NPC is used from a tile beside it with no wall between, never from under it; a ground item only from its own tile; an object from its own tile or a side with no wall between, and walls and wall decorations only from the sides their shape faces. An object's blocked sides (staircases used from one side) aren't known, so every open side counts. Unreachable: `reached` false and the route ends where the server stops, the reachable tile nearest `to` within 10 (fewest steps on a tie). That can be `from` itself: picking a banker behind a wall from right outside it gets "I can't reach that".
 
+The server sees the whole map within 64 tiles of `from`, but the client's collision misses walls near the edge of the loaded scene and has none past it, so a fence cut off by the edge would look walkable around. Within 4 tiles of the edge and beyond it the route uses cache collision (closed doors closed), and the live scene inside. Instances use only the live scene.
+
 Example:
 ```luau
 local me = Host.game_state().position
@@ -1224,7 +1226,7 @@ Definition:
 ```luau
 Host.reach_tiles: (to: ReachTarget) -> ({ Tile }?, string?)
 ```
-The walkable tiles `to` is used from under `Host.reach_route`'s rules, whether or not they can be walked to from here. Empty for an item on a blocked tile, such as a table.
+The walkable tiles `to` is used from under `Host.reach_route`'s rules and collision, whether or not they can be walked to from here. Empty for an item on a blocked tile, such as a table.
 
 Example:
 ```luau

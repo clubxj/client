@@ -267,7 +267,7 @@ pub fn step_open(
     }
 }
 
-const GRAPH: i32 = 128;
+pub(crate) const GRAPH: i32 = 128;
 const ALTERNATIVE_RADIUS: i32 = 10;
 const ALTERNATIVE_MAX_STEPS: u32 = 100;
 const START: u8 = 99;

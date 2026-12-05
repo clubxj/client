@@ -2547,13 +2547,36 @@ fn live_scene(pid: u32, from: [i32; 2]) -> Result<crate::scene_collision::SceneC
     Ok(scene)
 }
 
+fn reach_flags(
+    pid: u32,
+    scene: crate::scene_collision::SceneCollision,
+    window: (i32, i32, i32, i32),
+) -> Result<impl Fn(i32, i32) -> Option<u32>, String> {
+    let regions = if in_instance(pid).unwrap_or(true) {
+        RegionFlags::new()
+    } else {
+        cache_regions(pid, window)?
+    };
+    let inner =
+        |v: i32, base: i32| (base + SCENE_EDGE..base + SCENE_TILES - SCENE_EDGE).contains(&v);
+    Ok(move |x: i32, y: i32| {
+        if inner(x, scene.base_x) && inner(y, scene.base_y) {
+            return scene.flags(x, y);
+        }
+        region_flags(&regions, scene.plane, x, y).or_else(|| scene.flags(x, y))
+    })
+}
+
 pub fn reach_route(
     pid: u32,
     from: [i32; 2],
     target: crate::pathfinding::Target,
 ) -> Result<crate::pathfinding::Route, String> {
+    use crate::pathfinding::GRAPH;
     let scene = live_scene(pid, from)?;
-    crate::pathfinding::target_route(|x, y| scene.flags(x, y), (from[0], from[1]), &target)
+    let (x, y) = (from[0] - GRAPH / 2, from[1] - GRAPH / 2);
+    let flags = reach_flags(pid, scene, (x, y, x + GRAPH - 1, y + GRAPH - 1))?;
+    crate::pathfinding::target_route(flags, (from[0], from[1]), &target)
         .ok_or_else(|| format!("no tile near {}, {} can be walked to", target.x, target.y))
 }
 
@@ -2562,8 +2585,14 @@ pub fn reach_tiles(
     target: crate::pathfinding::Target,
 ) -> Result<Vec<crate::pathfinding::Tile>, String> {
     let scene = live_scene(pid, [target.x, target.y])?;
+    let window = (
+        target.x - 1,
+        target.y - 1,
+        target.x + target.width,
+        target.y + target.length,
+    );
     Ok(crate::pathfinding::stand_tiles(
-        |x, y| scene.flags(x, y),
+        reach_flags(pid, scene, window)?,
         &target,
     ))
 }
@@ -3982,9 +4011,14 @@ impl Drop for ScriptWatcher {
 pub fn last_script_run(pid: u32, id: i32) -> Result<Option<script_log::Entry>, String> {
     SCRIPT_LOG.read(pid, |log| unsafe {
         let written = script_log::written(log);
-        let page = script_log::read_since(log, written.saturating_sub(script_log::SLOT_COUNT as u64), script_log::SLOT_COUNT);
+        let page = script_log::read_since(
+            log,
+            written.saturating_sub(script_log::SLOT_COUNT as u64),
+            script_log::SLOT_COUNT,
+        );
         page.entries.into_iter().rev().find(|entry| {
-            entry.phase == script_runs_phase::START && entry.args.first() == Some(&(arg_kind::INT, id))
+            entry.phase == script_runs_phase::START
+                && entry.args.first() == Some(&(arg_kind::INT, id))
         })
     })
 }
