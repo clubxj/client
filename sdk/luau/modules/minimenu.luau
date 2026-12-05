@@ -286,6 +286,10 @@ local function wait_open(want: boolean, timeout_ms: number): boolean
 	end
 end
 
+function Minimenu.wait_open(timeout_ms: number?): boolean
+	return wait_open(true, timeout_ms or 600)
+end
+
 function Minimenu.open(timeout_ms: number?): boolean
 	local open = menu_open()
 	if open == nil then

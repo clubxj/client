@@ -778,6 +778,9 @@ local function act_once(
 		end
 		return "retry", nil
 	elseif status == "right" then
+		if not Minimenu.wait_open() then
+			return "retry", nil
+		end
 		local handled, ok = Interact.open_menu(options, target, walk_timeout_ms)
 		return if handled then "done" else "retry", ok == true
 	elseif status == "no_option" then

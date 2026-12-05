@@ -260,6 +260,19 @@ Example:
 print(Minimenu.is_open())
 ```
 
+## Minimenu.wait_open
+
+Definition:
+```luau
+function Minimenu.wait_open(timeout_ms: number?): boolean
+```
+Waits up to `timeout_ms` (default 600) for the menu to open, without clicking. The client shows a right-click's menu a frame or more after the press.
+
+Example:
+```luau
+print(Minimenu.wait_open())
+```
+
 ## Minimenu.open
 
 Definition:
