@@ -302,12 +302,7 @@ function Anvil.smith(items: Item | { Item }, quantity: Quantity?, key_probabilit
 end
 
 function Anvil.close_button(): Widget?
-	for _, k in ipairs(widget_children(Anvil.GROUP, Anvil.FRAME) or {}) do
-		if k.index == Anvil.CLOSE_INDEX and not k.hidden then
-			return k
-		end
-	end
-	return nil
+	return Widgets.shown_child(Anvil.GROUP, Anvil.FRAME, Anvil.CLOSE_INDEX)
 end
 
 function Anvil.close(): boolean

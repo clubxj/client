@@ -234,8 +234,6 @@ local Bankmain = {
 	wait_count = items.wait_count,
 }
 
-Bankmain.inventory = inventory
-
 function Bankmain.is_open(): boolean
 	if BankpinKeypad.is_open() then
 		local entered = BankpinKeypad.enter()
@@ -268,12 +266,7 @@ function Bankmain.tab(): number?
 end
 
 function Bankmain.tab_button(tab: number): Widget?
-	for _, k in ipairs(widget_children(Bankmain.GROUP, Bankmain.TABS_CHILD) or {}) do
-		if k.index == tab and not k.hidden then
-			return k
-		end
-	end
-	return nil
+	return Widgets.shown_child(Bankmain.GROUP, Bankmain.TABS_CHILD, tab)
 end
 
 function Bankmain.open_tab(tab: number, timeout_ms: number?): boolean
@@ -1055,6 +1048,15 @@ local function withdraw_option(amount: number): (string, boolean)
 	return "Withdraw-X", true
 end
 
+local function show_stocked(item: Item | { Item }, slot: number): number?
+	local shown = stocked_slot(item) or slot
+	if not Bankmain.show_slot(shown) then
+		Log.log("Bankmain", `withdraw: couldn't show bank slot {shown}`)
+		return nil
+	end
+	return shown
+end
+
 function Bankmain.withdraw(
 	item: Item | { Item },
 	amount: number?,
@@ -1084,14 +1086,11 @@ function Bankmain.withdraw(
 			Log.log("Bankmain", "withdraw: couldn't select the X quantity button")
 			return false
 		end
-		local current = stocked_slot(item)
-		if current ~= nil then
-			slot = current
-		end
-		if not Bankmain.show_slot(slot) then
-			Log.log("Bankmain", `withdraw: couldn't show bank slot {slot}`)
+		local shown = show_stocked(item, slot)
+		if shown == nil then
 			return false
 		end
+		slot = shown
 		if prompted then
 			if not items.click_slot(slot) then
 				Log.log("Bankmain", `withdraw: couldn't click bank slot {slot}`)
@@ -1112,14 +1111,11 @@ function Bankmain.withdraw(
 			Log.log("Bankmain", `withdraw: couldn't set the quantity to {wanted}`)
 			return false
 		end
-		local current = stocked_slot(item)
-		if current ~= nil then
-			slot = current
-		end
-		if not Bankmain.show_slot(slot) then
-			Log.log("Bankmain", `withdraw: couldn't show bank slot {slot}`)
+		local shown = show_stocked(item, slot)
+		if shown == nil then
 			return false
 		end
+		slot = shown
 		if not items.click_slot(slot) then
 			Log.log("Bankmain", `withdraw: couldn't click bank slot {slot}`)
 			return false

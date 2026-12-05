@@ -69,6 +69,31 @@ function Track.on_any(list: { Polygon }, mouse: Point): boolean
 	return false
 end
 
+type Motion = { vx: number, vy: number, reads: { { p: Point, at: number } } }
+
+local function observe(motion: Motion, p: Point)
+	local now = time()
+	local reads = motion.reads
+	table.insert(reads, { p = p, at = now })
+	while #reads > 2 and now - reads[2].at >= Track.SPEED_WINDOW_MS do
+		table.remove(reads, 1)
+	end
+	local first = reads[1]
+	local dt = now - first.at
+	if dt >= Track.SPEED_WINDOW_MS / 2 then
+		motion.vx, motion.vy = (p.x - first.p.x) / dt, (p.y - first.p.y) / dt
+	end
+end
+
+local function ahead(motion: Motion, p: Point, ms: number): Point
+	local dx, dy = motion.vx * ms, motion.vy * ms
+	local len = math.sqrt(dx * dx + dy * dy)
+	if len > Track.MAX_LEAD_PX then
+		dx, dy = dx / len * Track.MAX_LEAD_PX, dy / len * Track.MAX_LEAD_PX
+	end
+	return Point.new(math.round(p.x + dx), math.round(p.y + dy))
+end
+
 function Track.hover(
 	triangles: () -> { Polygon }?,
 	index: number,
@@ -103,28 +128,7 @@ function Track.hover(
 		return false, if changed then "changed" else "gone"
 	end
 
-	local vx, vy = 0, 0
-	local reads: { { p: Point, at: number } } = {}
-	local function observe(p: Point)
-		local now = time()
-		table.insert(reads, { p = p, at = now })
-		while #reads > 2 and now - reads[2].at >= Track.SPEED_WINDOW_MS do
-			table.remove(reads, 1)
-		end
-		local first = reads[1]
-		local dt = now - first.at
-		if dt >= Track.SPEED_WINDOW_MS / 2 then
-			vx, vy = (p.x - first.p.x) / dt, (p.y - first.p.y) / dt
-		end
-	end
-	local function ahead(p: Point, ms: number): Point
-		local dx, dy = vx * ms, vy * ms
-		local len = math.sqrt(dx * dx + dy * dy)
-		if len > Track.MAX_LEAD_PX then
-			dx, dy = dx / len * Track.MAX_LEAD_PX, dy / len * Track.MAX_LEAD_PX
-		end
-		return Point.new(math.round(p.x + dx), math.round(p.y + dy))
-	end
+	local motion: Motion = { vx = 0, vy = 0, reads = {} }
 
 	local deadline = time() + Track.TIMEOUT_MS
 	local moves = 0
@@ -133,9 +137,9 @@ function Track.hover(
 		if p == nil or tri == nil or list == nil then
 			return lost()
 		end
-		observe(p)
+		observe(motion, p)
 		local mouse = Mouse.position()
-		local still = math.sqrt(vx * vx + vy * vy) * 1000 <= Track.STILL_PX_S
+		local still = math.sqrt(motion.vx * motion.vx + motion.vy * motion.vy) * 1000 <= Track.STILL_PX_S
 		local close = mouse ~= nil and (still or Point.distance(mouse, p) <= Track.NEAR_PX)
 		if
 			mouse and (Track.inside(tri, p, mouse) or (anywhere and close and moves > 0 and Track.on_any(list, mouse)))
@@ -165,11 +169,11 @@ function Track.hover(
 			return false, "missed"
 		end
 		moves += 1
-		local dest = ahead(p, Mouse.travel_ms(p))
+		local dest = ahead(motion, p, Mouse.travel_ms(p))
 		if Track.debug then
 			Log.log(
 				"Track",
-				`move {moves}: spot {p.x},{p.y} speed {math.round(vx * 1000)},{math.round(vy * 1000)} px/s, to {dest.x},{dest.y}, mouse {mouse and `{mouse.x},{mouse.y}` or "?"}`
+				`move {moves}: spot {p.x},{p.y} speed {math.round(motion.vx * 1000)},{math.round(motion.vy * 1000)} px/s, to {dest.x},{dest.y}, mouse {mouse and `{mouse.x},{mouse.y}` or "?"}`
 			)
 		end
 		Mouse.move_async(dest, true)
@@ -179,7 +183,7 @@ function Track.hover(
 			if q == nil or now_list == nil then
 				return lost()
 			end
-			observe(q)
+			observe(motion, q)
 			local mouse_now = Mouse.position()
 			if confirm and mouse_now and Track.on_any(now_list, mouse_now) and confirm() then
 				Mouse.cancel()
@@ -190,7 +194,7 @@ function Track.hover(
 			end
 			local left = if mouse_now then Mouse.travel_ms(dest, mouse_now) else 0
 			local to_go = if mouse_now then Point.distance(mouse_now, dest) else 0
-			if Point.distance(ahead(q, left), dest) > math.max(Track.JUMP_PX, to_go * Track.JUMP_SHARE) then
+			if Point.distance(ahead(motion, q, left), dest) > math.max(Track.JUMP_PX, to_go * Track.JUMP_SHARE) then
 				if Track.debug then
 					Log.log("Track", `the spot jumped to {q.x},{q.y}: aiming again`)
 				end
@@ -309,30 +313,7 @@ function Track.hover_heat(
 	local dest: Point? = nil
 	local moves = 0
 	local finished_at = -math.huge
-	local vx, vy = 0, 0
-	local reads: { { p: Point, at: number } } = {}
-
-	local function observe(p: Point)
-		local now = time()
-		table.insert(reads, { p = p, at = now })
-		while #reads > 2 and now - reads[2].at >= Track.SPEED_WINDOW_MS do
-			table.remove(reads, 1)
-		end
-		local first = reads[1]
-		local dt = now - first.at
-		if dt >= Track.SPEED_WINDOW_MS / 2 then
-			vx, vy = (p.x - first.p.x) / dt, (p.y - first.p.y) / dt
-		end
-	end
-
-	local function ahead(p: Point, ms: number): Point
-		local dx, dy = vx * ms, vy * ms
-		local len = math.sqrt(dx * dx + dy * dy)
-		if len > Track.MAX_LEAD_PX then
-			dx, dy = dx / len * Track.MAX_LEAD_PX, dy / len * Track.MAX_LEAD_PX
-		end
-		return Point.new(math.round(p.x + dx), math.round(p.y + dy))
-	end
+	local motion: Motion = { vx = 0, vy = 0, reads = {} }
 
 	local function update(): Point?
 		local shape = read()
@@ -351,7 +332,7 @@ function Track.hover_heat(
 			any_warm = any_warm or n >= Track.WARM
 		end
 		heat = next_heat
-		observe(origin)
+		observe(motion, origin)
 		return origin
 	end
 
@@ -391,7 +372,7 @@ function Track.hover_heat(
 			if going and mouse then
 				local left = Mouse.travel_ms(going, mouse)
 				if
-					Point.distance(ahead(goal, left), going)
+					Point.distance(ahead(motion, goal, left), going)
 					> math.max(Track.JUMP_PX, Point.distance(mouse, going) * Track.JUMP_SHARE)
 				then
 					if Track.debug then
@@ -426,7 +407,7 @@ function Track.hover_heat(
 				return false, "missed"
 			end
 			moves += 1
-			dest = ahead(goal, Mouse.travel_ms(goal))
+			dest = ahead(motion, goal, Mouse.travel_ms(goal))
 			if Track.debug then
 				local d = dest :: Point
 				Log.log("Track", `heat move {moves}: target {goal.x},{goal.y}, to {d.x},{d.y}`)

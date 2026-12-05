@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
 local sleep = Host.sleep
 local time = Host.time
@@ -180,12 +179,8 @@ end
 
 local function offers(id: number): boolean
 	return Widgets.wait_for(function(): boolean
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" then
-				return entry.option == Balloon.TRAVEL and entry.id == id
-			end
-		end
-		return false
+		local entry = Minimenu.first_entry({ "Cancel" })
+		return entry ~= nil and entry.option == Balloon.TRAVEL and entry.id == id
 	end, Balloon.HOVER_TIMEOUT_MS, Balloon.POLL_MS)
 end
 

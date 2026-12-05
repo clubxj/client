@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local varp = Host.varp
-local varps = Host.varps
 local Varps = {}
 
 Varps.ATTACK_STYLE = 43
@@ -17,11 +15,11 @@ Varps.SLAYER_TASK_CREATURE = 395
 Varps.LAST_HOME_TELEPORT = 892
 
 function Varps.get(id: number): number?
-	return varp(id)
+	return Host.varp(id)
 end
 
 function Varps.all(): { [number]: number }?
-	local list = varps()
+	local list = Host.varps()
 	if list == nil then
 		return nil
 	end

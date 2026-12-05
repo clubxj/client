@@ -1,9 +1,6 @@
 --!strict
-local Host = require("@volcren/host")
-local sub_interfaces = Host.sub_interfaces
-local widget = Host.widget
-local widget_children = Host.widget_children
 local GameVal = require("@volcren/game_val")
+local Host = require("@volcren/host")
 
 local Chatbox = {
 	GROUP = 162,
@@ -20,7 +17,7 @@ local Chatbox = {
 }
 
 function Chatbox.interfaces(): { number }?
-	local open = sub_interfaces()
+	local open = Host.sub_interfaces()
 	if open == nil then
 		return nil
 	end
@@ -85,13 +82,13 @@ function Chatbox.text(): string?
 	for _, group in ipairs(groups) do
 		local child = 0
 		while true do
-			local w = widget(group, child)
+			local w = Host.widget(group, child)
 			if w == nil then
 				break
 			end
 			if not w.hidden then
 				add(w.text)
-				for _, created in ipairs(widget_children(group, child) or {}) do
+				for _, created in ipairs(Host.widget_children(group, child) or {}) do
 					if not created.hidden then
 						add(created.text)
 					end

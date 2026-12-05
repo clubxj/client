@@ -2,7 +2,6 @@
 local Host = require("@volcren/host")
 local widget = Host.widget
 local widget_children = Host.widget_children
-local sleep = Host.sleep
 type Widget = Host.Widget
 local Interact = require("@volcren/interact")
 local Inventory = require("@volcren/inventory")
@@ -114,7 +113,7 @@ local function number_in(text: string?): number?
 end
 
 local function pause()
-	sleep(Random.int(CLICK_GAP_MS[1], CLICK_GAP_MS[2]))
+	Host.sleep(Random.int(CLICK_GAP_MS[1], CLICK_GAP_MS[2]))
 end
 
 function GrandExchange.is_open(): boolean

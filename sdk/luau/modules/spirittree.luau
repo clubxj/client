@@ -170,19 +170,9 @@ function Spirittree.find(name: string): Destination?
 	if all == nil then
 		return nil
 	end
-	local wanted = string.lower(name)
-	local loose: Destination? = nil
-	local loose_count = 0
-	for _, d in ipairs(all) do
-		local have = string.lower(d.name)
-		if have == wanted then
-			return d
-		elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
-			loose = d
-			loose_count += 1
-		end
-	end
-	return if loose_count == 1 then loose else nil
+	return Widgets.find_by_name(all, name, function(d: Destination): string?
+		return d.name
+	end)
 end
 
 function Spirittree.key_code(d: Destination): number?
@@ -245,12 +235,7 @@ function Spirittree.close_button(): Widget?
 		local button = Host.widget(list.group, list.close)
 		return if button ~= nil and not button.hidden then button else nil
 	end
-	for _, child in ipairs(widget_children(list.group, list.close) or {}) do
-		if child.index == list.close_index and not child.hidden then
-			return child
-		end
-	end
-	return nil
+	return Widgets.shown_child(list.group, list.close, list.close_index)
 end
 
 function Spirittree.close(key_probability: number?): boolean
@@ -270,17 +255,7 @@ function Spirittree.nearest(): Loc?
 	if me == nil then
 		return nil
 	end
-	local best: Loc? = nil
-	local best_rank = math.huge
-	for _, name in { Spirittree.OBJECT, Spirittree.SPIRITUAL } do
-		for _, loc in ipairs(Objects.find(name) or {}) do
-			local rank = Objects.distance(loc, me) + (if loc.plane == me.plane then 0 else 1000)
-			if rank < best_rank then
-				best, best_rank = loc, rank
-			end
-		end
-	end
-	return best
+	return Objects.nearest_of({ Spirittree.OBJECT, Spirittree.SPIRITUAL }, me)
 end
 
 function Spirittree.open(tree: Loc?, walk: boolean?): boolean

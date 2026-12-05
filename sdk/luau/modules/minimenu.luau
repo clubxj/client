@@ -4,8 +4,6 @@ local menu = Host.menu
 local menu_click = Host.menu_click
 local menu_open = Host.menu_open
 local sleep = Host.sleep
-local menu_layout = Host.menu_layout
-local game_state = Host.game_state
 local connection = Host.connection
 local time = Host.time
 type MenuEntry = Host.MenuEntry
@@ -71,6 +69,29 @@ function Minimenu.entries(): { MenuEntry }?
 	return menu()
 end
 
+function Minimenu.first_entry(except: { string }): MenuEntry?
+	for _, entry in ipairs(menu() or {}) do
+		if table.find(except, entry.option) == nil then
+			return entry
+		end
+	end
+	return nil
+end
+
+function Minimenu.wait_entry(except: { string }, timeout_ms: number, poll_ms: number): MenuEntry?
+	local deadline = time() + timeout_ms
+	while true do
+		local entry = Minimenu.first_entry(except)
+		if entry ~= nil then
+			return entry
+		end
+		if time() >= deadline then
+			return nil
+		end
+		sleep(poll_ms)
+	end
+end
+
 function Minimenu.text(entry: MenuEntry): string
 	return if entry.target ~= "" then `{entry.option} {entry.target}` else entry.option
 end
@@ -123,11 +144,11 @@ type Level = {
 }
 
 local function layout(): (Host.MenuLayout?, number?)
-	local menu = menu_layout()
+	local menu = Host.menu_layout()
 	if menu == nil then
 		return nil, nil
 	end
-	local state = game_state()
+	local state = Host.game_state()
 	return menu, state.ui_scale or 1
 end
 

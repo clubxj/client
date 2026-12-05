@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local game_state = Host.game_state
 local Varbits = require("@volcren/varbits")
 local Varps = require("@volcren/varps")
 
@@ -1375,7 +1374,7 @@ function Consumables.get(id: number): Consumable?
 end
 
 function Consumables.levels(): Levels?
-	local s = game_state()
+	local s = Host.game_state()
 	if s.skills == nil or s.run_energy == nil then
 		return nil
 	end

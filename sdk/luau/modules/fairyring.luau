@@ -1,9 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local widget = Host.widget
-local widget_children = Host.widget_children
-local host_varbit = Host.varbit
-local host_item_name = Host.item_name
 type Widget = Host.Widget
 type Loc = Host.Loc
 type Tile = { x: number, y: number, plane: number? }
@@ -28,7 +25,7 @@ local Wornitems = require("@volcren/wornitems")
 local Box = Geometry.Box
 
 local function varbit(id: number): number
-	return (host_varbit(id)) or 0
+	return (Host.varbit(id)) or 0
 end
 
 local function trim(text: string): string
@@ -412,10 +409,6 @@ function TravelLog.wait_open(timeout_ms: number?): boolean
 	return Widgets.wait_for(TravelLog.is_open, timeout_ms or TravelLog.OPEN_TIMEOUT_MS, TravelLog.POLL_MS)
 end
 
-local function clean(text: string): string
-	return trim((string.gsub(text, "<[^>]*>", "")))
-end
-
 function TravelLog.destinations(): { Destination }?
 	if not TravelLog.is_open() then
 		return nil
@@ -425,7 +418,7 @@ function TravelLog.destinations(): { Destination }?
 		return nil
 	end
 	local codes: { [number]: string } = {}
-	for _, child in ipairs(widget_children(TravelLog.GROUP, TravelLog.LIST) or {}) do
+	for _, child in ipairs(Host.widget_children(TravelLog.GROUP, TravelLog.LIST) or {}) do
 		if child.kind == 4 and not child.hidden and child.text ~= nil then
 			local letters = Fairyring.parse_code(child.text)
 			if letters ~= nil then
@@ -450,7 +443,7 @@ function TravelLog.destinations(): { Destination }?
 	local found: { Destination } = {}
 	for _, row in ipairs(rows) do
 		local code = codes[row.y]
-		local name = clean(row.text or "")
+		local name = trim((string.gsub(row.text or "", "<[^>]*>", "")))
 		if code ~= nil and name ~= "" then
 			table.insert(found, {
 				code = code,
@@ -499,7 +492,7 @@ function TravelLog.scroll_to(text: string): Destination?
 		end
 		last = d.row.y
 		local down = d.row.y > view.y
-		Mouse.scroll(Random.int(1, 3), down, Box.new(view.x, view.y, view.x + view.width - 1, view.y + view.height - 1))
+		Mouse.scroll(Random.int(1, 3), down, Box.from_area(view))
 		Random.sleep(80, 250)
 	end
 	return nil
@@ -529,17 +522,7 @@ function Fairyring.nearest(): Loc?
 	if me == nil then
 		return nil
 	end
-	local best: Loc? = nil
-	local best_rank = math.huge
-	for _, name in { Fairyring.OBJECT, Fairyring.SPIRITUAL } do
-		for _, loc in ipairs(Objects.find(name) or {}) do
-			local rank = Objects.distance(loc, me) + (if loc.plane == me.plane then 0 else 1000)
-			if rank < best_rank then
-				best, best_rank = loc, rank
-			end
-		end
-	end
-	return best
+	return Objects.nearest_of({ Fairyring.OBJECT, Fairyring.SPIRITUAL }, me)
 end
 
 function Fairyring.is_open(): boolean
@@ -591,7 +574,7 @@ local function wield(items: Item | { Item }): boolean
 	if slot == nil or held == nil then
 		return false
 	end
-	local option = wear_option(slot, host_item_name(held.id) or "")
+	local option = wear_option(slot, Host.item_name(held.id) or "")
 	if option == nil or not Inventory.interact_slot(slot, option) then
 		return false
 	end

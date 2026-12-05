@@ -1,13 +1,11 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
-local widget_children = Host.widget_children
-local sleep = Host.sleep
 type Widget = Host.Widget
 type Loc = Host.Loc
 local Biometrics = require("@volcren/biometrics")
 local Keyboard = require("@volcren/keyboard")
 local Log = require("@volcren/log")
+local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
 local Objects = require("@volcren/objects")
 local Player = require("@volcren/player")
@@ -145,7 +143,7 @@ function Jewellerybox.destinations(): { Destination }?
 	for panel = Jewellerybox.FIRST_PANEL, Jewellerybox.LAST_PANEL do
 		local title = ""
 		local lines: { Widget } = {}
-		for _, w in ipairs(widget_children(Jewellerybox.GROUP, panel) or {}) do
+		for _, w in ipairs(Host.widget_children(Jewellerybox.GROUP, panel) or {}) do
 			if w.kind == 4 and not w.hidden and w.text ~= nil then
 				if w.action ~= nil and w.action ~= "" then
 					table.insert(lines, w)
@@ -188,19 +186,9 @@ function Jewellerybox.find(name: string): Destination?
 	if all == nil then
 		return nil
 	end
-	local wanted = string.lower(name)
-	local loose: Destination? = nil
-	local loose_count = 0
-	for _, d in ipairs(all) do
-		local have = string.lower(d.name)
-		if have == wanted then
-			return d
-		elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
-			loose = d
-			loose_count += 1
-		end
-	end
-	return if loose_count == 1 then loose else nil
+	return Widgets.find_by_name(all, name, function(d: Destination): string?
+		return d.name
+	end)
 end
 
 local function gone(): boolean
@@ -211,12 +199,8 @@ end
 
 local function offers(name: string): boolean
 	return Widgets.wait_for(function(): boolean
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" then
-				return entry.option == name
-			end
-		end
-		return false
+		local entry = Minimenu.first_entry({ "Cancel" })
+		return entry ~= nil and entry.option == name
 	end, Jewellerybox.HOVER_TIMEOUT_MS, Jewellerybox.POLL_MS)
 end
 
@@ -246,7 +230,7 @@ function Jewellerybox.select(place: Place, key_probability: number?): string?
 		d = refreshed
 	end
 	Mouse.move(d.area)
-	sleep(Jewellerybox.HOVER_SETTLE_MS)
+	Host.sleep(Jewellerybox.HOVER_SETTLE_MS)
 	if not offers(d.name) then
 		Log.log("Jewellerybox", `the menu didn't offer {d.name}`)
 		return nil
@@ -260,12 +244,7 @@ function Jewellerybox.select(place: Place, key_probability: number?): string?
 end
 
 function Jewellerybox.close_button(): Widget?
-	for _, k in ipairs(widget_children(Jewellerybox.GROUP, Jewellerybox.FRAME) or {}) do
-		if k.index == Jewellerybox.CLOSE_INDEX and not k.hidden then
-			return k
-		end
-	end
-	return nil
+	return Widgets.shown_child(Jewellerybox.GROUP, Jewellerybox.FRAME, Jewellerybox.CLOSE_INDEX)
 end
 
 function Jewellerybox.close(key_probability: number?): boolean

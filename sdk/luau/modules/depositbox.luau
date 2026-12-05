@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local widget = Host.widget
 local widget_children = Host.widget_children
 type Widget = Host.Widget
 type MenuEntry = Host.MenuEntry
@@ -10,6 +9,7 @@ type Box = Geometry.Box
 local Item = require("@volcren/item")
 local Mouse = require("@volcren/mouse")
 type Item = Item.Item
+local Bankmain = require("@volcren/bankmain")
 local Chat = require("@volcren/chat")
 local Clickbox = require("@volcren/clickbox")
 local Inv = require("@volcren/inv")
@@ -47,7 +47,7 @@ local EQUIPMENT_CHILDREN: { [number]: number } = {
 }
 
 export type DepositButton = "WORN" | "INVENTORY" | "LOOT"
-export type Quantity = "ONE" | "FIVE" | "TEN" | "CUSTOM" | "ALL"
+export type Quantity = Bankmain.Quantity
 
 local DEPOSIT_BUTTONS: { [DepositButton]: number } = { WORN = 30, INVENTORY = 31, LOOT = 32 }
 
@@ -88,7 +88,7 @@ local function child(child_id: number, index: number): Widget?
 end
 
 local function component(child_id: number): Widget?
-	return widget(GROUP, child_id)
+	return Host.widget(GROUP, child_id)
 end
 
 local function title(): string?
@@ -173,18 +173,7 @@ DepositBox.QUANTITY_ALL_BUT_ONE = -1
 DepositBox.items = items
 DepositBox.equipment = equipment
 
-function DepositBox.quantity_of(amount: number): Quantity
-	if amount == 1 then
-		return "ONE"
-	elseif amount == 5 then
-		return "FIVE"
-	elseif amount == 10 then
-		return "TEN"
-	elseif amount <= 0 then
-		return "ALL"
-	end
-	return "CUSTOM"
-end
+DepositBox.quantity_of = Bankmain.quantity_of
 
 DepositBox.title = title
 

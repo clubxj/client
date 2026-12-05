@@ -1,9 +1,7 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
 local sleep = Host.sleep
-local time = Host.time
 type Widget = Host.Widget
 type Npc = Host.Npc
 type Tile = { x: number, y: number, plane: number? }
@@ -108,34 +106,9 @@ function Gnomeglider.find(name: string): Destination?
 	if all == nil then
 		return nil
 	end
-	local wanted = string.lower(name)
-	local loose: Destination? = nil
-	local loose_count = 0
-	for _, d in ipairs(all) do
-		local have = string.lower(d.name)
-		if have == wanted then
-			return d
-		elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
-			loose = d
-			loose_count += 1
-		end
-	end
-	return if loose_count == 1 then loose else nil
-end
-
-local function menu_name(): string?
-	local deadline = time() + Gnomeglider.HOVER_TIMEOUT_MS
-	while true do
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" and entry.option ~= "Close" then
-				return entry.option
-			end
-		end
-		if time() >= deadline then
-			return nil
-		end
-		sleep(Gnomeglider.POLL_MS)
-	end
+	return Widgets.find_by_name(all, name, function(d: Destination): string?
+		return d.name
+	end)
 end
 
 local function gone(): boolean
@@ -151,7 +124,8 @@ function Gnomeglider.select(site: Site): boolean
 	end
 	Mouse.move(d.area)
 	sleep(Gnomeglider.SETTLE_MS)
-	if menu_name() ~= d.name then
+	local entry = Minimenu.wait_entry({ "Cancel", "Close" }, Gnomeglider.HOVER_TIMEOUT_MS, Gnomeglider.POLL_MS)
+	if entry == nil or entry.option ~= d.name then
 		Log.log("Gnomeglider", `the menu didn't offer {d.name}`)
 		return false
 	end

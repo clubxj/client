@@ -18,6 +18,27 @@ local script = bytes and Cs2.script(bytes)
 print(script and #script.instructions)
 ```
 
+## Cs2.first_switch
+
+Definition:
+```luau
+function Cs2.first_switch(s: Script): (number?, { [number]: number }?)
+```
+The position of the script's first switch instruction and its table, mapping each case value to the jump from the instruction after it. Nil when the script has no switch or its table is missing.
+
+Example:
+```luau
+local Cs2 = require("@volcren/cs2")
+local Host = require("@volcren/host")
+
+local bytes = Host.cache_file(12, 4024, 0)
+local script = bytes and Cs2.script(bytes)
+if script then
+	local at, cases = Cs2.first_switch(script)
+	print(at, cases and next(cases))
+end
+```
+
 ## Cs2.dbrow
 
 Definition:

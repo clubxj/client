@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
 type Loc = Host.Loc
 local Biometrics = require("@volcren/biometrics")
 local ChatOptions = require("@volcren/chat_options")
@@ -55,7 +54,7 @@ function OccultAltar.books(altar: Loc?): { Book }?
 	if target == nil or not Objects.hover(target) then
 		return nil
 	end
-	sleep(OccultAltar.HOVER_MS)
+	Host.sleep(OccultAltar.HOVER_MS)
 	local found: { Book } = {}
 	for _, entry in ipairs(Minimenu.entries() or {}) do
 		if Objects.owns(target, entry) then

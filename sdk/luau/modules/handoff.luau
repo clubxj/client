@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
 local time = Host.time
 local Login = require("@volcren/login")
 local Player = require("@volcren/player")
@@ -35,7 +34,7 @@ function Handoff.settle(timeout_ms: number?): (boolean, string?)
 		if time() > deadline then
 			return false, "still in combat"
 		end
-		sleep(600)
+		Host.sleep(600)
 	end
 	return true, nil
 end

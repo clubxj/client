@@ -103,19 +103,9 @@ function Mushtree.find(name: string): Destination?
 	if all == nil then
 		return nil
 	end
-	local wanted = string.lower(name)
-	local loose: Destination? = nil
-	local loose_count = 0
-	for _, d in ipairs(all) do
-		local have = string.lower(d.name)
-		if have == wanted then
-			return d
-		elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
-			loose = d
-			loose_count += 1
-		end
-	end
-	return if loose_count == 1 then loose else nil
+	return Widgets.find_by_name(all, name, function(d: Destination): string?
+		return d.name
+	end)
 end
 
 local function gone(): boolean
@@ -157,12 +147,7 @@ function Mushtree.select(tree: Tree, key_probability: number?): string?
 end
 
 function Mushtree.close_button(): Widget?
-	for _, k in ipairs(Host.widget_children(Mushtree.GROUP, Mushtree.FRAME) or {}) do
-		if k.index == Mushtree.CLOSE_INDEX and not k.hidden then
-			return k
-		end
-	end
-	return nil
+	return Widgets.shown_child(Mushtree.GROUP, Mushtree.FRAME, Mushtree.CLOSE_INDEX)
 end
 
 function Mushtree.close(key_probability: number?): boolean
@@ -178,15 +163,7 @@ function Mushtree.nearest(): Loc?
 	if me == nil then
 		return nil
 	end
-	local best: Loc? = nil
-	local best_rank = math.huge
-	for _, loc in ipairs(Objects.find(Mushtree.OBJECT) or {}) do
-		local rank = Objects.distance(loc, me) + (if loc.plane == me.plane then 0 else 1000)
-		if rank < best_rank then
-			best, best_rank = loc, rank
-		end
-	end
-	return best
+	return Objects.nearest_of({ Mushtree.OBJECT }, me)
 end
 
 function Mushtree.open(tree: Loc?, walk: boolean?): boolean

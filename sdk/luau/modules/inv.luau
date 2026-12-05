@@ -1,8 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local item_container = Host.item_container
-local game_state = Host.game_state
-local sleep = Host.sleep
 type ItemSlot = Host.ItemSlot
 type Widget = Host.Widget
 type MenuEntry = Host.MenuEntry
@@ -87,7 +84,7 @@ Inv.LOSES_ITEM = table.freeze({ Drop = true, Destroy = true, Release = true }) :
 
 function Inv.new(container: number, size: number?, view: View?): Inv
 	local function slots(): { ItemSlot }?
-		local items = item_container(container)
+		local items = Host.item_container(container)
 		local empty = items and view and view.empty and view.empty()
 		if items and empty and next(empty) then
 			local fixed: { ItemSlot } = {}
@@ -392,7 +389,7 @@ function Inv.new(container: number, size: number?, view: View?): Inv
 		if from == nil then
 			return nil, nil
 		end
-		local state = game_state()
+		local state = Host.game_state()
 		local scale = state.ui_scale or 1
 		local center = Geometry.Box.center(Geometry.Box.from_area(from))
 		type Near = { slot: number, dist: number }
@@ -478,7 +475,7 @@ function Inv.new(container: number, size: number?, view: View?): Inv
 			if waited >= Interact.HOVER_TIMEOUT then
 				return nil
 			end
-			sleep(POLL_MS)
+			Host.sleep(POLL_MS)
 			waited += POLL_MS
 		end
 	end

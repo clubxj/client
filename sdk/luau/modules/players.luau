@@ -2,8 +2,6 @@
 local Host = require("@volcren/host")
 local game_state = Host.game_state
 local players = Host.players
-local player_model = Host.player_model
-local menu = Host.menu
 type PlayerInfo = Host.PlayerInfo
 type MenuEntry = Host.MenuEntry
 type NpcModel = Host.NpcModel
@@ -80,7 +78,7 @@ function Players.refresh(player: PlayerInfo): PlayerInfo?
 end
 
 function Players.model(player: PlayerInfo): NpcModel?
-	return (player_model(player.index))
+	return (Host.player_model(player.index))
 end
 
 function Players.clickbox(player: PlayerInfo): Clickbox?
@@ -105,7 +103,7 @@ function Players.owns(player: PlayerInfo, entry: MenuEntry): boolean
 end
 
 function Players.hovered(player: PlayerInfo): boolean
-	for _, entry in ipairs(menu() or {}) do
+	for _, entry in ipairs(Host.menu() or {}) do
 		if Players.owns(player, entry) then
 			return true
 		end

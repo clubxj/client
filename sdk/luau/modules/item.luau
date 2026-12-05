@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local item_name = Host.item_name
-local item_names = Host.item_names
 
 export type Item = number | string
 
@@ -17,7 +15,7 @@ local known: { [number]: string } = {}
 function Item.name(id: number): string?
 	local name = known[id]
 	if name == nil then
-		name = item_name(id)
+		name = Host.item_name(id)
 		if name ~= nil then
 			known[id] = name
 		end
@@ -41,7 +39,7 @@ function Item.names(ids: { number }): { string? }?
 	if #missing == 0 then
 		return names
 	end
-	local found = item_names(missing)
+	local found = Host.item_names(missing)
 	if found == nil then
 		return nil
 	end

@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
 local sleep = Host.sleep
 local time = Host.time
@@ -8,6 +7,7 @@ type Widget = Host.Widget
 type Npc = Host.Npc
 local ChatOptions = require("@volcren/chat_options")
 local Log = require("@volcren/log")
+local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
 local Npcs = require("@volcren/npcs")
 local Random = require("@volcren/random")
@@ -136,12 +136,8 @@ end
 local function offers(answer: Answer): boolean
 	local option = `{Certer.SELECT_OPTION} {answer.letter}`
 	return Widgets.wait_for(function(): boolean
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" then
-				return entry.option == option
-			end
-		end
-		return false
+		local entry = Minimenu.first_entry({ "Cancel" })
+		return entry ~= nil and entry.option == option
 	end, Certer.HOVER_TIMEOUT_MS, Certer.POLL_MS)
 end
 

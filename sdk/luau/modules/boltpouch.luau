@@ -1,8 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local enum_def = Host.enum_def
-local item_container = Host.item_container
-local sub_interfaces = Host.sub_interfaces
 local varbit = Host.varbit
 local widget = Host.widget
 local Inventory = require("@volcren/inventory")
@@ -44,7 +41,7 @@ local function bolts(): { [number]: number }?
 	if bolts_by_index ~= nil then
 		return bolts_by_index
 	end
-	local def = enum_def(Boltpouch.BOLTS_ENUM)
+	local def = Host.enum_def(Boltpouch.BOLTS_ENUM)
 	if def == nil then
 		return nil
 	end
@@ -77,7 +74,7 @@ end
 
 function Boltpouch.slot(slot: number): Bolt?
 	if slot == Boltpouch.CURRENT then
-		for _, item in ipairs(item_container(Boltpouch.WORN_CONTAINER) or {}) do
+		for _, item in ipairs(Host.item_container(Boltpouch.WORN_CONTAINER) or {}) do
 			if item.slot == Boltpouch.WORN_AMMO_SLOT and item.id ~= -1 then
 				return { slot = slot, id = item.id, quantity = item.quantity }
 			end
@@ -112,7 +109,7 @@ function Boltpouch.stored(): { Bolt }
 end
 
 function Boltpouch.is_open(): boolean
-	for _, open in ipairs(sub_interfaces() or {}) do
+	for _, open in ipairs(Host.sub_interfaces() or {}) do
 		if open.group == Boltpouch.GROUP then
 			return true
 		end

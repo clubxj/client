@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
-local widget_children = Host.widget_children
 type Widget = Host.Widget
 local Chat = require("@volcren/chat")
 local House = require("@volcren/house")
@@ -54,7 +52,7 @@ function Mounted.destinations(): { Destination }?
 		return nil
 	end
 	local found: { Destination } = {}
-	for _, row in ipairs(widget_children(list.group, list.list) or {}) do
+	for _, row in ipairs(Host.widget_children(list.group, list.list) or {}) do
 		if row.kind == 4 and not row.hidden and row.text ~= nil then
 			local name = string.match(Chat.clean(row.text), "^%w+:%s*(.+)$")
 			if name ~= nil then
@@ -101,12 +99,7 @@ function Mounted.close(): boolean
 			local button = Host.widget(list.group, list.close)
 			return if button ~= nil and not button.hidden then button else nil
 		end
-		for _, child in ipairs(widget_children(list.group, list.close) or {}) do
-			if child.index == list.close_index and not child.hidden then
-				return child
-			end
-		end
-		return nil
+		return Widgets.shown_child(list.group, list.close, list.close_index)
 	end)
 end
 
@@ -114,7 +107,7 @@ local function wait_open(): boolean
 	if not Widgets.wait_for(Mounted.is_open, Mounted.OPEN_TIMEOUT_MS, Mounted.POLL_MS) then
 		return false
 	end
-	sleep(Random.int(Mounted.SETTLE_MS[1], Mounted.SETTLE_MS[2]))
+	Host.sleep(Random.int(Mounted.SETTLE_MS[1], Mounted.SETTLE_MS[2]))
 	return true
 end
 

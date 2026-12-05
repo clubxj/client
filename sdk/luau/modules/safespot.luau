@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local collision = Host.collision
-local game_state = Host.game_state
 local npcs = Host.npcs
 local sleep = Host.sleep
 local time = Host.time
@@ -94,7 +92,7 @@ local function key(x: number, y: number): string
 end
 
 function SafeSpot.grid(area: Host.Corners?): (Grid?, string?)
-	local c, err = collision(area)
+	local c, err = Host.collision(area)
 	if c == nil then
 		return nil, err
 	end
@@ -567,7 +565,7 @@ function SafeSpot.wait_trapped(index: number, size: number?, timeout_ms: number?
 	local grid: Grid? = nil
 	while time() - started < timeout do
 		local npc = npc_by_index(index)
-		local state = game_state()
+		local state = Host.game_state()
 		local me = state.position
 		if npc == nil or me == nil then
 			return nil, "the NPC is gone"

@@ -574,6 +574,17 @@ end
 
 Clickbox.ATTEMPTS = 5
 
+local function bounds(polygon: Polygon): Box
+	local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+	for _, p in ipairs(polygon) do
+		x1 = math.min(x1, p.x)
+		y1 = math.min(y1, p.y)
+		x2 = math.max(x2, p.x)
+		y2 = math.max(y2, p.y)
+	end
+	return Geometry.Box.new(x1, y1, x2, y2)
+end
+
 local function clear_menu(clickbox: Aim)
 	if not Minimenu.is_open() then
 		return
@@ -582,14 +593,7 @@ local function clear_menu(clickbox: Aim)
 	if box == nil or #box.polygon == 0 then
 		return
 	end
-	local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
-	for _, p in ipairs(box.polygon) do
-		x1 = math.min(x1, p.x)
-		y1 = math.min(y1, p.y)
-		x2 = math.max(x2, p.x)
-		y2 = math.max(y2, p.y)
-	end
-	if Minimenu.overlaps(Geometry.Box.new(x1, y1, x2, y2)) and not Minimenu.close() then
+	if Minimenu.overlaps(bounds(box.polygon)) and not Minimenu.close() then
 		Log.log("Clickbox", "couldn't close the minimenu covering the target")
 	end
 end
@@ -719,14 +723,8 @@ local function swapped(what: string): boolean
 end
 
 local function act_near(box: Clickbox): number
-	local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
-	for _, p in ipairs(box.polygon) do
-		x1 = math.min(x1, p.x)
-		y1 = math.min(y1, p.y)
-		x2 = math.max(x2, p.x)
-		y2 = math.max(y2, p.y)
-	end
-	return math.max(Clickbox.ACT_NEAR_MIN, Clickbox.ACT_NEAR_SHARE * math.min(x2 - x1, y2 - y1))
+	local b = bounds(box.polygon)
+	return math.max(Clickbox.ACT_NEAR_MIN, Clickbox.ACT_NEAR_SHARE * math.min(b.x2 - b.x1, b.y2 - b.y1))
 end
 
 type Acted = "done" | "retry" | "unusable"

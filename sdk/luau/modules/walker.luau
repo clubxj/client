@@ -1,12 +1,10 @@
 --!strict
 local Host = require("@volcren/host")
 local game_state = Host.game_state
-local find_path = Host.find_path
 local scene_route = Host.scene_route
 local nav_plan = Host.nav_plan
 local server_tile = Host.server_tile
 local movement = Host.movement
-local locs = Host.locs
 local sleep = Host.sleep
 local time = Host.time
 local Biometrics = require("@volcren/biometrics")
@@ -65,7 +63,7 @@ function Walker.path(to: Tile, from: Tile?): { Tile }?
 	if start == nil then
 		return nil
 	end
-	return find_path(start, to)
+	return Host.find_path(start, to)
 end
 
 function Walker.route(to: Tile, from: Tile?): Host.SceneRoute?
@@ -967,7 +965,7 @@ local function loc_key(l: NavLoc): string
 end
 
 local function live_loc(target: NavLoc): Host.Loc?
-	for _, loc in ipairs(locs(target.plane) or {}) do
+	for _, loc in ipairs(Host.locs(target.plane) or {}) do
 		if loc.id == target.id and loc.x == target.x and loc.y == target.y then
 			return loc
 		end

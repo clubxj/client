@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local enum_def = Host.enum_def
 local varbit = Host.varbit
 local widget_children = Host.widget_children
 type Widget = Host.Widget
@@ -36,7 +35,7 @@ local function rune_ids(): { [number]: number }?
 	if runes_by_index ~= nil then
 		return runes_by_index
 	end
-	local def = enum_def(Runepouch.RUNES_ENUM)
+	local def = Host.enum_def(Runepouch.RUNES_ENUM)
 	if def == nil then
 		return nil
 	end

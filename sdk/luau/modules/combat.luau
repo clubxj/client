@@ -1,10 +1,8 @@
 --!strict
 local Host = require("@volcren/host")
 local enum_def = Host.enum_def
-local sleep = Host.sleep
 local time = Host.time
 local widget = Host.widget
-local widget_children = Host.widget_children
 type Widget = Host.Widget
 local Interact = require("@volcren/interact")
 local Log = require("@volcren/log")
@@ -13,6 +11,7 @@ local Mouse = require("@volcren/mouse")
 local SidePanels = require("@volcren/side_panels")
 local Varbits = require("@volcren/varbits")
 local Varps = require("@volcren/varps")
+local Widgets = require("@volcren/widgets")
 
 local Combat = {}
 
@@ -206,7 +205,7 @@ local function wait_until(check: () -> boolean, timeout_ms: number): boolean
 		if check() then
 			return true
 		end
-		sleep(POLL_MS)
+		Host.sleep(POLL_MS)
 	end
 	return check()
 end
@@ -228,12 +227,7 @@ function Combat.open_picker(defensive: boolean?): boolean
 end
 
 local function picker_child(index: number): Widget?
-	for _, child in ipairs(widget_children(Combat.PICKER_GROUP, Combat.PICKER_SPELLS) or {}) do
-		if child.index == index and not child.hidden then
-			return child
-		end
-	end
-	return nil
+	return Widgets.shown_child(Combat.PICKER_GROUP, Combat.PICKER_SPELLS, index)
 end
 
 function Combat.cancel_picker(): boolean

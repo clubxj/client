@@ -2,9 +2,8 @@
 local NAME = "Lesser demon"
 local SHOW_MS = 5000
 
-local Host = require("@volcren/host")
-local sleep = Host.sleep
 local Draw = require("@volcren/draw")
+local Host = require("@volcren/host")
 local Npcs = require("@volcren/npcs")
 local Projection = require("@volcren/projection")
 local SafeSpot = require("@volcren/safespot")
@@ -50,6 +49,6 @@ for _ = 1, SHOW_MS // 100 do
 			end
 		end
 	end)
-	sleep(100)
+	Host.sleep(100)
 end
 Draw.clear()

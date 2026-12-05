@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
 local widget_children = Host.widget_children
 local sleep = Host.sleep
@@ -10,6 +9,7 @@ local Biometrics = require("@volcren/biometrics")
 local ChatOptions = require("@volcren/chat_options")
 local Log = require("@volcren/log")
 local Magic = require("@volcren/magic")
+local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
 local SidePanels = require("@volcren/side_panels")
@@ -51,14 +51,11 @@ end
 
 local function offers(option: string, id: number?, index: number?): boolean
 	return Widgets.wait_for(function(): boolean
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" then
-				return entry.option == option
-					and (id == nil or entry.id == id)
-					and (index == nil or entry.index == index)
-			end
-		end
-		return false
+		local entry = Minimenu.first_entry({ "Cancel" })
+		return entry ~= nil
+			and entry.option == option
+			and (id == nil or entry.id == id)
+			and (index == nil or entry.index == index)
 	end, Minigames.HOVER_TIMEOUT_MS, Minigames.POLL_MS)
 end
 
@@ -177,12 +174,7 @@ function Minigames.close_button(): Widget?
 	if not Minigames.is_open() then
 		return nil
 	end
-	for _, k in ipairs(widget_children(Minigames.GROUP, Minigames.FRAME) or {}) do
-		if k.index == Minigames.CLOSE_INDEX and not k.hidden then
-			return k
-		end
-	end
-	return nil
+	return Widgets.shown_child(Minigames.GROUP, Minigames.FRAME, Minigames.CLOSE_INDEX)
 end
 
 function Minigames.close(key_probability: number?): boolean

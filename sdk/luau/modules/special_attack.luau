@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local enum_def = Host.enum_def
 local widget = Host.widget
 type MenuEntry = Host.MenuEntry
 type Widget = Host.Widget
@@ -41,7 +40,7 @@ local function costs(): { [number]: number }?
 	if listed then
 		return listed
 	end
-	local def = enum_def(SpecialAttack.COST_ENUM)
+	local def = Host.enum_def(SpecialAttack.COST_ENUM)
 	if def == nil then
 		return nil
 	end

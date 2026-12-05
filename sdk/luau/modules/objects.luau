@@ -1,14 +1,10 @@
 --!strict
 local Host = require("@volcren/host")
-local locs = Host.locs
-local loc_model = Host.loc_model
 local menu = Host.menu
 type Loc = Host.Loc
 type MenuEntry = Host.MenuEntry
 type NpcModel = Host.NpcModel
 type Tile = Host.Tile
-local Geometry = require("@volcren/geometry")
-type Point = Geometry.Point
 local Clickbox = require("@volcren/clickbox")
 local Mouse = require("@volcren/mouse")
 local Projection = require("@volcren/projection")
@@ -45,7 +41,7 @@ function Objects.distance(loc: Loc, from: Tile): number
 end
 
 function Objects.find(what: (string | number)?): { Loc }?
-	local all = locs()
+	local all = Host.locs()
 	if all == nil then
 		return nil
 	end
@@ -75,8 +71,22 @@ function Objects.nearest(what: (string | number)?, from: Tile): Loc?
 	return best
 end
 
+function Objects.nearest_of(names: { string | number }, from: { x: number, y: number, plane: number? }): Loc?
+	local best: Loc? = nil
+	local best_rank = math.huge
+	for _, name in names do
+		for _, loc in ipairs(Objects.find(name) or {}) do
+			local rank = Objects.distance(loc, from) + (if loc.plane == from.plane then 0 else 1000)
+			if rank < best_rank then
+				best, best_rank = loc, rank
+			end
+		end
+	end
+	return best
+end
+
 function Objects.model(loc: Loc): NpcModel?
-	return (loc_model(loc))
+	return (Host.loc_model(loc))
 end
 
 function Objects.clickbox(loc: Loc): Clickbox?

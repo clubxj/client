@@ -25,8 +25,6 @@ local Box = Geometry.Box
 type Point = Geometry.Point
 type Box = Geometry.Box
 
-local sleep = Host.sleep
-
 local Tasks = {}
 
 Tasks.skills = {} :: { string }
@@ -426,24 +424,18 @@ local function generate_swivel_points(
 	return result
 end
 
-local function swivel_near(
-	start: Point,
-	inv_circularity: number,
-	curls: number,
-	radius: number,
-	direction: boolean,
-	max_speed: number,
-	min_speed: number,
-	base_speed: number
-)
+local function swivel_near(start: Point, radius: number)
+	local curls = Random.trunc(Random.gauss(1, 4))
+	local direction = Random.gauss(0, 1.25) > 0.5
+	local max_speed = Random.int(12, 22)
 	local can_idle = Mouse.can_idle
 	local mouse_speed = Mouse.speed
 	Mouse.speed = Random.int(15, 20)
 	Mouse.can_idle = false
 
 	local q = Point.new(-1, -1)
-	local swivel = generate_swivel_points(start, inv_circularity, curls, radius, direction)
-	local speed = base_speed
+	local swivel = generate_swivel_points(start, 1 / 2, curls, radius, direction)
+	local speed = 14
 	local i = 1
 	while i <= #swivel do
 		local p = swivel[i]
@@ -464,14 +456,18 @@ local function swivel_near(
 			speed += 2
 		end
 		speed = math.min(max_speed, speed)
-		speed = math.max(min_speed, speed - math.random() * 0.5)
+		speed = math.max(9, speed - math.random() * 0.5)
 
-		sleep(1)
+		Host.sleep(1)
 		i += math.round(speed)
 	end
 
 	Mouse.speed = mouse_speed
 	Mouse.can_idle = can_idle
+
+	if math.random() < 0.5 then
+		Biometrics.sleep(0, 300, "left")
+	end
 end
 
 function Tasks.swivel_near_box(area: Box, radius: number, iterations: number?)
@@ -479,19 +475,7 @@ function Tasks.swivel_near_box(area: Box, radius: number, iterations: number?)
 		return
 	end
 	for _ = 1, iterations or 1 do
-		swivel_near(
-			Box.random_point(area),
-			1 / 2,
-			Random.trunc(Random.gauss(1, 4)),
-			radius,
-			Random.gauss(0, 1.25) > 0.5,
-			Random.int(12, 22),
-			9,
-			14
-		)
-		if math.random() < 0.5 then
-			Biometrics.sleep(0, 300, "left")
-		end
+		swivel_near(Box.random_point(area), radius)
 	end
 end
 
@@ -505,19 +489,7 @@ function Tasks.swivel()
 		if here == nil then
 			return
 		end
-		swivel_near(
-			here,
-			1 / 2,
-			Random.trunc(Random.gauss(1, 4)),
-			Random.int(25, 40),
-			Random.gauss(0, 1.25) > 0.5,
-			Random.int(12, 22),
-			9,
-			14
-		)
-		if math.random() < 0.5 then
-			Biometrics.sleep(0, 300, "left")
-		end
+		swivel_near(here, Random.int(25, 40))
 	end
 end
 

@@ -1,10 +1,8 @@
 --!strict
-local Host = require("@volcren/host")
-local game_state = Host.game_state
-local players = Host.players
 local Camera = require("@volcren/camera")
 local Chatbox = require("@volcren/chatbox")
 local GameVal = require("@volcren/game_val")
+local Host = require("@volcren/host")
 local Inventory = require("@volcren/inventory")
 local Minimap = require("@volcren/minimap")
 local Npcs = require("@volcren/npcs")
@@ -13,7 +11,7 @@ local SidePanels = require("@volcren/side_panels")
 local Toplevel = require("@volcren/toplevel")
 local Wornitems = require("@volcren/wornitems")
 
-local state = game_state()
+local state = Host.game_state()
 local position = Player.position()
 if position then
 	print(string.format("position: (%d, %d) plane %d", position.x, position.y, position.plane))
@@ -60,4 +58,4 @@ if position then
 		)
 	end
 end
-print("players around:", #assert(players()))
+print("players around:", #assert(Host.players()))

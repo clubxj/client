@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local game_state = Host.game_state
-local world_select = Host.world_select
 type World = Host.World
 type WorldSelect = Host.WorldSelect
 type WorldPanel = Host.WorldPanel
@@ -88,7 +86,7 @@ local SWITCH_ATTEMPTS = 5
 local MAX_PAGE_STEPS = 32
 
 local function screen(): Screen?
-	local state = game_state()
+	local state = Host.game_state()
 	if state.game_state ~= GameState.LOGIN_SCREEN and state.game_state ~= GameState.LOGIN_SCREEN_AUTHENTICATOR then
 		return nil
 	end
@@ -97,7 +95,7 @@ local function screen(): Screen?
 		Log.log("LoginWorldSwitcher", "login screen layout unknown")
 		return nil
 	end
-	local select = world_select()
+	local select = Host.world_select()
 	if select == nil then
 		return nil
 	end

@@ -1,9 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
-local widget_children = Host.widget_children
 local selected_widget = Host.selected_widget
-local item_container = Host.item_container
-local sleep = Host.sleep
 type Widget = Host.Widget
 type MenuEntry = Host.MenuEntry
 local Item = require("@volcren/item")
@@ -43,7 +40,7 @@ local items = Inv.new(CONTAINER, SIZE, {
 		return SidePanels.open(SidePanels.INVENTORY)
 	end,
 	boxes = function(): { [number]: Widget }?
-		local children = widget_children(GROUP, ITEMS)
+		local children = Host.widget_children(GROUP, ITEMS)
 		if children == nil then
 			return nil
 		end
@@ -453,7 +450,7 @@ local function in_order(slots: { number }, pattern: { number }): { number }
 end
 
 local function holding(slots: { number }): { [number]: number }?
-	local all = item_container(CONTAINER)
+	local all = Host.item_container(CONTAINER)
 	if all == nil then
 		return nil
 	end
@@ -490,7 +487,7 @@ local function wait_dropped(targets: { [number]: number }, order: { number }): {
 	local left = still_held(targets, order)
 	local waited = 0
 	while left and #left > 0 and waited < DROP_TIMEOUT_MS do
-		sleep(POLL_MS * 2)
+		Host.sleep(POLL_MS * 2)
 		waited += POLL_MS * 2
 		left = still_held(targets, order)
 	end

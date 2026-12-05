@@ -258,14 +258,6 @@ local function auto_break_logout(length: number): number
 	return math.min(1, round2(BREAK_LOGOUT_LONG * Biometrics.random_double(1.3)))
 end
 
-local function break_key(cfg: Host.BreakConfig): string
-	return `{cfg.interval}|{cfg.length}|{cfg.randomness}|{cfg.logout_chance}`
-end
-
-local function sleep_key(cfg: Host.SleepConfig): string
-	return `{cfg.time}|{cfg.length}|{cfg.randomness}|{cfg.logout_chance}`
-end
-
 function Antiban.apply_skips(): boolean
 	local skipped = false
 	for _, skip in Host.antiban_skips() do
@@ -305,7 +297,7 @@ function Antiban.sync_config(): boolean
 	local sleeps: { Sleep } = {}
 	if config.breaks_enabled then
 		for i, cfg in config.breaks do
-			local key = break_key(cfg)
+			local key = `{cfg.interval}|{cfg.length}|{cfg.randomness}|{cfg.logout_chance}`
 			local old = old_breaks[i]
 			if old ~= nil and old.key == key then
 				table.insert(breaks, old)
@@ -328,7 +320,7 @@ function Antiban.sync_config(): boolean
 	end
 	if config.sleeps_enabled then
 		for i, cfg in config.sleeps do
-			local key = sleep_key(cfg)
+			local key = `{cfg.time}|{cfg.length}|{cfg.randomness}|{cfg.logout_chance}`
 			local old = old_sleeps[i]
 			if old ~= nil and old.key == key then
 				table.insert(sleeps, old)

@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
-local widget_children = Host.widget_children
 type Widget = Host.Widget
 type Loc = Host.Loc
 local Chat = require("@volcren/chat")
@@ -90,7 +88,7 @@ function Obelisk.open(): boolean
 	if not Widgets.wait_for(Obelisk.is_open, Obelisk.OPEN_TIMEOUT_MS, Obelisk.POLL_MS) then
 		return false
 	end
-	sleep(Random.int(Obelisk.SETTLE_MS[1], Obelisk.SETTLE_MS[2]))
+	Host.sleep(Random.int(Obelisk.SETTLE_MS[1], Obelisk.SETTLE_MS[2]))
 	return true
 end
 
@@ -99,7 +97,7 @@ function Obelisk.destinations(): { Destination }?
 		return nil
 	end
 	local found: { Destination } = {}
-	for _, row in ipairs(widget_children(Obelisk.GROUP, Obelisk.LIST) or {}) do
+	for _, row in ipairs(Host.widget_children(Obelisk.GROUP, Obelisk.LIST) or {}) do
 		if row.kind == 4 and not row.hidden and row.text ~= nil then
 			local name = string.match(Chat.clean(row.text), "^%w+:%s*(.+)$")
 			if name ~= nil then
@@ -124,12 +122,7 @@ end
 
 function Obelisk.close(): boolean
 	return Toplevel.close(Obelisk.GROUP, function(): Widget?
-		for _, child in ipairs(widget_children(Obelisk.GROUP, Obelisk.CLOSE) or {}) do
-			if child.index == Obelisk.CLOSE_INDEX and not child.hidden then
-				return child
-			end
-		end
-		return nil
+		return Widgets.shown_child(Obelisk.GROUP, Obelisk.CLOSE, Obelisk.CLOSE_INDEX)
 	end)
 end
 

@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
 local Log = require("@volcren/log")
 local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
@@ -44,7 +43,7 @@ function Interact.wait_option(option: string, target: Minimenu.Target?, timeout_
 			Log.log("Interact", `"{option}" never showed up in the menu`)
 			return nil
 		end
-		sleep(50)
+		Host.sleep(50)
 		waited += 50
 	end
 end

@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local projectiles = Host.projectiles
 type Projectile = Host.Projectile
 type Npc = Host.Npc
 type PlayerInfo = Host.PlayerInfo
@@ -21,7 +20,7 @@ local function matches(projectile: Projectile, what: number | { number }): boole
 end
 
 function Projectiles.find(what: (number | { number })?): { Projectile }?
-	local all = projectiles()
+	local all = Host.projectiles()
 	if all == nil then
 		return nil
 	end

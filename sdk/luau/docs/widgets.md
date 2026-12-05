@@ -33,6 +33,19 @@ local w = Widgets.get(149, 0)
 print(w and `{w.width}x{w.height} at {w.x}, {w.y}`)
 ```
 
+## Widgets.shown_child
+
+Definition:
+```luau
+function Widgets.shown_child(group: number, child: number, index: number): Widget?
+```
+The created child at `index` under `group:child`, or nil when it's missing or hidden.
+
+Example:
+```luau
+print(Widgets.shown_child(12, 2, 11))
+```
+
 ## Widgets.is_open
 
 Definition:
@@ -155,4 +168,20 @@ Example:
 print(Widgets.wait_within(function()
 	return Widgets.is_open(149, 0)
 end, 1200, 50))
+```
+
+## Widgets.find_by_name
+
+Definition:
+```luau
+function Widgets.find_by_name<T>(list: { T }, name: string, name_of: (T) -> string?): T?
+```
+Finds the item whose name equals `name`, ignoring case. Without an exact match it returns the only item whose name contains `name` or is contained in it, and nil when several do. Items whose `name_of` is nil are skipped.
+
+Example:
+```luau
+local d = Widgets.find_by_name(Spirittree.destinations() or {}, "grand", function(d)
+	return d.name
+end)
+print(d and d.name)
 ```

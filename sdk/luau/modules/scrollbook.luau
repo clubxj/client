@@ -1,11 +1,10 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
-local sleep = Host.sleep
 type Widget = Host.Widget
 local Inventory = require("@volcren/inventory")
 local Log = require("@volcren/log")
+local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
 local Toplevel = require("@volcren/toplevel")
@@ -118,10 +117,6 @@ local function letters(text: string): string
 	return (string.gsub(string.lower(text), "%A", ""))
 end
 
-local function inside(w: Widget, cell: Widget): boolean
-	return w.x >= cell.x and w.y >= cell.y and w.x < cell.x + cell.width and w.y < cell.y + cell.height
-end
-
 function Scrollbook.scrolls(): { Scroll }?
 	if not Scrollbook.is_open() then
 		return nil
@@ -143,7 +138,7 @@ function Scrollbook.scrolls(): { Scroll }?
 		local name: string? = nil
 		local count: number? = nil
 		for _, label in ipairs(labels) do
-			if inside(label, cell) then
+			if Widgets.contains(cell, label.x, label.y) then
 				local text = plain(label.text :: string)
 				local number = tonumber(text)
 				if number ~= nil then
@@ -187,12 +182,8 @@ end
 
 local function offers(scroll: Scroll): boolean
 	return Widgets.wait_for(function(): boolean
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" then
-				return entry.option == Scrollbook.ACTIVATE and entry.id == scroll.area.id
-			end
-		end
-		return false
+		local entry = Minimenu.first_entry({ "Cancel" })
+		return entry ~= nil and entry.option == Scrollbook.ACTIVATE and entry.id == scroll.area.id
 	end, Scrollbook.HOVER_TIMEOUT_MS, Scrollbook.POLL_MS)
 end
 
@@ -212,7 +203,7 @@ function Scrollbook.select(name: Name): boolean
 		return false
 	end
 	Mouse.move(scroll.area)
-	sleep(Scrollbook.SETTLE_MS)
+	Host.sleep(Scrollbook.SETTLE_MS)
 	if not offers(scroll) then
 		Log.log("Scrollbook", `the menu didn't offer {scroll.name}`)
 		return false

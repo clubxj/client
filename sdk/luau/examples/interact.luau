@@ -4,10 +4,9 @@ local NPC_OPTION = "Talk-to"
 local OBJECT_NAME = "Bank chest"
 local OBJECT_OPTION = "Use"
 
-local Host = require("@volcren/host")
-local sleep = Host.sleep
 local Clickbox = require("@volcren/clickbox")
 local Draw = require("@volcren/draw")
+local Host = require("@volcren/host")
 local Npcs = require("@volcren/npcs")
 local Objects = require("@volcren/objects")
 local Walker = require("@volcren/walker")
@@ -26,7 +25,7 @@ local function show(box: () -> Clickbox.Clickbox?)
 				Clickbox.draw(b)
 			end
 		end)
-		sleep(100)
+		Host.sleep(100)
 	end
 	Draw.clear()
 end

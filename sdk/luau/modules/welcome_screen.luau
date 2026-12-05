@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local game_state = Host.game_state
-local widget = Host.widget
 type ClientState = Host.ClientState
 type Widget = Host.Widget
 local GameState = require("@volcren/game_state")
@@ -18,11 +16,11 @@ function WelcomeScreen.is_open(state: ClientState): boolean
 end
 
 function WelcomeScreen.play_button(): Widget?
-	return widget(WelcomeScreen.GROUP, WelcomeScreen.PLAY_BUTTON)
+	return Host.widget(WelcomeScreen.GROUP, WelcomeScreen.PLAY_BUTTON)
 end
 
 function WelcomeScreen.play(): boolean
-	local state = game_state()
+	local state = Host.game_state()
 	if not WelcomeScreen.is_open(state) then
 		return false
 	end

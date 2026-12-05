@@ -1,7 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local game_val_name = Host.game_val_name
-local game_val_names = Host.game_val_names
 
 local GameVal = {
 	OBJ = 0,
@@ -25,7 +24,7 @@ function GameVal.name(kind: number, id: number): string?
 end
 
 function GameVal.names(kind: number, ids: { number }): { string? }?
-	return game_val_names(kind, ids)
+	return Host.game_val_names(kind, ids)
 end
 
 function GameVal.interface(group: number): string?

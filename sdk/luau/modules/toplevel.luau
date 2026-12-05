@@ -1,10 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
-local game_state = Host.game_state
-local sub_interfaces = Host.sub_interfaces
-local widget = Host.widget
 local sleep = Host.sleep
-local varbit = Host.varbit
 type Widget = Host.Widget
 local Biometrics = require("@volcren/biometrics")
 local GameVal = require("@volcren/game_val")
@@ -49,7 +45,7 @@ local function interfaces_of(root: number?): { Open }?
 	if slots == nil then
 		return nil
 	end
-	local open = sub_interfaces()
+	local open = Host.sub_interfaces()
 	if open == nil then
 		return nil
 	end
@@ -65,7 +61,7 @@ local function interfaces_of(root: number?): { Open }?
 end
 
 local function root(): number?
-	return game_state().root_interface
+	return Host.game_state().root_interface
 end
 
 function Toplevel.interfaces(): { Open }?
@@ -175,7 +171,7 @@ function Toplevel.close(
 	local function closed(): boolean
 		return not Toplevel.is_open(group)
 	end
-	if varbit(ESC_TO_CLOSE_VARBIT) ~= 0 and not escape_disabled and Random.chance(probability) then
+	if Host.varbit(ESC_TO_CLOSE_VARBIT) ~= 0 and not escape_disabled and Random.chance(probability) then
 		local function name(): string
 			if type(group) == "string" then
 				return group
@@ -223,7 +219,7 @@ function Toplevel.is_open(interface: number | string): boolean
 end
 
 local function box_of(group: number, child: number): Box?
-	local w = widget(group, child)
+	local w = Host.widget(group, child)
 	return if w then Box.from_area(w) else nil
 end
 

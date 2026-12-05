@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local widget = Host.widget
-local widget_children = Host.widget_children
 type Widget = Host.Widget
 local Interact = require("@volcren/interact")
 local Magic = require("@volcren/magic")
@@ -32,7 +30,7 @@ function AstralContact.is_open(): boolean
 end
 
 function AstralContact.entry(name: string): Widget?
-	local kids = widget_children(AstralContact.GROUP, AstralContact.LIST) or {}
+	local kids = Host.widget_children(AstralContact.GROUP, AstralContact.LIST) or {}
 	for i = 3, #kids, 3 do
 		if kids[i].text == name then
 			return kids[i - 2]
@@ -44,7 +42,7 @@ end
 function AstralContact.scroll_to(name: string): Widget?
 	local last: number? = nil
 	for _ = 1, AstralContact.MAX_SCROLLS do
-		local view = widget(AstralContact.GROUP, AstralContact.VIEW)
+		local view = Host.widget(AstralContact.GROUP, AstralContact.VIEW)
 		local entry = AstralContact.entry(name)
 		if view == nil or entry == nil then
 			return nil

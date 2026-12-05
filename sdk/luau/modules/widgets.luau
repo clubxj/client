@@ -22,6 +22,15 @@ function Widgets.get(group: number, child: number): Widget?
 	return widget(group, child)
 end
 
+function Widgets.shown_child(group: number, child: number, index: number): Widget?
+	for _, k in ipairs(Host.widget_children(group, child) or {}) do
+		if k.index == index and not k.hidden then
+			return k
+		end
+	end
+	return nil
+end
+
 function Widgets.is_open(group: number, child: number): boolean
 	local w = widget(group, child)
 	return w ~= nil
@@ -100,6 +109,25 @@ function Widgets.wait_within(check: () -> boolean, timeout_ms: number, poll_ms: 
 		sleep(poll_ms)
 	end
 	return false
+end
+
+function Widgets.find_by_name<T>(list: { T }, name: string, name_of: (T) -> string?): T?
+	local wanted = string.lower(name)
+	local loose: T? = nil
+	local loose_count = 0
+	for _, item in ipairs(list) do
+		local have = name_of(item)
+		if have ~= nil then
+			have = string.lower(have)
+			if have == wanted then
+				return item
+			elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
+				loose = item
+				loose_count += 1
+			end
+		end
+	end
+	return if loose_count == 1 then loose else nil
 end
 
 return Widgets

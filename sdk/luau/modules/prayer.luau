@@ -1,9 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local widget = Host.widget
-local widget_children = Host.widget_children
-local sub_interfaces = Host.sub_interfaces
-local game_state = Host.game_state
 type Widget = Host.Widget
 type MenuEntry = Host.MenuEntry
 local Interact = require("@volcren/interact")
@@ -260,7 +257,7 @@ function Prayer.can_activate(prayer: PrayerRef): boolean
 		return false
 	end
 	local skills: { [string]: Host.Skill } = {}
-	for _, skill in ipairs(game_state().skills or {}) do
+	for _, skill in ipairs(Host.game_state().skills or {}) do
 		skills[skill.name] = skill
 	end
 	local points = skills.Prayer
@@ -434,7 +431,7 @@ function Prayer.set_quick_active(active: boolean): boolean
 end
 
 function Prayer.is_quick_setup_open(): boolean
-	for _, s in ipairs(sub_interfaces() or {}) do
+	for _, s in ipairs(Host.sub_interfaces() or {}) do
 		if s.group == Prayer.SETUP_GROUP then
 			return true
 		end
@@ -477,7 +474,7 @@ local function toggle_quick(p: Info, selected: boolean): boolean
 		return true
 	end
 	local bit = quick_bit(p)
-	local slots = widget_children(Prayer.SETUP_GROUP, Prayer.SETUP_SLOTS)
+	local slots = Host.widget_children(Prayer.SETUP_GROUP, Prayer.SETUP_SLOTS)
 	local w = if slots and bit then slots[bit + 1] else nil
 	if w == nil then
 		return false

@@ -1,7 +1,6 @@
 --!strict
 
 local Host = require("@volcren/host")
-local bank_pin_enter = Host.bank_pin_enter
 local Toplevel = require("@volcren/toplevel")
 
 local BankpinKeypad = {
@@ -20,7 +19,7 @@ function BankpinKeypad.is_open(): boolean
 end
 
 function BankpinKeypad.enter(): string
-	return bank_pin_enter()
+	return Host.bank_pin_enter()
 end
 
 return BankpinKeypad

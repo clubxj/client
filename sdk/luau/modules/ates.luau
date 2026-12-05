@@ -1,10 +1,8 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local sleep = Host.sleep
 local time = Host.time
 local widget = Host.widget
-local widget_children = Host.widget_children
 type Widget = Host.Widget
 local Chat = require("@volcren/chat")
 local Mouse = require("@volcren/mouse")
@@ -40,7 +38,7 @@ local function destination(child: number): Destination?
 	end
 	local label: string? = nil
 	local icon: Widget? = nil
-	for _, part in ipairs(widget_children(Ates.GROUP, child) or {}) do
+	for _, part in ipairs(Host.widget_children(Ates.GROUP, child) or {}) do
 		local text = part.text
 		if part.hidden then
 			continue
@@ -95,7 +93,7 @@ local function hovered(name: string): boolean
 	local wanted = string.lower(name)
 	local deadline = time() + Ates.HOVER_TIMEOUT_MS
 	while true do
-		for _, entry in ipairs(menu() or {}) do
+		for _, entry in ipairs(Host.menu() or {}) do
 			if entry.option == Ates.OPTION then
 				return string.lower(Chat.clean(entry.target or "")) == wanted
 			end

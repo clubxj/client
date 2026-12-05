@@ -1,11 +1,8 @@
 --!strict
 local Host = require("@volcren/host")
 local game_state = Host.game_state
-local item_container = Host.item_container
-local item_params = Host.item_params
 local npcs = Host.npcs
 local players = Host.players
-local varp = Host.varp
 type Npc = Host.Npc
 type Tile = Host.Tile
 local Combat = require("@volcren/combat")
@@ -16,7 +13,6 @@ local Ticks = require("@volcren/ticks")
 local Walker = require("@volcren/walker")
 type Grid = SafeSpot.Grid
 type Chaser = SafeSpot.Chaser
-type Chase = SafeSpot.Chase
 
 local band, bor = bit32.band, bit32.bor
 
@@ -155,7 +151,7 @@ function CombatSafeSpot.can_attack(grid: Grid, me: Tile, npc: Chaser, range: num
 end
 
 function CombatSafeSpot.weapon_range(): number?
-	local worn = item_container(CombatSafeSpot.WORN)
+	local worn = Host.item_container(CombatSafeSpot.WORN)
 	if worn == nil then
 		return nil
 	end
@@ -171,13 +167,13 @@ function CombatSafeSpot.weapon_range(): number?
 	if Combat.autocast_index() > 0 and Combat.can_autocast() then
 		return CombatSafeSpot.MAX_RANGE
 	end
-	local params = item_params({ weapon })
+	local params = Host.item_params({ weapon })
 	local first = params and params[1]
 	local range = first and first[CombatSafeSpot.RANGE_PARAM]
 	if type(range) ~= "number" then
 		return nil
 	end
-	if range > 1 and varp(CombatSafeSpot.STYLE_VARP) == CombatSafeSpot.LONGRANGE_STYLE then
+	if range > 1 and Host.varp(CombatSafeSpot.STYLE_VARP) == CombatSafeSpot.LONGRANGE_STYLE then
 		range += CombatSafeSpot.LONGRANGE_BONUS
 	end
 	return math.min(range, CombatSafeSpot.MAX_RANGE)

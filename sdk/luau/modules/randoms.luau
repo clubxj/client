@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
 local time = Host.time
 type Npc = Host.Npc
 local Biometrics = require("@volcren/biometrics")
@@ -138,7 +137,7 @@ local function talk_for_lamp(npc: Npc): boolean
 				break
 			end
 		end
-		sleep(Randoms.POLL_MS)
+		Host.sleep(Randoms.POLL_MS)
 	end
 	if got_at == nil then
 		Log.log("Randoms", `{npc.name} gave no lamp`)

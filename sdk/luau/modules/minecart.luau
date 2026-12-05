@@ -149,19 +149,9 @@ function Minecart.find(name: string): Destination?
 	if all == nil then
 		return nil
 	end
-	local wanted = string.lower(name)
-	local loose: Destination? = nil
-	local loose_count = 0
-	for _, d in ipairs(all) do
-		local have = string.lower(d.name)
-		if have == wanted then
-			return d
-		elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
-			loose = d
-			loose_count += 1
-		end
-	end
-	return if loose_count == 1 then loose else nil
+	return Widgets.find_by_name(all, name, function(d: Destination): string?
+		return d.name
+	end)
 end
 
 function Minecart.key_code(d: Destination): number?
@@ -219,12 +209,7 @@ function Minecart.close_button(): Widget?
 	if not Minecart.is_open() then
 		return nil
 	end
-	for _, child in ipairs(widget_children(Minecart.GROUP, Minecart.CLOSE) or {}) do
-		if child.index == Minecart.CLOSE_INDEX and not child.hidden then
-			return child
-		end
-	end
-	return nil
+	return Widgets.shown_child(Minecart.GROUP, Minecart.CLOSE, Minecart.CLOSE_INDEX)
 end
 
 function Minecart.close(key_probability: number?): boolean
@@ -243,15 +228,7 @@ function Minecart.nearest(): Loc?
 	if me == nil then
 		return nil
 	end
-	local best: Loc? = nil
-	local best_rank = math.huge
-	for _, loc in ipairs(Objects.find(Minecart.OBJECT) or {}) do
-		local rank = Objects.distance(loc, me) + (if loc.plane == me.plane then 0 else 1000)
-		if rank < best_rank then
-			best, best_rank = loc, rank
-		end
-	end
-	return best
+	return Objects.nearest_of({ Minecart.OBJECT }, me)
 end
 
 function Minecart.open(cart: Loc?, walk: boolean?): boolean

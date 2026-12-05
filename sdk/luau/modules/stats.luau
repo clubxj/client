@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local game_state = Host.game_state
 local widget = Host.widget
 type Skill = Host.Skill
 local Geometry = require("@volcren/geometry")
@@ -141,7 +140,7 @@ function Stats.total_level(skills: { Skill }?): number?
 end
 
 function Stats.get(name: string): Skill?
-	local state = game_state()
+	local state = Host.game_state()
 	local wanted = string.lower(name)
 	for _, skill in ipairs(state.skills or {}) do
 		if string.lower(skill.name) == wanted then

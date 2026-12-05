@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
 type EquipmentLayout = Host.EquipmentLayout
 type EquipmentLayoutSlot = Host.EquipmentLayoutSlot
 type ItemSlot = Host.ItemSlot
@@ -304,7 +303,7 @@ local function click_all(slots: { [number]: Slot }, opts: EquipOptions): boolean
 			Log.log("EquipmentLayout", "equip: stopped")
 			return false
 		end
-		sleep(EquipmentLayout.STOP_POLL_MS)
+		Host.sleep(EquipmentLayout.STOP_POLL_MS)
 	end
 	return Mouse.wait()
 end

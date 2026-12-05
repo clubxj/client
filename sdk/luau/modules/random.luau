@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
-local sleep_async = Host.sleep_async
 
 local Random = {}
 
@@ -147,11 +145,11 @@ local function duration(min: number, max: number, dir: Dir?): number
 end
 
 function Random.sleep(min: number, max: number, dir: Dir?)
-	sleep(duration(min, max, dir))
+	Host.sleep(duration(min, max, dir))
 end
 
 function Random.sleep_async(min: number, max: number, dir: Dir?)
-	sleep_async(duration(min, max, dir))
+	Host.sleep_async(duration(min, max, dir))
 end
 
 return Random

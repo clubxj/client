@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local spot_anims = Host.spot_anims
 type SpotAnim = Host.SpotAnim
 type Tile = Host.Tile
 local SpotAnims = {}
@@ -15,7 +14,7 @@ local function matches(spot: SpotAnim, what: number | { number }): boolean
 end
 
 function SpotAnims.find(what: (number | { number })?): { SpotAnim }?
-	local all = spot_anims()
+	local all = Host.spot_anims()
 	if all == nil then
 		return nil
 	end

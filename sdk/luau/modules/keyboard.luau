@@ -4,15 +4,9 @@ local Log = require("@volcren/log")
 local Random = require("@volcren/random")
 local key_down = Host.key_down
 local key_up = Host.key_up
-local type_text = Host.type_text
 local sleep = Host.sleep
-local key_down_async = Host.key_down_async
 local key_up_async = Host.key_up_async
-local type_text_async = Host.type_text_async
 local sleep_async = Host.sleep_async
-local input_busy = Host.input_busy
-local input_wait = Host.input_wait
-local input_cancel = Host.input_cancel
 
 local Keyboard = {}
 
@@ -285,7 +279,7 @@ local function type_chars(text: string, type_char: (string, number) -> (), pause
 end
 
 function Keyboard.key_down_async(key: number)
-	key_down_async(key)
+	Host.key_down_async(key)
 	Keyboard.last_key = key
 end
 
@@ -300,7 +294,7 @@ function Keyboard.key_press_async(key: number)
 end
 
 function Keyboard.send_async(text: string, key_after: number?)
-	type_chars(text, type_text_async, sleep_async)
+	type_chars(text, Host.type_text_async, sleep_async)
 
 	if key_after ~= nil then
 		sleep_async(Random.int(30, 120))
@@ -309,11 +303,11 @@ function Keyboard.send_async(text: string, key_after: number?)
 end
 
 function Keyboard.busy(): boolean
-	return input_busy()
+	return Host.input_busy()
 end
 
 function Keyboard.wait(): boolean
-	local err = input_wait()
+	local err = Host.input_wait()
 	if err then
 		Log.log("Keyboard", `async input failed: {err}`)
 		return false
@@ -322,7 +316,7 @@ function Keyboard.wait(): boolean
 end
 
 function Keyboard.cancel()
-	input_cancel()
+	Host.input_cancel()
 end
 
 function Keyboard.is_key_down(key: number): boolean
@@ -336,7 +330,7 @@ function Keyboard.send(text: string, key_after: number?)
 		end
 	end
 
-	type_chars(text, type_text, sleep)
+	type_chars(text, Host.type_text, sleep)
 
 	if key_after ~= nil then
 		Random.sleep(30, 120, "left")

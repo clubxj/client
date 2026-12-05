@@ -1,8 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local npcs = Host.npcs
-local npc_model = Host.npc_model
-local menu = Host.menu
 type Npc = Host.Npc
 type MenuEntry = Host.MenuEntry
 type NpcModel = Host.NpcModel
@@ -98,7 +96,7 @@ function Npcs.refresh(npc: Npc): Npc?
 end
 
 function Npcs.model(npc: Npc): NpcModel?
-	return (npc_model(npc.index))
+	return (Host.npc_model(npc.index))
 end
 
 function Npcs.clickbox(npc: Npc): Clickbox?
@@ -124,7 +122,7 @@ function Npcs.owns(npc: Npc, entry: MenuEntry): boolean
 end
 
 function Npcs.hovered(npc: Npc): boolean
-	for _, entry in ipairs(menu() or {}) do
+	for _, entry in ipairs(Host.menu() or {}) do
 		if Npcs.owns(npc, entry) then
 			return true
 		end

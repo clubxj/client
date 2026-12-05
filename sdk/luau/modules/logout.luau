@@ -1,9 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
-local game_state = Host.game_state
 local widget = Host.widget
-local sub_interfaces = Host.sub_interfaces
-local varp = Host.varp
 type Widget = Host.Widget
 local Biometrics = require("@volcren/biometrics")
 local GameState = require("@volcren/game_state")
@@ -36,7 +33,7 @@ local function wait_until(condition: () -> boolean, timeout_ms: number): boolean
 end
 
 local function logged_in(): boolean
-	local state = game_state()
+	local state = Host.game_state()
 	return state.game_state == GameState.LOGGED_IN
 end
 
@@ -48,7 +45,7 @@ function Logout.shows_world_switcher(): boolean
 	if not Logout.is_open() then
 		return false
 	end
-	local list = sub_interfaces()
+	local list = Host.sub_interfaces()
 	if list == nil then
 		return false
 	end
@@ -119,7 +116,7 @@ function Logout.buttons(): Buttons?
 end
 
 function Logout.rating(): number?
-	local value = varp(Logout.RATING_VARP)
+	local value = Host.varp(Logout.RATING_VARP)
 	if value == nil then
 		return nil
 	end

@@ -1,8 +1,6 @@
 --!strict
-local Host = require("@volcren/host")
-local sleep = Host.sleep
-local sleep_async = Host.sleep_async
 local Geometry = require("@volcren/geometry")
+local Host = require("@volcren/host")
 local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
 local Player = require("@volcren/player")
@@ -187,7 +185,7 @@ end
 function Biometrics.sleep(minimum: number, maximum: number?, dir: Random.Dir?)
 	local a, b = durations(minimum, maximum)
 	if b == nil then
-		sleep(a)
+		Host.sleep(a)
 	else
 		Random.sleep(a, b, dir or "mean")
 	end
@@ -196,7 +194,7 @@ end
 function Biometrics.sleep_async(minimum: number, maximum: number?, dir: Random.Dir?)
 	local a, b = durations(minimum, maximum)
 	if b == nil then
-		sleep_async(a)
+		Host.sleep_async(a)
 	else
 		Random.sleep_async(a, b, dir or "mean")
 	end

@@ -1,11 +1,6 @@
 --!strict
-local Host = require("@volcren/host")
-local draw_rect = Host.draw_rect
-local clear_overlay = Host.clear_overlay
-local draw_line = Host.draw_line
-local draw_lines = Host.draw_lines
-local draw_batch = Host.draw_batch
 local Geometry = require("@volcren/geometry")
+local Host = require("@volcren/host")
 type Point = Geometry.Point
 type Quad = Geometry.Quad
 type Area = Host.Area
@@ -63,7 +58,7 @@ function Draw.rect(x1: number, y1: number, x2: number, y2: number, color: Color?
 	if batch then
 		shape(batch, "rect", x1, y1, x2, y2, c, layer_of(layer))
 	else
-		draw_rect(x1, y1, x2, y2, c.r, c.g, c.b, c.a or 255, layer)
+		Host.draw_rect(x1, y1, x2, y2, c.r, c.g, c.b, c.a or 255, layer)
 	end
 end
 
@@ -80,7 +75,17 @@ function Draw.line(a: Point, b: Point, color: Color?, layer: Layer?)
 	if batch then
 		shape(batch, "line", a.x, a.y, b.x, b.y, c, layer_of(layer))
 	else
-		draw_line(math.round(a.x), math.round(a.y), math.round(b.x), math.round(b.y), c.r, c.g, c.b, c.a or 255, layer)
+		Host.draw_line(
+			math.round(a.x),
+			math.round(a.y),
+			math.round(b.x),
+			math.round(b.y),
+			c.r,
+			c.g,
+			c.b,
+			c.a or 255,
+			layer
+		)
 	end
 end
 
@@ -114,7 +119,7 @@ function Draw.lines(segments: { { Point } }, color: Color?, width: number?, laye
 	for i, s in ipairs(segments) do
 		lines[i] = { s[1].x, s[1].y, s[2].x, s[2].y }
 	end
-	draw_lines(lines, c.r, c.g, c.b, c.a or 255, layer)
+	Host.draw_lines(lines, c.r, c.g, c.b, c.a or 255, layer)
 end
 
 function Draw.polygon(points: { Point }, color: Color?, layer: Layer?)
@@ -238,7 +243,7 @@ function Draw.clear()
 		table.clear(batch)
 		table.insert(batch, clear)
 	else
-		clear_overlay()
+		Host.clear_overlay()
 	end
 end
 
@@ -265,7 +270,7 @@ function Draw.batch(paint: () -> (), layer: Layer?)
 		end
 		return
 	end
-	draw_batch(Draw.record(paint, layer))
+	Host.draw_batch(Draw.record(paint, layer))
 end
 
 return Draw

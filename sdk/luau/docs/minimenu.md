@@ -37,6 +37,34 @@ for i, entry in ipairs(Minimenu.entries() or {}) do
 end
 ```
 
+## Minimenu.first_entry
+
+Definition:
+```luau
+function Minimenu.first_entry(except: { string }): MenuEntry?
+```
+The topmost menu line whose option isn't in `except`, or nil when there is none.
+
+Example:
+```luau
+local entry = Minimenu.first_entry({ "Cancel", "Walk here" })
+print(entry and entry.option)
+```
+
+## Minimenu.wait_entry
+
+Definition:
+```luau
+function Minimenu.wait_entry(except: { string }, timeout_ms: number, poll_ms: number): MenuEntry?
+```
+Polls `Minimenu.first_entry(except)` every `poll_ms` until it finds a line. Nil once `timeout_ms` has passed without one.
+
+Example:
+```luau
+local entry = Minimenu.wait_entry({ "Cancel", "Close" }, 800, 50)
+print(entry and entry.option)
+```
+
 ## Minimenu.text
 
 Definition:

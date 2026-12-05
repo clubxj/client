@@ -1,9 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local game_state = Host.game_state
-local widget = Host.widget
-local varc = Host.varc
-local sleep = Host.sleep
 type Widget = Host.Widget
 local Biometrics = require("@volcren/biometrics")
 local GameState = require("@volcren/game_state")
@@ -115,7 +111,7 @@ function SidePanels.resolve(tab: number | string): number?
 end
 
 function SidePanels.current(): number?
-	return varc(SidePanels.VARC)
+	return Host.varc(SidePanels.VARC)
 end
 
 function SidePanels.is_open(tab: number | string): boolean
@@ -131,7 +127,7 @@ function SidePanels.button(tab: number | string): Widget?
 	if id == nil then
 		return nil
 	end
-	local state = game_state()
+	local state = Host.game_state()
 	local root = state.root_interface
 	if state.game_state ~= GameState.LOGGED_IN or root == nil then
 		return nil
@@ -140,7 +136,7 @@ function SidePanels.button(tab: number | string): Widget?
 	if stones == nil then
 		return nil
 	end
-	return (widget(root, stones[id]))
+	return (Host.widget(root, stones[id]))
 end
 
 local function resolve_key_varbits(): { [number]: number }
@@ -232,7 +228,7 @@ end
 local function wait_open(id: number, timeout_ms: number): boolean
 	local waited = 0
 	while waited < timeout_ms do
-		sleep(POLL_MS)
+		Host.sleep(POLL_MS)
 		waited += POLL_MS
 		if SidePanels.is_open(id) then
 			return true

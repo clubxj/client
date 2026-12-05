@@ -1,8 +1,6 @@
 --!strict
 
 local Host = require("@volcren/host")
-local widget = Host.widget
-local menu = Host.menu
 local sleep = Host.sleep
 type Widget = Host.Widget
 local Chatbox = require("@volcren/chatbox")
@@ -32,13 +30,13 @@ function RecommendSurvey.is_open(): boolean
 end
 
 local function component(child: number): Widget?
-	return (widget(RecommendSurvey.GROUP, child))
+	return (Host.widget(RecommendSurvey.GROUP, child))
 end
 
 local function hovering(w: Widget): boolean
 	local waited = 0
 	while true do
-		local entries = menu()
+		local entries = Host.menu()
 		if entries == nil then
 			return false
 		end

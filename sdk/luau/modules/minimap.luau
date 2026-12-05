@@ -2,7 +2,6 @@
 local Host = require("@volcren/host")
 local game_state = Host.game_state
 local widget = Host.widget
-local sleep_async = Host.sleep_async
 type ClientState = Host.ClientState
 type CameraState = Host.CameraState
 type MinimapState = Host.MinimapState
@@ -151,7 +150,7 @@ function Minimap.set_zoom_async(zoom: number): boolean
 	local down = minimap.zoom > target
 	for i = 1, math.abs(minimap.zoom - target) do
 		if i > 1 then
-			sleep_async(Random.int(60, 140))
+			Host.sleep_async(Random.int(60, 140))
 		end
 		Mouse.scroll_async(1, down, if i == 1 then over else nil)
 	end

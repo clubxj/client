@@ -1,15 +1,13 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
-local widget_children = Host.widget_children
-local item_container = Host.item_container
 local sleep = Host.sleep
 local time = Host.time
 type Widget = Host.Widget
 type ItemSlot = Host.ItemSlot
 local Item = require("@volcren/item")
 local Log = require("@volcren/log")
+local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
 local Toplevel = require("@volcren/toplevel")
 local Widgets = require("@volcren/widgets")
@@ -34,7 +32,7 @@ ItemRetrieval.POLL_MS = 50
 ItemRetrieval.SETTLE_MS = 150
 
 local function nth_child(child: number, index: number): Widget?
-	local children = widget_children(ItemRetrieval.GROUP, child)
+	local children = Host.widget_children(ItemRetrieval.GROUP, child)
 	return children and children[index + 1]
 end
 
@@ -59,7 +57,7 @@ function ItemRetrieval.items(): { ItemSlot }?
 		return nil
 	end
 	local kept: { ItemSlot } = {}
-	for _, slot in ipairs(item_container(ItemRetrieval.CONTAINER) or {}) do
+	for _, slot in ipairs(Host.item_container(ItemRetrieval.CONTAINER) or {}) do
 		if slot.id > 0 then
 			table.insert(kept, slot)
 		end
@@ -112,18 +110,8 @@ function ItemRetrieval.slot(item: Item.Item | { Item.Item }): number?
 end
 
 local function first_option(): string?
-	local deadline = time() + ItemRetrieval.HOVER_TIMEOUT_MS
-	while true do
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" and entry.option ~= "Walk here" then
-				return entry.option
-			end
-		end
-		if time() >= deadline then
-			return nil
-		end
-		sleep(ItemRetrieval.POLL_MS)
-	end
+	local entry = Minimenu.wait_entry({ "Cancel", "Walk here" }, ItemRetrieval.HOVER_TIMEOUT_MS, ItemRetrieval.POLL_MS)
+	return entry and entry.option
 end
 
 local function offers(option: string): boolean

@@ -1,9 +1,8 @@
 --!strict
-local Host = require("@volcren/host")
-local sleep = Host.sleep
 local Chat = require("@volcren/chat")
 local Chatbox = require("@volcren/chatbox")
 local Geometry = require("@volcren/geometry")
+local Host = require("@volcren/host")
 local Interact = require("@volcren/interact")
 local Log = require("@volcren/log")
 local Minimenu = require("@volcren/minimenu")
@@ -62,7 +61,7 @@ local function hover(box: Box, id: number): MenuEntry?
 			Log.log("Make", `the menu never showed component {id}`)
 			return nil
 		end
-		sleep(50)
+		Host.sleep(50)
 		waited += 50
 	end
 end

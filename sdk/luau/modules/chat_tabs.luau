@@ -1,7 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local widget = Host.widget
-local varc = Host.varc
 local Chat = require("@volcren/chat")
 local Interact = require("@volcren/interact")
 local Log = require("@volcren/log")
@@ -50,7 +49,7 @@ local function component(tab: Tab): number
 end
 
 function ChatTabs.active(): (Tab | "none")?
-	local view = varc(Chat.VIEW_VARC)
+	local view = Host.varc(Chat.VIEW_VARC)
 	if view == nil then
 		return nil
 	end

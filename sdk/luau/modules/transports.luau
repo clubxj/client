@@ -796,12 +796,11 @@ local function can_buy_pass(t: Transport, c: Check): boolean
 		)
 end
 
-local function pass_ok(t: Transport, c: Check): boolean
-	return desert_elite() or holds_pass(held(c)) or can_buy_pass(t, c)
-end
-
 local function pass_row_ok(t: Transport, c: Check): boolean
-	return holds(t, c) and Transports.skills_met(t, c.levels) and Transports.quests_done(t, c.quests) and pass_ok(t, c)
+	return holds(t, c)
+		and Transports.skills_met(t, c.levels)
+		and Transports.quests_done(t, c.quests)
+		and (desert_elite() or holds_pass(held(c)) or can_buy_pass(t, c))
 end
 
 local function gated(shortcuts: boolean?, held_items: { [number]: number }?): Gated

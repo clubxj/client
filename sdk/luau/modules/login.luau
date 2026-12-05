@@ -1,8 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local game_state = Host.game_state
-local sleep = Host.sleep
-type ClientState = Host.ClientState
 local GameState = require("@volcren/game_state")
 local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
@@ -55,7 +53,7 @@ function Login.sign_in(timeout_ms: number?): boolean
 	local elapsed = 0
 
 	local function wait(ms: number): boolean
-		sleep(ms)
+		Host.sleep(ms)
 		elapsed += ms
 		return elapsed < limit
 	end

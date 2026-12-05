@@ -77,6 +77,22 @@ Example:
 local tree = Objects.nearest("Tree", assert(Walker.position()))
 ```
 
+## Objects.nearest_of
+
+Definition:
+
+```luau
+function Objects.nearest_of(names: { string | number }, from: { x: number, y: number, plane: number? }): Loc?
+```
+
+The clickable object matching any of `names` closest to `from`, preferring ones on `from`'s plane, or nil.
+
+Example:
+
+```luau
+local tree = Objects.nearest_of({ "Spirit tree", "Spiritual Fairy Tree" }, assert(Walker.position()))
+```
+
 ## Objects.model
 
 Definition:

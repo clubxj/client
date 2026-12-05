@@ -1,9 +1,7 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
 local widget_children = Host.widget_children
-local sleep = Host.sleep
 local time = Host.time
 type Widget = Host.Widget
 local Chat = require("@volcren/chat")
@@ -132,11 +130,11 @@ end
 local function offers(area: Widget): boolean
 	local deadline = time() + Nexus.HOVER_TIMEOUT_MS
 	repeat
-		local first = (menu() or {})[1]
+		local first = (Host.menu() or {})[1]
 		if first ~= nil and first.option == Nexus.CONTINUE and first.id == area.id and first.index == area.index then
 			return true
 		end
-		sleep(Nexus.POLL_MS)
+		Host.sleep(Nexus.POLL_MS)
 	until time() >= deadline
 	return false
 end

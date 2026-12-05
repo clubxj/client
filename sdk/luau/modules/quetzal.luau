@@ -1,8 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
-local widget_children = Host.widget_children
 local sleep = Host.sleep
 local time = Host.time
 type Widget = Host.Widget
@@ -157,32 +155,18 @@ export type Marker = {
 	built: boolean,
 }
 
-local function site_number(name: string): number?
-	local wanted = string.lower(name)
-	local loose: number? = nil
-	local loose_count = 0
-	for i, site in ipairs(SITE_ORDER) do
-		local have = string.lower(site)
-		if have == wanted then
-			return i
-		elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
-			loose = i
-			loose_count += 1
-		end
-	end
-	return if loose_count == 1 then loose else nil
-end
-
 function Quetzal.is_built(name: string): boolean
-	local number = site_number(name)
-	if number == nil then
+	local site = Widgets.find_by_name(SITE_ORDER, name, function(s: Site): string?
+		return s
+	end)
+	if site == nil then
 		return false
 	end
-	if table.find(Quetzal.BUILDABLE, SITE_ORDER[number]) == nil then
+	if table.find(Quetzal.BUILDABLE, site) == nil then
 		return true
 	end
 	local built = Host.varp(Quetzal.BUILT_VARP)
-	return built ~= nil and bit32.btest(built, bit32.lshift(1, number))
+	return built ~= nil and bit32.btest(built, bit32.lshift(1, table.find(SITE_ORDER, site) :: number))
 end
 
 local tracked: { charges: number?, time: number, uid: number } = { charges = nil, time = -1, uid = -1 }
@@ -226,7 +210,7 @@ function Quetzal.markers(): { Marker }?
 	if group == nil then
 		return nil
 	end
-	local children = widget_children(group, Quetzal.MARKERS)
+	local children = Host.widget_children(group, Quetzal.MARKERS)
 	if children == nil then
 		return nil
 	end
@@ -258,18 +242,8 @@ function Quetzal.markers(): { Marker }?
 end
 
 local function menu_name(): string?
-	local deadline = time() + Quetzal.HOVER_TIMEOUT_MS
-	while true do
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" and entry.option ~= "Close" then
-				return entry.option
-			end
-		end
-		if time() >= deadline then
-			return nil
-		end
-		sleep(Quetzal.POLL_MS)
-	end
+	local entry = Minimenu.wait_entry({ "Cancel", "Close" }, Quetzal.HOVER_TIMEOUT_MS, Quetzal.POLL_MS)
+	return entry and entry.option
 end
 
 function Quetzal.hover_name(marker: Marker): string?

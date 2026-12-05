@@ -4,12 +4,9 @@ local game_state = Host.game_state
 local widget = Host.widget
 local widget_children = Host.widget_children
 local world_select = Host.world_select
-local menu = Host.menu
 local chat_messages = Host.chat_messages
 local varp = Host.varp
 local time = Host.time
-local mouse_down = Host.mouse_down
-local mouse_up = Host.mouse_up
 type Widget = Host.Widget
 local Biometrics = require("@volcren/biometrics")
 local GameState = require("@volcren/game_state")
@@ -125,10 +122,6 @@ function WorldSwitcher.current(): number?
 	end
 	local number = title.text and string.match(title.text, "(%d+)")
 	return if number then tonumber(number) else nil
-end
-
-local function box_of(w: Widget): Box
-	return Box.new(w.x, w.y, w.x + w.width - 1, w.y + w.height - 1)
 end
 
 local function required_total(types: number, activity: string?): number?
@@ -252,7 +245,7 @@ local function list_rows(): { Row }?
 				available = (here or colour ~= WorldSwitcher.UNAVAILABLE)
 					and meets_total(types[row.index] or 0, activity and activity.text, total),
 				visible = row.y >= list.y and row.y + row.height <= list.y + list.height,
-				box = box_of(row),
+				box = Box.from_area(row),
 			})
 		end
 	end
@@ -324,7 +317,7 @@ function WorldSwitcher.open(wait_load: boolean?): boolean
 			return false
 		end
 		Mouse.move(button)
-		mouse_down("left")
+		Host.mouse_down("left")
 		local appeared = wait_until(function()
 			return WorldSwitcher.is_open() == true
 		end, OPEN_TIMEOUT_MS)
@@ -335,7 +328,7 @@ function WorldSwitcher.open(wait_load: boolean?): boolean
 				Box.new(title.x + margin, title.y + 2, title.x + title.width - margin, title.y + title.height - 3)
 			)
 		end
-		mouse_up("left")
+		Host.mouse_up("left")
 		if not appeared then
 			if RecommendSurvey.is_open() then
 				return false
@@ -433,7 +426,7 @@ local function scroll_to(world: number): Row?
 			return nil
 		end
 		local down = row.box.y1 > list.y
-		Mouse.scroll(Biometrics.random_mode_integer(2, 1, 3), down, box_of(list))
+		Mouse.scroll(Biometrics.random_mode_integer(2, 1, 3), down, Box.from_area(list))
 		Random.sleep(80, 250)
 	end
 	return nil
@@ -464,7 +457,7 @@ end
 
 local function hovering(world: number): boolean
 	return wait_until(function()
-		local entries = menu()
+		local entries = Host.menu()
 		local top = entries and entries[1]
 		return top ~= nil and top.option == "Switch" and top.index == world
 	end, HOVER_TIMEOUT_MS)
@@ -520,7 +513,7 @@ local function dismiss_warning(): boolean
 	end
 	for _, button in widget_children(WorldSwitcher.CONFIRM_GROUP, WorldSwitcher.CONFIRM_BUTTONS) or {} do
 		if button.text == "Cancel" and not button.hidden then
-			Mouse.click(box_of(button))
+			Mouse.click(Box.from_area(button))
 			if gone() then
 				return true
 			end
@@ -576,7 +569,7 @@ local function confirm(world: number, since: number)
 	end, CONFIRM_TIMEOUT_MS)
 	if button then
 		Random.sleep(150, 500)
-		Mouse.click(box_of(button))
+		Mouse.click(Box.from_area(button))
 	end
 end
 

@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local item_container = Host.item_container
 local widget_children = Host.widget_children
 type Widget = Host.Widget
 local Chat = require("@volcren/chat")
@@ -102,7 +101,7 @@ function HuntsmansKit.items(): { Stored }?
 	if not HuntsmansKit.is_open() then
 		return nil
 	end
-	local slots = item_container(HuntsmansKit.CONTAINER)
+	local slots = Host.item_container(HuntsmansKit.CONTAINER)
 	if slots == nil then
 		return nil
 	end

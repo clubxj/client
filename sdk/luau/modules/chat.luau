@@ -1,11 +1,7 @@
 --!strict
 local Host = require("@volcren/host")
 local widget = Host.widget
-local widget_children = Host.widget_children
-local chat_messages = Host.chat_messages
 local varc = Host.varc
-local game_state = Host.game_state
-local sleep = Host.sleep
 type Widget = Host.Widget
 type ChatMessage = Host.ChatMessage
 local Keyboard = require("@volcren/keyboard")
@@ -149,18 +145,14 @@ local function message(m: ChatMessage): Message
 	}
 end
 
-local function wanted(kinds: { number }?, kind: number): boolean
-	return kinds == nil or table.find(kinds, kind) ~= nil
-end
-
 local function raw(kinds: { number }?): { ChatMessage }?
-	local all = chat_messages()
+	local all = Host.chat_messages()
 	if all == nil then
 		return nil
 	end
 	local found: { ChatMessage } = {}
 	for _, m in ipairs(all) do
-		if wanted(kinds, m.kind) then
+		if kinds == nil or table.find(kinds, m.kind) ~= nil then
 			table.insert(found, m)
 		end
 	end
@@ -270,7 +262,7 @@ function Chat.wait_message(text: string, timeout_ms: number?, since: number?, ma
 		if waited >= timeout then
 			return nil
 		end
-		sleep(POLL_MS)
+		Host.sleep(POLL_MS)
 		waited += POLL_MS
 	end
 end
@@ -295,7 +287,7 @@ function Chat.lines(): { string }?
 	if view.hidden then
 		return {}
 	end
-	local kids = widget_children(Chat.GROUP, Chat.SCROLLAREA)
+	local kids = Host.widget_children(Chat.GROUP, Chat.SCROLLAREA)
 	if kids == nil then
 		return nil
 	end
@@ -457,7 +449,7 @@ function Chat.close(): boolean
 	if view == Chat.VIEW_CLOSED then
 		return true
 	end
-	local state = game_state()
+	local state = Host.game_state()
 	if state.root_interface == Chat.ROOT_FIXED then
 		return false
 	end

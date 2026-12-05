@@ -1,12 +1,11 @@
 --!strict
 local Host = require("@volcren/host")
-local game_state = Host.game_state
 local Login = require("@volcren/login")
 local Stats = require("@volcren/stats")
 
 local ok = Login.sign_in()
 assert(ok, "couldn't sign in")
-local state = game_state()
+local state = Host.game_state()
 print("in game, top-level interface", state.root_interface)
 
 local hp: number? = nil

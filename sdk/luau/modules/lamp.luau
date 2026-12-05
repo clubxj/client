@@ -1,8 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
-local widget_children = Host.widget_children
 local sleep = Host.sleep
 local time = Host.time
 type Widget = Host.Widget
@@ -10,6 +8,7 @@ local ChatOptions = require("@volcren/chat_options")
 local Inventory = require("@volcren/inventory")
 local Item = require("@volcren/item")
 local Log = require("@volcren/log")
+local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
 local Stats = require("@volcren/stats")
@@ -93,7 +92,7 @@ function Lamp.selected(): SkillName?
 	if not Lamp.is_open() then
 		return nil
 	end
-	for _, k in ipairs(widget_children(Lamp.GROUP, Lamp.CONFIRM) or {}) do
+	for _, k in ipairs(Host.widget_children(Lamp.GROUP, Lamp.CONFIRM) or {}) do
 		if k.index == Lamp.CONFIRM_LABEL_INDEX and k.text ~= nil then
 			return string.match(k.text, "^Confirm:%s*(.+)$") :: any
 		end
@@ -103,12 +102,8 @@ end
 
 local function offers(option: string): boolean
 	return Widgets.wait_for(function(): boolean
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" then
-				return entry.option == option
-			end
-		end
-		return false
+		local entry = Minimenu.first_entry({ "Cancel" })
+		return entry ~= nil and entry.option == option
 	end, Lamp.HOVER_TIMEOUT_MS, Lamp.POLL_MS)
 end
 

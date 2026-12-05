@@ -1,7 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local widget = Host.widget
-local widget_children = Host.widget_children
 type Widget = Host.Widget
 local Bankmain = require("@volcren/bankmain")
 local Chat = require("@volcren/chat")
@@ -112,7 +111,7 @@ local function held_rune(rune: Item): Runepouch.Rune?
 end
 
 local function slot_child(child: number, index: number): Widget?
-	for _, k in ipairs(widget_children(BankPouch.GROUP, child) or {}) do
+	for _, k in ipairs(Host.widget_children(BankPouch.GROUP, child) or {}) do
 		if k.index == index then
 			return k
 		end

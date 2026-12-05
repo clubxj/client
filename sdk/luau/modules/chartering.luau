@@ -1,15 +1,13 @@
 --!strict
 local Host = require("@volcren/host")
-local menu = Host.menu
 local widget = Host.widget
 local widget_children = Host.widget_children
-local sleep = Host.sleep
-local time = Host.time
 type Widget = Host.Widget
 local Biometrics = require("@volcren/biometrics")
 local Geometry = require("@volcren/geometry")
 local Keyboard = require("@volcren/keyboard")
 local Log = require("@volcren/log")
+local Minimenu = require("@volcren/minimenu")
 local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
 local Toplevel = require("@volcren/toplevel")
@@ -99,19 +97,9 @@ function Tab.find(name: string): Destination?
 	if all == nil then
 		return nil
 	end
-	local wanted = string.lower(name)
-	local loose: Destination? = nil
-	local loose_count = 0
-	for _, d in ipairs(all) do
-		local have = string.lower(d.name)
-		if have == wanted then
-			return d
-		elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
-			loose = d
-			loose_count += 1
-		end
-	end
-	return if loose_count == 1 then loose else nil
+	return Widgets.find_by_name(all, name, function(d: Destination): string?
+		return d.name
+	end)
 end
 
 function Tab.names(): { string }?
@@ -124,10 +112,6 @@ function Tab.names(): { string }?
 		table.insert(names, d.name)
 	end
 	return names
-end
-
-local function box_of(w: Widget): Box
-	return Box.new(w.x, w.y, w.x + w.width - 1, w.y + w.height - 1)
 end
 
 function Tab.scroll_to(name: string): Destination?
@@ -146,7 +130,7 @@ function Tab.scroll_to(name: string): Destination?
 		end
 		last = d.row.y
 		local down = d.row.y > view.y
-		Mouse.scroll(Biometrics.random_mode_integer(2, 1, 3), down, box_of(view))
+		Mouse.scroll(Biometrics.random_mode_integer(2, 1, 3), down, Box.from_area(view))
 		Random.sleep(80, 250)
 	end
 	return nil
@@ -283,21 +267,6 @@ function Map.markers(): { Marker }?
 	return found
 end
 
-local function menu_name(): string?
-	local deadline = time() + Map.HOVER_TIMEOUT_MS
-	while true do
-		for _, entry in ipairs(menu() or {}) do
-			if entry.option ~= "Cancel" and entry.option ~= "Close" then
-				return entry.option
-			end
-		end
-		if time() >= deadline then
-			return nil
-		end
-		sleep(Map.POLL_MS)
-	end
-end
-
 function Map.names(): { [number]: string }?
 	local markers = Map.markers()
 	if markers == nil then
@@ -313,22 +282,9 @@ function Map.names(): { [number]: string }?
 end
 
 function Map.find(name: string): Marker?
-	local wanted = string.lower(name)
-	local loose: Marker? = nil
-	local loose_count = 0
-	for _, marker in ipairs(Map.markers() or {}) do
-		local have = if marker.here then nil else marker.name
-		if have ~= nil then
-			have = string.lower(have)
-			if have == wanted then
-				return marker
-			elseif string.find(have, wanted, 1, true) or string.find(wanted, have, 1, true) then
-				loose = marker
-				loose_count += 1
-			end
-		end
-	end
-	return if loose_count == 1 then loose else nil
+	return Widgets.find_by_name(Map.markers() or {}, name, function(marker: Marker): string?
+		return if marker.here then nil else marker.name
+	end)
 end
 
 local function decoys(target: Marker): { Marker }
@@ -368,8 +324,9 @@ function Map.select(name: string): boolean
 		Random.sleep(Map.DECOY_PAUSE_MS[1], Map.DECOY_PAUSE_MS[2])
 	end
 	Mouse.move(marker.spot)
-	sleep(Map.SETTLE_MS)
-	if menu_name() ~= marker.name then
+	Host.sleep(Map.SETTLE_MS)
+	local entry = Minimenu.wait_entry({ "Cancel", "Close" }, Map.HOVER_TIMEOUT_MS, Map.POLL_MS)
+	if entry == nil or entry.option ~= marker.name then
 		return false
 	end
 	Mouse.click()

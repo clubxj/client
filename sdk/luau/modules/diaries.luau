@@ -86,18 +86,8 @@ local function read_complete(s: Cs2.Script): { [number]: Region }?
 end
 
 local function read_info(s: Cs2.Script): { [number]: { { count: number, total: number } } }?
-	local at: number? = nil
-	for i, x in ipairs(s.instructions) do
-		if x.op == Cs2.SWITCH then
-			at = i
-			break
-		end
-	end
-	if at == nil then
-		return nil
-	end
-	local t = s.tables[(s.instructions[at].value :: number) + 1]
-	if t == nil then
+	local at, t = Cs2.first_switch(s)
+	if at == nil or t == nil then
 		return nil
 	end
 	local info: { [number]: { { count: number, total: number } } } = {}

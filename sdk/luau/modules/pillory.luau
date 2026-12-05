@@ -1,6 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local sleep = Host.sleep
 local time = Host.time
 type Npc = Host.Npc
 local ChatOptions = require("@volcren/chat_options")
@@ -134,7 +133,7 @@ local function leave(): boolean
 		if ChatOptions.contains_continue() then
 			ChatOptions.continue_chat()
 		end
-		sleep(Pillory.POLL_MS)
+		Host.sleep(Pillory.POLL_MS)
 	end
 	return not Pillory.inside()
 end

@@ -1,8 +1,6 @@
 --!strict
-local Host = require("@volcren/host")
-local game_state = Host.game_state
-local sleep = Host.sleep
 local Draw = require("@volcren/draw")
+local Host = require("@volcren/host")
 local TitleScreen = require("@volcren/titlescreen")
 local WelcomeScreen = require("@volcren/welcome_screen")
 
@@ -13,7 +11,7 @@ end
 
 local last: string? = nil
 while true do
-	local state = game_state()
+	local state = Host.game_state()
 
 	local key: string
 	local draw: () -> ()
@@ -51,5 +49,5 @@ while true do
 			draw()
 		end, "ui")
 	end
-	sleep(1000)
+	Host.sleep(1000)
 end

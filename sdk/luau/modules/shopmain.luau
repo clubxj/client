@@ -2,7 +2,6 @@
 local Host = require("@volcren/host")
 local widget_children = Host.widget_children
 local item_container = Host.item_container
-local sleep = Host.sleep
 type Widget = Host.Widget
 type MenuEntry = Host.MenuEntry
 type Npc = Host.Npc
@@ -149,8 +148,7 @@ function Shopmain.slots(): { Slot }?
 	return found
 end
 
-function Shopmain.items(): { Slot }?
-	local found = Shopmain.slots()
+local function with_names(found: { Slot }?): { Slot }?
 	if found == nil or #found == 0 then
 		return found
 	end
@@ -166,6 +164,10 @@ function Shopmain.items(): { Slot }?
 		s.name = names[i]
 	end
 	return found
+end
+
+function Shopmain.items(): { Slot }?
+	return with_names(Shopmain.slots())
 end
 
 local function matching(items: Item | { Item }): { Slot }?
@@ -252,7 +254,7 @@ function Shopmain.show_slot(slot: number): boolean
 		local below = w.y > grid.y
 		local rows = math.max(1, math.floor(math.abs(w.y - grid.y) / SCROLL_NOTCH))
 		Mouse.scroll(math.min(rows, Random.int(1, 3)), below, grid)
-		sleep(Random.int(120, 260))
+		Host.sleep(Random.int(120, 260))
 	end
 	return Shopmain.is_slot_shown(slot)
 end
@@ -396,12 +398,7 @@ function Shopmain.inventory_box(slot: number): Widget?
 	if not Shopmain.is_open() then
 		return nil
 	end
-	for _, k in ipairs(widget_children(INVENTORY_GROUP, INVENTORY_CHILD) or {}) do
-		if k.index == slot and not k.hidden then
-			return k
-		end
-	end
-	return nil
+	return Widgets.shown_child(INVENTORY_GROUP, INVENTORY_CHILD, slot)
 end
 
 function Shopmain.interact_inventory_slot(slot: number, option: string): boolean
@@ -417,32 +414,13 @@ function Shopmain.sell_slot(slot: number, quantity: number): boolean
 	return Shopmain.interact_inventory_slot(slot, `Sell {quantity}`)
 end
 
-local function inventory_named(): { Slot }?
-	local found = Shopmain.inventory_slots()
-	if found == nil or #found == 0 then
-		return found
-	end
-	local ids: { number } = {}
-	for i, s in ipairs(found) do
-		ids[i] = s.id
-	end
-	local names = Item.names(ids)
-	if names == nil then
-		return nil
-	end
-	for i, s in ipairs(found) do
-		s.name = names[i]
-	end
-	return found
-end
-
 function Shopmain.sell(item: Item, amount: number?): number
 	local matcher = Item.matcher(item)
 	local wanted = amount or 1
 	local sold = 0
 	while sold < wanted do
 		local target: Slot? = nil
-		for _, s in ipairs(inventory_named() or {}) do
+		for _, s in ipairs(with_names(Shopmain.inventory_slots()) or {}) do
 			if Item.matches(matcher, s.id, s.name) then
 				target = s
 				break

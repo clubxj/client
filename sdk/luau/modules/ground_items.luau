@@ -1,7 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local ground_items = Host.ground_items
-local loc_model = Host.loc_model
 local menu = Host.menu
 type GroundItem = Host.GroundItem
 type MenuEntry = Host.MenuEntry
@@ -86,7 +85,7 @@ end
 
 function GroundItems.model(item: GroundItem): NpcModel?
 	local pile = { kind = GroundItems.ITEM_PILE, scene_x = item.scene_x, scene_y = item.scene_y, id = item.id }
-	return (loc_model(pile :: any))
+	return (Host.loc_model(pile :: any))
 end
 
 function GroundItems.clickbox(item: GroundItem): Clickbox?

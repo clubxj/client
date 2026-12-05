@@ -1,7 +1,5 @@
 --!strict
 local Host = require("@volcren/host")
-local widget_children = Host.widget_children
-local widget = Host.widget
 local time = Host.time
 local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
@@ -45,7 +43,7 @@ local function key(name: string): string
 end
 
 local function rows(group: number, child: number): { Host.Widget }
-	return widget_children(group, child) or {}
+	return Host.widget_children(group, child) or {}
 end
 
 local function open_page(button: number, group: number, child: number): boolean
@@ -53,7 +51,7 @@ local function open_page(button: number, group: number, child: number): boolean
 		return false
 	end
 	if #rows(group, child) == 0 then
-		local b = widget(Journal.GROUP, button)
+		local b = Host.widget(Journal.GROUP, button)
 		if b == nil then
 			return false
 		end

@@ -4,7 +4,6 @@ local OPTION = "Bank"
 local TIMEOUT_MS = 20000
 
 local Host = require("@volcren/host")
-local sleep = Host.sleep
 local time = Host.time
 local Bankmain = require("@volcren/bankmain")
 local BankpinKeypad = require("@volcren/bankpin_keypad")
@@ -50,6 +49,6 @@ while time() - started < TIMEOUT_MS do
 		print(if entered then "the bank is open, PIN accepted" else "the bank is open, no PIN was asked for")
 		return
 	end
-	sleep(600)
+	Host.sleep(600)
 end
 print(if entered then "the PIN went in but the bank never opened" else "the bank never opened")

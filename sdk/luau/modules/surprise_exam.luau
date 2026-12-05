@@ -3,7 +3,6 @@ local Host = require("@volcren/host")
 local sleep = Host.sleep
 local time = Host.time
 local widget = Host.widget
-local widget_model = Host.widget_model
 local ChatOptions = require("@volcren/chat_options")
 local Interact = require("@volcren/interact")
 local Log = require("@volcren/log")
@@ -482,7 +481,7 @@ function SurpriseExam.item(model: number): string?
 end
 
 local function model_at(group: number, child: number): number?
-	local m = widget_model(group, child)
+	local m = Host.widget_model(group, child)
 	return if m and m.id and m.id > 0 then m.id else nil
 end
 

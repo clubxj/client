@@ -3,10 +3,7 @@ local Host = require("@volcren/host")
 local widget = Host.widget
 local widget_children = Host.widget_children
 local enum_def = Host.enum_def
-local item_params = Host.item_params
 local selected_widget = Host.selected_widget
-local menu_click = Host.menu_click
-local connection = Host.connection
 local sleep = Host.sleep
 local time = Host.time
 type Widget = Host.Widget
@@ -100,7 +97,7 @@ local function load_enum(id: number, book: string, menu: string?, into: { Spell 
 	for i, entry in ipairs(def.entries) do
 		items[i] = int(entry.value) or -1
 	end
-	local params = item_params(items)
+	local params = Host.item_params(items)
 	if params == nil then
 		return false
 	end
@@ -553,7 +550,7 @@ function Magic.close_info(spell: SpellRef?): boolean
 		return false
 	end
 	local at = Mouse.position()
-	local conn = connection()
+	local conn = Host.connection()
 	if at then
 		local x1, y1, x2, y2 = tab.x - 10, tab.y - 10, tab.x + tab.width + 10, tab.y + tab.height + 10
 		local options: { Point } = {
@@ -683,7 +680,7 @@ function Magic.was_cast(spell: SpellRef): boolean
 	if current then
 		return current.id == s.id
 	end
-	local clicked = menu_click()
+	local clicked = Host.menu_click()
 	return clicked ~= nil
 		and clicked.entry.option == "Cast"
 		and string.lower(clicked.entry.target) == string.lower(s.name)

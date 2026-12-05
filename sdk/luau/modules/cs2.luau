@@ -85,6 +85,19 @@ function Cs2.script(bytes: string): Script?
 	return if ok then result else nil
 end
 
+function Cs2.first_switch(s: Script): (number?, { [number]: number }?)
+	for i, x in ipairs(s.instructions) do
+		if x.op == Cs2.SWITCH then
+			local t = s.tables[(x.value :: number) + 1]
+			if t == nil then
+				return nil, nil
+			end
+			return i, t
+		end
+	end
+	return nil, nil
+end
+
 export type Column = { types: { number }, values: { { number | string } } }
 
 Cs2.STRING_TYPE = 36

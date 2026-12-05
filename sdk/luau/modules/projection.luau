@@ -2,7 +2,6 @@
 local Host = require("@volcren/host")
 local game_state = Host.game_state
 local connection = Host.connection
-local project = Host.project
 type FinePoint = Host.FinePoint
 local Geometry = require("@volcren/geometry")
 local Point = Geometry.Point
@@ -53,7 +52,7 @@ local function screen_points(
 	shift: { x: number, y: number, plane: number? }?,
 	view: Host.CameraView?
 ): { Point }?
-	local screen = project(points, shift, view)
+	local screen = Host.project(points, shift, view)
 	if screen == nil then
 		return nil
 	end

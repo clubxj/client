@@ -4,21 +4,12 @@ local Host = require("@volcren/host")
 local Log = require("@volcren/log")
 local Random = require("@volcren/random")
 local connection = Host.connection
-local move = Host.move
-local wind_mouse = Host.wind_mouse
 local move_async = Host.move_async
-local wind_mouse_async = Host.wind_mouse_async
-local click_async = Host.click_async
 local mouse_down_async = Host.mouse_down_async
 local mouse_up_async = Host.mouse_up_async
-local scroll_async = Host.scroll_async
 local sleep_async = Host.sleep_async
-local input_busy = Host.input_busy
-local input_wait = Host.input_wait
-local input_cancel = Host.input_cancel
 local mouse_down = Host.mouse_down
 local mouse_up = Host.mouse_up
-local scroll = Host.scroll
 local sleep = Host.sleep
 local time = Host.time
 local Point = Geometry.Point
@@ -86,7 +77,7 @@ function Mouse.travel_ms(to: Point, from: Point?): number
 end
 
 function Mouse.teleport(p: Point)
-	move(math.round(p.x), math.round(p.y))
+	Host.move(math.round(p.x), math.round(p.y))
 end
 
 function Mouse.hold(button: Button?)
@@ -162,7 +153,7 @@ local function move_to(destination: Point)
 
 	local start = Mouse.position()
 	local started = time()
-	wind_mouse(math.round(destination.x), math.round(destination.y), Mouse.wind_options())
+	Host.wind_mouse(math.round(destination.x), math.round(destination.y), Mouse.wind_options())
 	local distance = if start then Point.distance(start, destination) else 0
 	if distance >= 20 then
 		local ratio = (time() - started) / planned_ms(distance)
@@ -228,7 +219,7 @@ local function queue_move(target: Target, forced: boolean?, distribution: Distri
 	if Mouse.use_teleport then
 		move_async(x, y)
 	else
-		wind_mouse_async(x, y, Mouse.wind_options())
+		Host.wind_mouse_async(x, y, Mouse.wind_options())
 	end
 	return Point.new(x, y)
 end
@@ -247,7 +238,7 @@ function Mouse.click_async(target: Target?, button: Button?, forced: boolean?, d
 		Log.log("Mouse", "click_async: the mouse isn't over the client and there is no target.")
 		return false
 	end
-	click_async(math.round(at.x), math.round(at.y), button, Mouse.press_ms())
+	Host.click_async(math.round(at.x), math.round(at.y), button, Mouse.press_ms())
 	return true
 end
 
@@ -297,15 +288,15 @@ function Mouse.scroll_async(amount: number, down: boolean, target: Target?, forc
 	if target ~= nil then
 		queue_move(target, forced)
 	end
-	scroll_async(if down then amount else -amount)
+	Host.scroll_async(if down then amount else -amount)
 end
 
 function Mouse.busy(): boolean
-	return input_busy()
+	return Host.input_busy()
 end
 
 function Mouse.wait(): boolean
-	local err = input_wait()
+	local err = Host.input_wait()
 	if err then
 		Log.log("Mouse", `async input failed: {err}`)
 		return false
@@ -314,7 +305,7 @@ function Mouse.wait(): boolean
 end
 
 function Mouse.cancel()
-	input_cancel()
+	Host.input_cancel()
 end
 
 local function settle(at: Point)
@@ -352,7 +343,7 @@ function Mouse.scroll(amount: number, down: boolean, target: Target?, forced: bo
 	if target ~= nil then
 		Mouse.move(target, forced)
 	end
-	scroll(if down then amount else -amount)
+	Host.scroll(if down then amount else -amount)
 end
 
 return Mouse

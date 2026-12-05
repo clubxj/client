@@ -1,7 +1,6 @@
 --!strict
 local Host = require("@volcren/host")
 local item_container = Host.item_container
-local item_params = Host.item_params
 local varp = Host.varp
 local widget = Host.widget
 type ItemSlot = Host.ItemSlot
@@ -196,7 +195,7 @@ local function learn_quivers(ids: { number })
 	if #unknown == 0 then
 		return
 	end
-	local params = item_params(unknown)
+	local params = Host.item_params(unknown)
 	if params == nil then
 		return
 	end
