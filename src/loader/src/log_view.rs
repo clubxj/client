@@ -173,11 +173,6 @@ impl<'a, T, K> View<'a, T, K> {
         self.shown.shown.len()
     }
 
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        self.shown.shown.is_empty()
-    }
-
     pub fn get(&self, index: usize) -> Option<&'a T> {
         self.shown
             .shown
@@ -304,7 +299,7 @@ mod tests {
         assert_eq!(view.range(1..3).copied().collect::<Vec<_>>(), [7, 8]);
         drop(view);
         log.clear();
-        assert!(filtered.view(&log, (), |_| true).is_empty());
+        assert_eq!(filtered.view(&log, (), |_| true).len(), 0);
         log.push(11);
         assert_eq!(
             filtered

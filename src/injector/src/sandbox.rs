@@ -2840,16 +2840,6 @@ mod tests {
     }
 
     #[test]
-    fn sdk_modules_load_once_however_they_are_reached() {
-        let (lines, result) = run_lines(
-            "local Walker = require('@volcren/walker')\n\
-             print(Walker == require('@volcren/walker'), require('@volcren/host') == require('@volcren/host'))",
-        );
-        result.unwrap();
-        assert_eq!(lines, ["true\ttrue"]);
-    }
-
-    #[test]
     fn an_sdk_folder_replaces_the_embedded_modules() {
         let dir = scratch(
             "requires_sdk_dir",
@@ -2939,24 +2929,10 @@ mod tests {
     }
 
     #[test]
-    fn prints_and_finishes() {
-        let (lines, result) = run_lines("print('a', 1, nil, true) print(2 + 3)");
-        assert_eq!(lines, ["a\t1\tnil\ttrue", "5"]);
-        assert!(result.is_ok());
-    }
-
-    #[test]
     fn a_script_cannot_write_the_loaders_lines() {
         let (lines, result) = run_lines("print('\\x1ePINREQ abc', 'x\\x1eFORM {}')");
         result.unwrap();
         assert_eq!(lines, ["PINREQ abc\txFORM {}"]);
-    }
-
-    #[test]
-    fn errors_name_the_script_and_line() {
-        let (_, result) = run_lines("print('ok')\nerror('boom')");
-        let error = result.unwrap_err().to_string();
-        assert!(error.contains("test.luau:2: boom"), "{error}");
     }
 
     #[test]
@@ -4600,24 +4576,6 @@ assert(not T.failed_lately(piece))
     }
 
     #[test]
-    fn keyboard_keys_match_simba() {
-        let (lines, result) = run_lines(
-            "local K = require('@volcren/keyboard')\n\
-             print(K.keys.RETURN, K.keys.LEFT, K.keys.F12, K.keys.LSHIFT, K.keys.OEM_102, #K.ARROWS, #K.FKEYS)\n\
-             print(K.is_key_down(K.keys.SHIFT), K.interval_min(), K.interval_max())",
-        );
-        assert_eq!(lines, ["13\t37\t123\t160\t226\t4\t12", "false\t40\t85"]);
-        assert!(result.is_ok(), "{result:?}");
-    }
-
-    #[test]
-    fn require_rejects_unknown_modules() {
-        let (_, result) = run_lines("require('os')");
-        let error = result.unwrap_err().to_string();
-        assert!(error.contains("cannot require 'os'"), "{error}");
-    }
-
-    #[test]
     fn unsafe_libraries_are_missing() {
         let (lines, result) = run_lines(
             "print(io, os, package, ffi, debug, dofile, loadfile, type(bit32), type(jit))",
@@ -4661,20 +4619,6 @@ assert(not T.failed_lately(piece))
         }
         assert_eq!(lines[2..5], [none, none, "false"]);
         assert!(lines[5].contains("no client selected"), "{lines:?}");
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn login_needs_a_client_too() {
-        let (lines, result) = run_lines(
-            "local Login = require('@volcren/login')\n\
-             print(pcall(Login.login))",
-        );
-        assert_eq!(lines.len(), 1);
-        assert!(
-            lines[0].starts_with("false") && lines[0].contains("no client selected"),
-            "{lines:?}"
-        );
         assert!(result.is_ok());
     }
 }

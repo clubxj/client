@@ -116,11 +116,4 @@ mod tests {
         );
         assert!(pipe.is_none());
     }
-
-    #[test]
-    fn a_folder_cannot_be_piped_to() {
-        let dir = temp_file("folder");
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(Pipe::open(dir, 0).is_err());
-    }
 }

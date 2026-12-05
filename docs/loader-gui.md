@@ -6,211 +6,170 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 | Path | Holds |
 | --- | --- |
-| `app.rs` | `LoaderApp`: app state, events, jobs, run/session logic, `tick` (the per-frame logic), `save`/`on_exit` |
-| `app/chrome.rs` | Window, `Render`, the wake loop, header, sidebar tree and drawer, sign-in gate, update banner/screen, page dispatch, overlay dialogs |
-| `app/nav.rs` | Which page belongs to which client, client state (colour), page repair, the per-client inspector swaps |
-| `app/<page>.rs` | One module per page (`clients` the client page, `antiban_page`, `store_page`, `sessions` the run history, `run_page`, `editor` + `editor/code.rs`, `development`, `terminal_page`, `accounts_page`, `feedback_page`, `settings_page`, `queue_page`, `output`, `dialogs`), each with its widget state in one `Ui` field on `LoaderApp`; `shared.rs` holds what several pages use |
-| `app/snapshots.rs` | Offscreen page snapshots (test only), see below |
-| `ui/` | `theme.rs` palette, sizes, fonts, gpui-component theme; `widgets.rs` and `fields.rs` shared widgets |
-| `storage.rs`, `wake.rs` | `app.ron` key/value store; `Wake`, the handle background threads use to wake the window |
-| `script.rs` | Script process: spawn, stdio pumping, pause/stop, `ScriptEvent`; `Process` (session thread's handle); `Host` (answers PIN, lamp, HTTP off the UI) |
-| `session.rs` | Store run start (cache, in-memory download, decrypt), `Beat` heartbeat state machine, `keep`, quotes/restart |
-| `store.rs` | Scripts page, prices, community tags, `Confirmed` |
-| `api/` | `config.rs` endpoints, `auth.rs` PKCE + keyring, `client.rs` `Api` (blocking, 401 refresh-and-retry), `models.rs` (credits formatting, `API_VERSION`) |
-| `account.rs` | `Auth` state, sign-in round trip |
-| `accounts.rs` | Accounts page and sealed `accounts.bin` |
-| `feedback.rs` | Feedback page, diagnostics, name scrubbing, sealed run records |
-| `layouts.rs` | Equipment/inventory/prayer layouts, rules, picker |
-| `breaks.rs`, `xp.rs`, `counters.rs` | Break/sleep editors, run trackers |
-| `hider.rs` | Entity hider categories and the Entity hider tab's poll state |
-| `notifications.rs` | Webhook notifications (`settings/network/webhooks/`): settings, filters, the Discord body and the sender thread |
-| `proxies.rs` | Saved proxies (`settings/network/proxies/`, sealed `proxies.bin`) and each client's chosen proxy |
-| `form.rs` | Form spec rendering |
-| `queue.rs`, `app/queue_page.rs` | Queue model and pure rules (when an entry ends, what follows an exit, break carry-over); Queue page, start checks and the per-client runner |
-| `http.rs`, `whitelist.rs` | Script HTTP requests, whitelist |
-| `transports.rs` | Transport data versions |
-| `sdk.rs` | The SDK built into the loader, unpacked for docs, checks and the workspace `.luaurc`, see [sdk.md](sdk.md) |
-| `injectors.rs` | Pinned injectors: downloads and verifies the release a store revision runs on |
-| `update.rs`, `update/` | Signed manifest, `archive.rs` (Linux), `msi.rs` + `msi_command.rs` (Windows) |
-| `vars.rs`, `script_log.rs`, `script_names.rs`, `inventory.rs`, `widgets.rs`, `packets.rs`, `packet_defs.rs` | Development inspectors |
-| `icons.rs` | Icon store |
-| `terminal.rs` | Terminal page (`portable-pty` + `alacritty_terminal`), started in the agent workspace |
-| `mcp.rs`, `mcp/`, `workspace.rs` | `loader mcp` server and the agent workspace, see [mcp.md](mcp.md) |
-| `agent_runs.rs` | Run records `loader mcp` writes and the window reads, see Agent runs |
-| `log_view.rs`, `pipe.rs` | Output tab buffer; append-to-file pipe |
-| `highlight.rs`, `fold.rs` | Luau highlighting, folding |
-| `backend/` | `mod.rs` `Settings` + platform-neutral facade; `native.rs` (Windows, calls `injector` lib); `wine.rs` (Linux helper) |
-| `paths.rs` | `ProjectDirs` `com.volcren.Volcren`, user agent |
+| `app.rs` | `LoaderApp`: state, events, jobs, run/session logic, `tick`, `save`/`on_exit` |
+| `app/chrome.rs`, `app/nav.rs` | Window, wake loop, sidebar tree, page dispatch, overlay dialogs; which page belongs to which client, page repair |
+| `app/*.rs` | One module per page; `shared.rs` holds what several use; `snapshots.rs` renders pages offscreen (test only) |
+| `ui/` | Theme and shared widgets |
+| `storage.rs`, `wake.rs` | `app.ron` store; `Wake`, which background threads use to wake the window |
+| `script.rs` | Script process, stdio, pause/stop; `Host` answers PIN, lamp and HTTP off the UI |
+| `session.rs`, `store.rs`, `injectors.rs` | Store run start and the heartbeat thread; the `Store` model; pinned injectors |
+| `api/` | Endpoints, PKCE + keyring, the blocking `Api`, `API_VERSION` |
+| `queue.rs` | Queue model and its pure rules; the page and runner are `app/queue_page.rs` |
+| `update.rs`, `update/` | Signed manifest, Linux archive, Windows MSI |
+| `backend/` | `Settings` and the platform facade: `native.rs` (Windows, the `injector` lib), `wine.rs` (Linux helper) |
+| `mcp.rs`, `mcp/`, `workspace.rs`, `agent_runs.rs` | `loader mcp` ([mcp.md](mcp.md)) and the run records the window reads |
+| `log_view.rs`, `vars.rs`, `script_log.rs`, `inventory.rs`, `widgets.rs`, `packets.rs` | Development inspectors |
 | `fake_api.rs`, `flow_tests.rs` | Test API and flow tests |
 
 ## Threads and frame independence
 
 - The window draws no frames while minimised or on a hidden workspace, so nothing billing-critical runs in `tick`.
-- `LoaderApp::tick` (events, script events, queues, xp, inspector polls, the 30 s autosave) runs at the start of every render, as egui's frame did, so a click that changes what a poll watches acts on the next frame. Threads call `Wake::wake` (render now) or `wake_after` (render by then); the wake loop in `chrome.rs` keeps only the earliest deadline, and every tick asks again for what it still needs.
-- Each store run has its own thread (`session::keep`): heartbeat every `heartbeat_seconds` (clamped 10 to 120), stats from `report_stats`, stop on server-ended session, stop after `GIVE_UP_AFTER` (4 min) without a successful beat, before the server's 5 min timeout. Ends the session when the script exits.
-- PIN, lamp and `http_request` are answered on the script's output thread (`script::Host`), since a script blocks until answered. Nothing a script asks for waits for the window: settings are fixed before it starts.
+- `LoaderApp::tick` (events, script events, queues, xp, inspector polls, the 30 s autosave) runs at the start of every render, so a click that changes what a poll watches acts on the next frame. Threads call `Wake::wake` or `wake_after`; the wake loop keeps only the earliest deadline, and every tick asks again for what it still needs.
+- Each store run has its own thread (`session::keep`): heartbeat every `heartbeat_seconds` (clamped 10 to 120), stats from `report_stats`, stop when the server ends the session or after `GIVE_UP_AFTER` (4 min) without a successful beat, before the server's 5 min timeout.
+- PIN, lamp and `http_request` are answered on the script's output thread, since a script blocks until answered. Nothing a script asks for waits for the window.
 - All `Api` calls block and run on `api_job` threads.
 - Pausing a store script does not pause billing.
-- Sign-out (button or server-revoked) runs `App::stop_all` first: stops scripts and ends sessions, with a 3 s limit; the server's sweep covers the rest. Same on exit.
+- Sign-out (button or server-revoked) and exit run `LoaderApp::stop_all` first: stop scripts and end sessions within 3 s; the server's sweep covers the rest.
 
 ## Sign-in and storage
 
 - Discord via Supabase, PKCE; listener on `127.0.0.1:5217`, redirect URL `http://localhost:5217/`. Login times out after 5 min.
-- Keyring service `volcren-loader`: `refresh-token` (sign-in, shared with `loader mcp`, see [mcp.md](mcp.md)), `accounts-key` (32-byte AES-256-GCM key for `accounts.bin`, `proxies.bin` and run records). Never in `app.ron`.
-- `app.ron` (`storage.rs`) is the file eframe wrote, kept so installs keep their data: in the data dir of app id `Loader` (`~/.local/share/loader`, `%APPDATA%\Loader\data`), a RON map of RON-encoded values. Keys: `app` (`Settings`), `script`, `last_script`, `forms`, `queues`, `layouts`, `cursor`, `ui_font`, `community_confirmed`, `http_whitelist`, `notifications`. Keys it doesn't know (eframe's `egui`, `window`) are kept. Written every 30 s and on exit, through a temporary file and a rename.
-- `accounts.bin` (data dir) is `nonce || ciphertext || tag`. If it can't be opened (no keyring, wrong key) the page refuses to save so it isn't overwritten. Only `hash_name` of the account name is kept, normalised like the client (lowercase, spaces/hyphens to `_`).
+- Keyring service `volcren-loader`: `refresh-token` (shared with `loader mcp`) and `accounts-key` (AES-256-GCM key for `accounts.bin`, `proxies.bin` and run records). Never in `app.ron`.
+- `app.ron` keeps the folder (app id `Loader`) and RON map format eframe used and keeps keys it doesn't know, so existing installs keep their data. Written every 30 s and on exit, through a temporary file and a rename.
+- `accounts.bin` is `nonce || ciphertext || tag`. If it can't be opened (no keyring, wrong key) the page refuses to save so it isn't overwritten. Only `hash_name` of the account name is kept, normalised like the client.
 - `layouts`: if unreadable (written by a newer loader) it is copied to `layouts-unreadable-<unix>.ron` and never saved over. Two open loaders still overwrite each other's storage.
-- Endpoints compiled from `src/loader/config.json`; `API_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SITE_URL`, `PRICES_URL` env vars override at run time. No `.env`.
+- Endpoints compiled from `src/loader/config.json`; `API_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SITE_URL`, `PRICES_URL` override at run time.
 
 ## Store runs and billing
 
-- `API_VERSION` = 3; the server tells an older loader to update.
-- Credits: API counts microcredits (1,000,000 per CREDIT); `price` is microcredits per hour.
-- Run asks `GET /launcher/scripts/:id/quote` first: only the server knows author/grantee/tester pricing (0) and the account's open sessions. The quote carries the current balance, so website top-ups count. A quoted fee means another session is open; the loader confirms before starting.
-- The listing's `can_access` decides whether Run is enabled. `StoreScript::blocked`/`short_of_funds` only word the refusal, using the server's rounding `ceil(min_balance_minutes * price / 60)` without the fee. The server's `min_balance_minutes` decides.
-- Restart (`App::restart_run`) ends the old session again (idempotent), re-reads the listing (community list only for tester+), the quote and, unless its live revision is cached, the manifest; `session::asks_first` prompts when the quoted price changed or a fee applies. The old run closes only once the new one starts.
-- A run keeps its settings form after it ends, and Restart (store or editor) starts with what that form shows. If the manifest's settings spec differs from the form's, Restart opens a configuring run instead, so a script never gets values made for another spec.
-- Store files are AES-256-GCM encrypted (`session::decrypt_file`; `key: null` means plain, pre-encryption revisions), downloaded on every start, never written to disk, sent to the injector over stdin (`MODULES`). The revision cache folder is empty and only anchors relative `require`.
-- Community scripts: the warning's acceptance is stored per script and revision (`Confirmed`, max 500). `session::prepare` refuses and ends a session whose started revision isn't the confirmed one, so a revision published after the warning never runs unseen.
-- One script per client, enforced across processes by a lock file (see [mcp.md](mcp.md)). A store start in progress (quoting, dialog, downloading) holds its client.
-- Store scripts run on the SDK built into the injector; the loader passes no `--sdk` for them, so the settings' SDK folder never reaches a paid run.
-- **Pinned injectors.** Each live revision names the client release it runs on (`injector` in the quote and the started session, see `database/CLAUDE.md`). The quote resolves it before anything is billed (`injectors::pinned`): this loader's own release is the bundled `injector.exe`; any other is downloaded once to `<cache>/injectors/<version>/injector.exe` and used only if its signature is by an update key and its trusted comment is exactly that version, so one release's file can't stand in for another's. A quote without an injector (`start_block`, `session::UNSUPPORTED`) is refused. The queue's check resolves every entry's injector the same way.
-- **Agent swaps.** An injector only speaks to its own agent, so `session::prepare` loads the pinned injector's agent before the session starts when the client has another (`swap_agent`), and again if the started session names a different release than the quote. The run then uses that `injector.exe` (`Settings::with_helper`). While an older agent is loaded, the loader's own reads of the client (XP tracker, bug-report snapshot, layouts, development tools) fail with the protocol mismatch; that is accepted. When a pinned run ends outside a queue, or a queue ends, the loader loads the current agent back (`load_current_agent_back`). A queue's logout runs on the last entry's injector, since its agent is still loaded.
+- The API counts microcredits (1,000,000 per credit); `price` is microcredits per hour. The server tells a loader below its `API_VERSION` to update.
+- A run asks `GET /launcher/scripts/:id/quote` first: only the server knows author/grantee/tester pricing and the account's open sessions. The quote carries the current balance. A quoted fee means another session is open; the loader confirms before starting.
+- The listing's `can_access` decides whether Run is enabled; the server's `min_balance_minutes` decides; the loader only words the refusal.
+- Restart ends the old session again (idempotent), re-reads the listing, the quote and, unless cached, the manifest, and prompts when the price changed or a fee applies. The old run closes only once the new one starts. It reuses the form's values, unless the manifest's settings spec changed, when it opens a configuring run instead, so a script never gets values made for another spec.
+- Store files are AES-256-GCM encrypted, downloaded on every start, never written to disk and sent to the injector over stdin (`MODULES`). The revision cache folder is empty and only anchors relative `require`.
+- Community scripts: the warning's acceptance is stored per script and revision (`Confirmed`). `session::prepare` refuses a session whose started revision isn't the confirmed one, so a revision published after the warning never runs unseen.
+- One script per client, enforced across processes by a lock file ([mcp.md](mcp.md)). A store start in progress holds its client.
+- Store scripts run on the injector's built-in SDK; the settings' SDK folder never reaches a paid run.
+- **Pinned injectors.** Each live revision names the client release it runs on (`database/CLAUDE.md`). The quote resolves it before anything is billed (`injectors::pinned`): this loader's own release is the bundled `injector.exe`; any other is downloaded once to `<cache>/injectors/<version>/` and used only if its signature is by an update key and its trusted comment is exactly that version, so one release's file can't stand in for another's. A quote without an injector is refused.
+- **Agent swaps.** An injector only speaks to its own agent, so `session::prepare` loads the pinned injector's agent first when the client has another, and again if the started session names a different release than the quote. While an older agent is loaded, the loader's own reads of the client fail with the protocol mismatch; that is accepted. When a pinned run ends outside a queue, or a queue ends, the loader loads its own agent back. A queue's logout runs on the last entry's injector.
 
 ## Update flow
 
-- Fetches `latest.signed.json` from the public `client` bucket and verifies the signature before parsing. Prompts when its `build` (commit Unix time, `VOLCREN_BUILD` from `build.rs`) is newer; build 0 never prompts.
-- Installs by itself (`update::installs_by_itself`) unless a run is active/starting/in a dialog, or the loader was restarted with `--update-failed`, so a failure can't loop. Checks once per start.
-- Never installs while another loader runs: each holds a share of `loader.lock` in the data dir (`update::Instance`).
-- Under a cargo `target/` dir it never installs (`Kind::Dev`); the header's version hover names the newer version.
-- Linux: unpack into `<install>/.update/`, rename each file in `FILES` (`update/archive.rs`) in with hard links for rollback, start the new loader after this one closes (so `save()`/`on_exit` run). Unwritable install dir falls back to browser download.
-- Windows: MSI to `<data>/update/`, sha256 checked; loader copies itself there and runs the copy with `--finish-update`, which waits, runs `msiexec /passive` with the install's own mode and folder (read from Windows Installer; upgrades don't cross modes), and restarts the installed loader unelevated, with `--update-failed <msg>` on failure (declined UAC counts). Non-MSI installs get browser download.
-- `Settings::fill_missing` makes every loader use the `injector.exe` it detects over the saved path, so a saved path can't pair versions; a saved path is used only when nothing is detected. An install finds it next to the executable. A build under `target/` takes the newest of `target/x86_64-pc-windows-gnu/{its profile,fast,release,debug}`, so a `cargo fast-win` build is picked up on the next start.
-- Versions: `YYYY.MM.DD-<7 char commit>`, or `dev` outside git.
+- Fetches `latest.signed.json` and verifies the signature before parsing. Prompts when its `build` is newer; build 0 never prompts.
+- Installs by itself unless a run is active, starting or in a dialog, or the loader was restarted with `--update-failed`, so a failure can't loop. Checks once per start.
+- Never installs while another loader runs: each holds a share of `loader.lock`. Under a cargo `target/` dir it never installs.
+- Linux: unpack into `<install>/.update/`, rename each file in `FILES` in with hard links for rollback, start the new loader after this one closes. Unwritable install dir falls back to browser download.
+- Windows: MSI to `<data>/update/`, sha256 checked; the loader runs a copy of itself with `--finish-update`, which waits, runs `msiexec /passive` with the install's own mode and folder, and restarts the installed loader unelevated, with `--update-failed <msg>` on failure (declined UAC counts). Non-MSI installs get browser download.
+- Every loader uses the `injector.exe` it detects over the saved path, so a saved path can't pair versions. A build under `target/` takes the newest of `target/x86_64-pc-windows-gnu/{its profile,fast,release,debug}`, so a `cargo fast-win` build is picked up on the next start.
 
 ## Navigation
 
-- The sidebar is a tree rebuilt every frame from state; narrow windows show the same tree in a slide-out drawer. Clients are scanned at start, after a load or unload, and every 5 s (`RESCAN_EVERY`); the topbar lists every detected client, plus any closed client that still has runs, or else a "No client" tab. With no client everything is dimmed as for an unsupported one, and `client/` explains that only the native C++ client is supported. A scan never sets `busy`, which only disables the client and state-reading buttons while such a job runs; a scan error is logged only when it is new.
-- Top-level rows sort alphabetically. Only `accounts/`, `development/`, `network/`, `running/` and `settings/` fold: they show their children only when the current page is in them. Only the deepest row matching the page is highlighted.
-- `Page` names where the user is. Client pages carry the pid; a run page uses `active_run` and carries its tool tab; a development page also carries its tab, so the tree highlights the open one. The development section is the editor, the terminal and the picked client's entity hider, inspectors and tools pages: `development_items` lists them once, in alphabetical order, for both the tree and the section's tab strip.
-- The topbar picks a client: `focus_client`, which follows the page's client, else the first listed client. Picking a tab opens that client's page, which `client/` also opens. `queue/`, `running/`, a script page's Run and the editor's Run all act on that client, and a run started from them shows under `running/`, which lists the run's tool tabs. `history/` lists the ended runs of every client, newest first, and an ended run shows only its overview; a client's page links its live run. While the picked client has no loaded 64-bit agent the whole development section, `queue/`, `running/`, `scripts/` and its scripts are dimmed, and a dimmed row opens the client page instead. Run feedback lives on `feedback/`, which lists sessions once the server has them.
-- Signing in waits only for `GET /launcher/me`, so the window never waits on the script list. `scripts/` then fills in pages of `SCRIPT_PAGE` (20), which the server sends newest first and the loader sorts by title as they arrive, with a `Loading…` row until the last page; searches filter what has arrived so far. A new fetch bumps `Store::fetch`, and pages from an older one are dropped. Restart and the queue check still read the whole list in one request, since they look one script up.
-- `repair_page` moves the user to the client page (or `scripts/`) when the page they are on stops being offered.
-- Client colour: dimmed without a loaded agent, green while a script or queue runs, red when its latest ended run failed.
-- The output panel shows the run of the page's client (the open run, else its live run, else its latest) next to the Loader log; outside a client it shows the Loader log.
-- There is one editor, saved to `app.ron`. Each client has its own inspectors: the one on screen lives in `LoaderApp::dev` and the others are parked by pid (`show_dev`), so page code works on one set. Inspectors poll only for the client whose development page was opened last, so a capture keeps going while other pages are open; parked ones pause and their tiles worker stops.
-- The accounts page reads the account name from the client opened last.
-- `antiban/` turns antiban tasks off for every script (`antiban::Config::tasks_off`, saved with the breaks). A change is pushed at once to every running run, on top of the config that run was last sent, so break edits not yet sent with Update stay unsent. A task id the injector doesn't know is kept, not refused, so a newer loader's list never drops the whole config; a revision pinned to an older release ignores the list.
-- `accounts/` lists each saved account as a child page with House and Transportation tabs, which save as soon as they change. Transport types are per account only: an account that isn't saved gets every type.
+- A scan never sets `busy`, which only disables the client and state-reading buttons while such a job runs.
+- Signing in waits only for `GET /launcher/me`, never the script list. `scripts/` fills in pages of `SCRIPT_PAGE` as they arrive; a new fetch bumps `Store::fetch` and pages from an older one are dropped. Restart and the queue check read the whole list in one request.
+- Each client has its own inspectors: the one on screen lives in `LoaderApp::dev` and the others are parked by pid, so page code works on one set. Inspectors poll only for the client whose development page was opened last, so a capture keeps going while other pages are open.
+- `antiban/` changes are pushed at once to every running run, on top of the config that run was last sent, so break edits not yet sent with Update stay unsent. A task id the injector doesn't know is kept, not refused, so a newer loader's list never drops the whole config.
+- Transport types are per saved account; an account that isn't saved gets every type.
 
 ## Agent runs
 
-- `loader mcp` appends each run to `<data>/agent-runs/<unix>-<process>-<run>.jsonl` (`agent_runs::Entry`: start, output lines, end). The window polls the folder every second and shows each record as a run under its client with `Run::agent` set: its log, state and trackers work as for its own runs, but the window can't pause, stop or restart it, since only the agent's process owns the script.
-- A record without an end is live while its client's lock is held (`script::client_held`, a shared-lock probe); when the lock is free, the run is marked ended. A record whose client isn't detected yet is read again on the next poll.
+- `loader mcp` appends each run to `<data>/agent-runs/<unix>-<process>-<run>.jsonl`. The window polls the folder every second and shows each record as a run of its client; its log, state and trackers work, but the window can't pause, stop or restart it, since only the agent's process owns the script.
+- A record without an end is live while its client's lock is held (`script::client_held`); when the lock is free, the run is marked ended.
 - On start the window skips records that ended before it opened. Records are deleted after 24 h without writes.
-- A record whose start has `history: false` (`run_luau`'s `history`) is shown only while live: the window drops the run once it ends, so an agent's many short snippets don't fill the history. The record file stays, since `run_output` points to it.
+- A record started with `history: false` is shown only while live, so an agent's many short snippets don't fill the history. The file stays, since `run_output` points to it.
 
 ## UI mechanisms
 
-- GPUI keeps no hidden widget state for us: text inputs are entities, scroll positions handles, open sections flags. Each page keeps them in its `Ui` struct, created on first render; the model the logic reads (`Settings`, forms, the inspectors) stays the source of truth, and inputs are pushed from it when they aren't focused.
-- Overlay dialogs (start prompt, community warning, reload prompt, queue prompt, accounts and whitelist dialogs) are absolutely positioned elements over a backdrop, not windows.
-- Key events only travel the path to the focused element and the window root usually has focus, so page shortcuts (accounts Escape) use `cx.observe_keystrokes` gated on the tab, no modifiers and `window.has_focused_input`, which replaces egui's `wants_keyboard_input`. The Editor takes focus when nothing inside a page has it, so Ctrl+F/Ctrl+R/Escape reach it.
-- `widgets::text_width` measures with the current UI font (`theme::current_ui_family`), not `window.text_style()`, which is GPUI's default outside layout. `widgets::icon_button_width` sizes a group from all its possible labels so buttons never resize.
-- Icons are Nerd Font glyphs and must be drawn in `theme::MONO`, through `widgets::icon` or a mono parent. Font fallback can't reach them on Windows: GPUI's DirectWrite builds the fallback chain from installed fonts only, so a glyph in Noto Sans shows as a box there, while Linux finds the bundled font.
-- Output panel (`app/output.rs`): the log view is a `uniform_list` of wrapped rows, so only visible rows are drawn. Each entry is wrapped once; an append wraps only the new entries (`Log::appended` tells an append from a rebuild because a rebuild or clear raises `revision` by more than the entries added). A tab switch, filter change, trim or clear re-wraps the whole tab and drops the selection; a new width only re-wraps it.
-- Output tabs are capped (`backend::LOG_LINES`, 2000 to 10 000), trimmed a quarter at a time. A trim, filter or timestamps change rebuilds the tab's text and re-wraps it, and Copy all and Save copy the whole text as shown.
-- The tag filter and the Timestamps toggle read the SDK `Log` prefix `[hh:mm:ss:mmm][tag]:` (`stamp_len`, `line_tag`), and the website's report page parses the same prefix from the attached log: a change to that format updates `client/sdk/luau/modules/log.luau`, the loader and `webapp/src/lib/log.ts` together. Pipe and reports always keep the timestamps.
-- GPUI has no selectable text, so the log view selects by itself: a selection is two (entry, byte) spots, rows hit-test by shaping the one row under the pointer, Ctrl+C copies it. Dragging past the edge keeps scrolling (`LogView::step_past_edge`); speed is relative to room to the window edge since the output sits at the bottom.
-- Dropdowns (`widgets::combo`, `fields::select`) are scrollable only past `MENU_SCROLLS_PAST` items. gpui-component scrolls a scrollable menu to its checked item when it opens, and that leaves a menu which already fits scrolled a few pixels, with a scrollbar.
-- The Editor's text element (`app/editor/code.rs`) is the loader's own, not gpui-component's `Editor`: that one keeps its folds private (no way to fold from the app or a snapshot) and its gutter can't select a line. Folds live in `LoaderApp::fold` (`fold.rs`): the element draws the rows it is given and reports cursor moves and fold clicks back, so a fold opens when the cursor enters it. Tabs draw four columns wide, the width `Folds::longest_line` counts.
-- The terminal paints its grid in one canvas, one shaped line per row with every glyph forced to the cell width; text arrives through an input handler so IME and dead keys work.
-- Offscreen snapshots: `SNAPSHOT_DIR=<dir> [SNAPSHOT_ONLY=<prefix,…>] [SNAPSHOT_SIZE=900x640] cargo test -p loader app::snapshots::pages -- --ignored` renders each page state listed in the pages' `snapshots()` to a PNG (2x scale) with GPUI's headless WGPU renderer, without a window, a client or the API. Use it to check a page's look; Windows has no headless renderer.
+- GPUI keeps no hidden widget state: text inputs are entities, scroll positions handles. Pages keep them in `Ui` structs; the model the logic reads stays the source of truth, and inputs are pushed from it when they aren't focused.
+- Overlay dialogs are absolutely positioned elements over a backdrop, not windows.
+- Key events only travel the path to the focused element and the window root usually has focus, so page shortcuts use `cx.observe_keystrokes` gated on the page being active. The Editor takes focus when nothing inside a page has it, so its shortcuts reach it.
+- `widgets::text_width` measures with the current UI font, not `window.text_style()`, which is GPUI's default outside layout.
+- Icons are Nerd Font glyphs and must be drawn in `theme::MONO`: GPUI's DirectWrite builds the fallback chain from installed fonts only, so on Windows a glyph in another font shows as a box.
+- The output panel is a `uniform_list` of wrapped rows; an append wraps only the new entries (`Log::appended` tells an append from a rebuild because a rebuild raises `revision` by more than the entries added). Tabs are capped by `backend::LOG_LINES` and trimmed a quarter at a time.
+- The tag filter and Timestamps toggle read the SDK `Log` prefix `[hh:mm:ss:mmm][tag]:`, which the website's report page also parses: a change to it updates `sdk/luau/modules/log.luau`, the loader and `webapp/src/lib/log.ts` together. Pipe and reports always keep the timestamps.
+- GPUI has no selectable text, so the log view selects by itself: a selection is two (entry, byte) spots, and rows hit-test by shaping only the row under the pointer.
+- gpui-component scrolls a scrollable menu to its checked item when it opens, which leaves a menu that already fits scrolled with a scrollbar, so dropdowns scroll only past `MENU_SCROLLS_PAST` items.
+- The Editor's text element (`app/editor/code.rs`) is the loader's own, because gpui-component's `Editor` keeps its folds private and its gutter can't select a line. It draws the rows it is given and reports cursor moves and fold clicks back, so a fold opens when the cursor enters it.
+- The terminal paints its grid in one canvas, every glyph forced to the cell width; text arrives through an input handler so IME and dead keys work.
+- Offscreen snapshots: `SNAPSHOT_DIR=<dir> [SNAPSHOT_ONLY=<prefix,…>] [SNAPSHOT_SIZE=900x640] cargo test -p loader app::snapshots::pages -- --ignored` renders each page state in the pages' `snapshots()` to a PNG with GPUI's headless renderer, with no window, client or API. Windows has no headless renderer.
 
-## Scripts, settings and stdin contract
+## Scripts and settings
 
-- Each script runs as `injector run --script <path> <pid>`, so a crash can't take the app down. On Windows it starts with `backend::no_window` (`CREATE_NO_WINDOW`): the loader is a GUI program outside debug builds, so a console child would otherwise open a terminal per run. Use it for any console program the loader starts.
-- Lines written to the script's stdin before start: antiban config (`injector::antiban::line`), `ACCOUNTS` (every saved account's transport toggles and house pieces, keyed by name hash; `Accounts::settings_line`), Script debugging (`DEBUG`), `prices_url` (`injector::prices::line`), `SETTINGS` (the form's values, `script::Launch`) and, for a queue entry, `RESUME` (the previous entry's break plan). Live: `UPDATE` (settings changed while running, read by `Host.form_update()`), antiban push, `ACCOUNTS` push (whenever the saved accounts change: `Accounts::version`), Script debugging push, skip-next, `FINISH` (queue only), `PAUSE` (only to a run that printed `PAUSABLE`).
-- Settings come from the script's `manifest.json` (`injector::manifest`): the store's live revision through `GET /launcher/scripts/:id/manifest`, cached in memory by script and revision, or the file beside an editor script. A script with settings opens a **configuring** run (`Run::is_configuring`: no process, no session) whose Start quotes, starts the session and launches it, so nothing is billed while the form is open. Without settings it starts at once. Values are remembered per script title; layouts resolve to their contents when Start is pressed.
-- Script requests on stdout: `LAMPREQ`, PIN, `HTTPREQ`. The layout JSON a script gets is documented in `sdk/luau/modules/host.luau`.
-- Settings persisted: `helper`, `lib_dir`, `antiban`, `include_system_info`, `log_lines`, `log_timestamps`. `helper` is replaced by the detected file on start (see Update flow).
-- Cursor preference is passed to `injector load`; the injector leaves it in an `AGENT_CURSOR_<pid>` mapping the agent reads.
-- The agent exists only inside `injector.exe`, so every load runs `injector.exe load`, on Windows too, and the outdated check compares clients against `injector.exe agent-version` (cached per file size and mtime on Windows). Under Wine the long-lived `serve` processes are restarted when `injector.exe` changes on disk; otherwise a rebuilt injector would keep loading the old agent from the process still running.
+- Each script runs as its own `injector run` process, so a crash can't take the app down. On Windows any console program the loader starts must use `backend::no_window`, or each opens a terminal.
+- The lines the loader writes before and after the script are the injector's `run` protocol ([injector-and-sandbox.md](injector-and-sandbox.md)). `ACCOUNTS` is pushed again whenever the saved accounts change; `PAUSE` goes only to a run that printed `PAUSABLE`.
+- Settings come from the script's `manifest.json`: the store's live revision through `GET /launcher/scripts/:id/manifest`, cached by script and revision, or the file beside an editor script. A script with settings opens a **configuring** run (no process, no session) whose Start quotes, starts the session and launches it, so nothing is billed while the form is open. Values are remembered per script title; layouts resolve to their contents when Start is pressed.
+- The cursor preference is passed to `injector load`, which leaves it in an `AGENT_CURSOR_<pid>` mapping the agent reads.
+- Every load runs `injector.exe load`, on Windows too, and the outdated check compares clients against `injector.exe agent-version`. Under Wine the long-lived `serve` processes are restarted when `injector.exe` changes on disk, or a rebuilt injector would keep loading the old agent.
 
 ## HTTP whitelist
 
-- At most 32 requests in flight across all scripts (`MAX_HTTP_IN_FLIGHT`); beyond that the answer is an error.
+- At most `MAX_HTTP_IN_FLIGHT` requests across all scripts; beyond that the answer is an error.
 - Built-in hosts: those of `api_url`, `supabase_url`, `site_url`, `prices_url`. User entries live in `app.ron`, out of scripts' reach. `*.example.com` matches subdomains only.
-- Redirects followed by hand (max 5), each host checked; `Authorization`/`Cookie`/`Proxy-Authorization` dropped on a host change or https-to-http.
-- The whitelist is copied per request, so changes apply from the next one.
+- Redirects are followed by hand (max 5), each host checked; `Authorization`/`Cookie`/`Proxy-Authorization` are dropped on a host change or https-to-http.
 
 ## Feedback
 
-- `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one score per script per account), `POST .../:id/report` (a bug report or feature request about the run's script, the SDK or the client; one of each kind per session), `POST /launcher/reports` (the client card at the top of the page, for problems with no run such as a failed injection).
-- Only bug reports carry attachments: a run's log, game state and the settings it last sent the script (`form_sent`, kept in the run record; left out over 12 KiB), or for the client card the loader's log. Feature requests send the description and versions alone. Testers move misfiled reports between targets on the website.
-- A report's game state (`feedback::snapshot`) has no account names and no skill XP, only levels, so it can't identify the account through hiscores.
-- Account names are scrubbed (`feedback::scrub`) from logs and from every text in the settings: every name seen during the run (`App::run_names`) in any case and separator becomes `[account]`. The loader's log is scrubbed of every run's names and every saved account's.
-- On store run end (`App::keep_run_record`, before ending the session) a record is sealed to `<data>/runs/<session id>.bin` under the accounts key, so a report on an ended session can include its log. Pruned after `KEEP` (24 h, the server's window).
+- `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one per script per account), `POST .../:id/report` (bug report or feature request about the script, the SDK or the client; one of each per session), `POST /launcher/reports` (problems with no run).
+- Only bug reports carry attachments: the run's log, game state and the settings it last sent (left out over 12 KiB), or for the client card the loader's log.
+- A report's game state has no account names and no skill XP, only levels, so it can't identify the account through hiscores.
+- Account names are scrubbed (`feedback::scrub`): every name seen during the run, in any case and separator, becomes `[account]`. The loader's log is scrubbed of every run's names and every saved account's.
+- On store run end, before ending the session, a record is sealed to `<data>/runs/<session id>.bin` under the accounts key, so a report on an ended session can include its log. Pruned after 24 h, the server's window.
 
 ## Account house
 
-- The House tab keeps only what can't be read from outside the house (`injector::house::PIECES`, the same kinds and name parts as the SDK's `House.SAVED` and `House.FURNITURE`). Scripts read the Nexus, a fancy or ornate box and the town from varbits themselves.
-- "Read from client" runs `injector house <pid>`, and only after the client's logged-in account matches the entry's hash. It replaces the saved pieces only when the player is inside a house (in an instance with the exit portal); otherwise it warns. It can't tell whose house it is.
+- The House tab keeps only what can't be read from outside the house (`injector::house::PIECES`). Scripts read the Nexus, boxes and town from varbits themselves.
+- "Read from client" runs `injector house <pid>` only after the client's account matches the entry's hash, and replaces the saved pieces only when the player is inside a house. It can't tell whose house it is.
 - A run's own survey wins for that run and is never written back.
 
 ## Transports
 
-- Upstream commit checked daily; last 3 versions under `<data>/transports/` with `versions.json`. A version is used only when fully downloaded and parsed; a running script keeps its data. Roll back ends at the bundled copy; the daily check won't re-take a rolled-back commit.
-- Upstream rows we know are wrong are fixed by `CORRECTIONS` in `transports.rs`, applied to every copy, bundled or downloaded, so the bundled files stay as upstream had them. A correction can move a row's destination, add varbit tests, and add a copy of the row under another name with its own tests: upstream's plain "Varrock tablet" assumes the tablet lands in Varrock, so it gets `4585=0`, and a "Varrock tablet: Varrock" copy with `4585=1` right-clicks Varrock when the account's default is the Grand Exchange. A file upstream can't be trusted with at all goes in `BUNDLED_ONLY`.
-- Upstream has no rows for NPCs that guard an open way in, so `GUARDS` adds a gated one-tile `Talk-to <npc> <id>` row for each step in past one, asking for what the guard asks for (Haris: Dragon Slayer I). The injector treats them as gates, not links ([sdk transports.md](../sdk/luau/docs/transports.md), "Guards").
-- Upstream has no light-source rules, so `DARK_ENTRANCES` adds `LIGHT_SOURCE=1` (any lit source) to the rows into dark areas, or `SAFE_LIGHT=1` (no naked flame) for the Lumbridge Swamp Caves, where swamp gas explodes candles, torches and oil lamps. Both groups are added to the item variations; their `offhands` are the sources that only light when worn. Covered: the Lumbridge Swamp Caves, Skavid caves, Shayzien Crypts, the genie's cavern west of Nardah, Mos Le'Harmless Cave and the Dorgesh-Kaan mine. Not covered, for want of known rows: the Abandoned Mine, Sophanem Dungeon, Temple of Ikov, Kruk's Dungeon, the Mole Hole (left out anyway) and the fairy ring AJQ into the Dorgesh-Kaan South Dungeon, whose ends don't check their row's items.
+- Upstream commit checked daily; the last 3 versions are kept under `<data>/transports/`. A version is used only when fully downloaded and parsed; a running script keeps its data. Rolling back ends at the bundled copy, and the daily check won't re-take a rolled-back commit.
+- Upstream rows we know are wrong are fixed by `CORRECTIONS`, applied to every copy, so the bundled files stay as upstream had them. A correction can move a destination, add varbit tests, or add a copy of the row under another name with its own tests (the Varrock tablet lands at the Grand Exchange when the account's default says so). A file upstream can't be trusted with at all goes in `BUNDLED_ONLY`.
+- `GUARDS` adds a gated `Talk-to <npc> <id>` row for each NPC that guards an open way in, since upstream has none; the injector treats them as gates, not links ([transports.md](../sdk/luau/docs/transports.md)).
+- `DARK_ENTRANCES` adds `LIGHT_SOURCE=1` to rows into dark areas, or `SAFE_LIGHT=1` (no naked flame) for the Lumbridge Swamp Caves. Not covered, for want of known rows: the Abandoned Mine, Sophanem Dungeon, Temple of Ikov, Kruk's Dungeon, the Mole Hole and fairy ring AJQ.
 
 ## Layouts
 
-- Only items read from a client go into a layout (no item list). An agent saves one with the MCP `save_layout` tool, which hands it to the window through `<data>/layout-saves/` (see [mcp.md](mcp.md)); layouts are keyed by script title, an editor script's being its file name. Item families from `injector item-families` give dose settings and `variants` so degradable/Barrows items still match after their id changes.
-- A form's `required` items and `locked` prayers (`layouts::Rules`) are fitted into every layout and the value sent, each frame a tab shows. An inventory layout with no room is unusable and sends null.
-- The secondary ammo slot is always shown since a layout can't know about a bolt pouch or quiver; the SDK ignores it without one.
-- Prayer data and upgrades come from the client's prayer objs and RuneLite's cs2 scripts; a layout is only a set, the SDK decides how to use it.
+- Only items read from a client go into a layout. Item families from `injector item-families` give dose settings and `variants`, so degradable items still match after their id changes.
+- A form's `required` items and `locked` prayers are fitted into every layout and the value sent. An inventory layout with no room is unusable and sends null.
+- The secondary ammo slot is always shown, since a layout can't know about a bolt pouch or quiver; the SDK ignores it without one.
 
 ## Entity hider
 
-- The development section's Entity hider tab shows the agent's applied mask, not what was asked: the loader reads it every 2 s while that tab is open (`hider::POLL_EVERY`), so a box the agent turned off because a script reached for a hidden thing turns off here too, with a log line. A read asked before the latest change is dropped, so a poll can't undo a click.
-- Nothing is saved: a new agent starts with nothing hidden. The boxes are greyed out unless this loader's own agent is loaded, since an older one speaks another protocol.
+- The tab shows the agent's applied mask, not what was asked, polled every `hider::POLL_EVERY` while open, so a box the agent turned off turns off here too. A read asked before the latest change is dropped, so a poll can't undo a click.
+- Nothing is saved. The boxes are greyed out unless this loader's own agent is loaded, since an older one speaks another protocol.
 
 ## Webhook notifications
 
-- The loader posts to the user's webhook itself, from one `notifications` thread, so a slow or failing webhook never holds up the window or a run. At most 50 wait; past that one is dropped and logged. A 429 waits for Discord's `retry_after` (at most 60 s, 3 times); any other failure is logged and the message dropped.
-- Each kind (level-ups, drops, run endings, messages) may have its own URL; an empty one falls back to the main URL, and a kind with neither sends nothing. A test goes to the URL that kind would use.
-- The URLs are kept in `app.ron` with the other settings and never pass through the whitelist: the whitelist governs script requests, and putting a webhook's host on it would let every script post to any webhook on that host. Scripts only reach the user's channels through `NOTIFY` lines (`Host.report_notification`), and the loader decides what is sent and where. The URLs are never logged.
-- Only the window's own runs notify: not MCP runs, not the queue's log-out run, and not runs the user stopped. Level-ups come from the XP tracker's reads, so a run on an older pinned agent, whose reads fail, sends none. A read whose account hash differs from the run's last one sends none, so switching accounts can't look like a level-up.
-- Script notifications are capped at `SCRIPT_LIMIT` (5) per run per minute, counting only those the user's filters would send, so a script can report every drop and let the minimum value decide without cheap ones using up the cap. Messages, exit reasons and errors go through `feedback::scrub` with the run's names, and every text is escaped as Discord markdown with `allowed_mentions` empty, so nothing a script sends can ping or format.
-- The account label is the saved entry's name, else the first 12 characters of its hash, never the real name: the full hash would let anyone match it to a name.
+- The loader posts to the user's webhook itself, from one thread, so a slow webhook never holds up the window or a run. At most 50 wait; past that one is dropped and logged. A 429 waits for Discord's `retry_after` (at most 60 s, 3 times); any other failure drops the message.
+- The URLs are kept in `app.ron` and never pass through the whitelist: putting a webhook's host on it would let every script post to any webhook on that host. Scripts reach the user's channels only through `NOTIFY` lines, and the loader decides what is sent. The URLs are never logged.
+- Only the window's own runs notify: not MCP runs, the queue's log-out run or runs the user stopped. A read whose account hash differs from the run's last one sends no level-up, so switching accounts can't look like one.
+- Script notifications are capped at `SCRIPT_LIMIT` per run per minute, counting only those the user's filters would send. Texts go through `feedback::scrub` and are escaped as Discord markdown with `allowed_mentions` empty, so nothing a script sends can ping or format.
+- The account label is never the real name, and a hash is cut to 12 characters: the full hash would let anyone match it to a name.
 
 ## Proxies
 
-- Saved in `proxies.bin` (data dir), sealed like `accounts.bin` with its own AAD; it holds proxy passwords, so never in `app.ron`. If it can't be opened the section refuses to save. A proxy a client uses can't be deleted; editing one sets it again on every client that uses it.
-- A client's choice is kept in memory by pid only, since pids change each launch, and dropped when a clean scan no longer lists the pid. The agent keeps applying it after the loader exits (see [agent-dll.md](agent-dll.md)).
-- The setting is written before every load the loader starts. A pinned release's agent replaces this one for a run, so the quote job asks that release's `injector.exe proxy-version`; a release without proxy support (no answer or another version) gets the start prompt's warning, and the queue prompt lists such entries. Allowed after the warning: the loader loads its own agent back when the run ends, which shuts down the connections made meanwhile.
-- Status is polled every 2 s on the client page; a failed poll keeps the last answer, a failed change is logged.
+- Saved in `proxies.bin`, sealed like `accounts.bin` with its own AAD, since it holds passwords. If it can't be opened the section refuses to save. A proxy a client uses can't be deleted.
+- A client's choice is kept in memory by pid only, since pids change each launch. The agent keeps applying it after the loader exits.
+- The setting is written before every load. A pinned release's agent replaces this one for a run, so the quote asks that release's `injector.exe proxy-version`; a release without proxy support gets a warning before it starts. The loader loads its own agent back when the run ends, which shuts down the connections made meanwhile.
 
 ## Development inspectors
 
-- Inspectors poll on `POLL_EVERY` except the inventory inspector, which blocks on an agent event (`WAIT_FOR_CHANGE`) and on Linux uses its own helper lane (`Lane::Events`); after a baseline it applies slot changes to its own copy.
+- The inventory inspector blocks on an agent event instead of polling and on Linux uses its own helper lane (`Lane::Events`).
 - Script names are downloaded on demand from RuneLite's `cs2-scripts` zip and kept in memory only (the cache has only hashes).
-- Packet layouts come from the agent (`injector packet-layouts`) and fall back to `packet_defs.tsv`. Names the agent found (with their field names) win; shipped names apply by opcode only while all packet sizes match. Opcodes change with game updates.
-- Icons are drawn by the client opened last (else any loaded client) and cached in `icons.bin` (append-only; older format restarted), so layouts show icons with no client loaded.
+- Packet layouts come from the agent and fall back to `packet_defs.tsv`; shipped names apply by opcode only while all packet sizes match.
+- Icons are drawn by a loaded client and cached in `icons.bin`, so layouts show icons with no client loaded.
 
 ## Queue
 
-- A queue is a list of store scripts whose live revision is queueable, each entry with its own remembered settings, an optional goal (a counter id the manifest names, compared with the script's live `COUNTERS`) and minimum/maximum minutes. Saved by name under `queues`.
-- **One queue per client** (`client_in_use` counts runners), several clients at once. The current entry is an ordinary store run; its session is its own, and the next entry starts only after the previous session's keep thread has ended it (`StoreRun::closed`), so an entry never pays the extra-session fee for its predecessor.
-- **Start** checks every entry once (listing, manifest, quote) and shows one confirmation with each price per hour and the most it can cost (`Entry::most_cost`, from the maximum time). Each entry is checked again just before it starts (`Check::ready`): not queueable any more, settings spec changed since the entry was set up (`spec_hash`), unreviewed community revision, or a price other than the approved one is a **change**, handled by the queue's skip/stop option. Too few credits or a failed start always stops it.
-- **Ending an entry** (`Entry::should_finish`): the maximum time, or the goal (and the minimum time) reached, or the minimum alone when there is no goal. The loader then sends `FINISH`; after the manifest's `finish_grace_minutes` it kills the script, which counts as failed.
-- **Exits** (`queue::outcome`): done and blocked (`report_exit`) move on; failed (error or killed) ends the queue with its when-finished step; stopped by the user ends it at once.
-- **Breaks**: the last `BREAKS` plan of an entry is passed to the next one as `RESUME`, minus the time since it was reported (`queue::resumed`), so a long queue breaks like one long run.
-- **When finished**: log out runs a short SDK script as its own run, or the account is left as it is.
+- A queue is a list of store scripts whose live revision is queueable, each with its own settings, an optional goal (a counter the manifest names) and minimum/maximum minutes.
+- **One queue per client**, several clients at once. Each entry is an ordinary store run with its own session, and the next starts only after the previous session has ended, so an entry never pays the extra-session fee for its predecessor.
+- **Start** checks every entry once and shows one confirmation with each price and the most it can cost. Each entry is checked again just before it starts: not queueable any more, settings spec changed, unreviewed community revision or a new price is a **change**, handled by the queue's skip/stop option. Too few credits or a failed start always stops it.
+- **Ending an entry**: the maximum time, or the goal (and the minimum time) reached, or the minimum alone without a goal. The loader sends `FINISH`, and kills the script after the manifest's `finish_grace_minutes`, which counts as failed.
+- **Exits**: done and blocked move on; failed ends the queue with its when-finished step; stopped by the user ends it at once.
+- **Breaks**: an entry's last `BREAKS` plan is passed to the next as `RESUME`, minus the time since it was reported, so a long queue breaks like one long run.
 
 ## Platform gotchas
 
 - The loader depends on the `injector` crate, so its non-Windows stubs must keep compiling.
-- Linux: anything Win32 goes through `injector.exe serve` per Wine prefix (JSON lines, `HELPER_TIMEOUT` 45 s). A helper answers one request at a time, so frame-waiting requests use `Lane::Frames` and blocking event waits `Lane::Events`.
-- File dialogs go through GPUI's `prompt_for_new_path` and `prompt_for_paths` and finish in a spawned task. A blocking dialog opened inside a click listener runs a nested Windows message loop while the app is borrowed; GPUI's window procedure then borrows it again, panics, and the panic aborts the loader.
+- Linux: anything Win32 goes through `injector.exe serve` per Wine prefix (JSON lines, `HELPER_TIMEOUT`). A helper answers one request at a time, so frame-waiting requests use `Lane::Frames` and blocking event waits `Lane::Events`.
+- File dialogs go through GPUI's `prompt_for_new_path` and `prompt_for_paths` and finish in a spawned task. A blocking dialog opened in a click listener runs a nested Windows message loop while the app is borrowed; GPUI's window procedure borrows it again, panics, and the panic aborts the loader.

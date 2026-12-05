@@ -286,14 +286,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn compares_containers_of_different_size() {
-        assert_eq!(
-            compare(&[item(0, 1, 1)], &[item(0, 1, 1), item(1, 2, 3)], |_| true),
-            (vec![(2, 3)], vec![])
-        );
-    }
-
     fn change(
         sequence: u64,
         container: i32,

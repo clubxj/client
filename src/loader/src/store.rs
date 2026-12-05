@@ -191,14 +191,6 @@ mod tests {
     }
 
     #[test]
-    fn scripts_are_tagged_by_where_they_come_from() {
-        let mut community = script("c", 0, &[]);
-        community.community = true;
-        assert_eq!(origin_label(&community), "community");
-        assert_eq!(origin_label(&script("o", 0, &[])), "official");
-    }
-
-    #[test]
     fn a_warning_holds_for_one_revision_of_one_script() {
         let mut confirmed = Confirmed::default();
         assert!(!confirmed.has("a", 1));

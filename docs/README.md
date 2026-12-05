@@ -1,6 +1,6 @@
 # VOLCREN Client: start here
 
-Automates the native game client (C++ x64 PE) on Windows, or on Linux with the client under Wine. Reads game state from client memory, sends synthetic input, draws overlays, runs Luau scripts. Read this, then the doc for the part you change.
+Automates the native game client (C++ x64 PE) on Windows, or on Linux with the client under Wine. Read this, then the doc for the part you change.
 
 ## Map
 
@@ -39,7 +39,6 @@ Automates the native game client (C++ x64 PE) on Windows, or on Linux with the c
 - `ast-grep scan` bans comments, doc comments included, in Rust (`sgconfig.yml`, rules in `tools/ast-grep/`). `src/injector/src/wind_mouse.rs` is exempt because it keeps the upstream license notice.
 - Outputs: `target/x86_64-pc-windows-gnu/<profile>/injector.exe`, `target/<profile>/loader`. The agent alone lands in `target/embedded-agent/x86_64-pc-windows-gnu/<profile>/agent.dll`.
 - The agent's tests only build for the Windows target.
-- Editions: `agent`, `ipc` 2021; `decode`, `injector`, `loader` 2024.
 
 ## Where to change what
 
@@ -48,4 +47,3 @@ Automates the native game client (C++ x64 PE) on Windows, or on Linux with the c
 | New game state                    | offset rule in `src/agent/src/client/offsets/` → reader in `src/agent/src/client/` → layout in `src/ipc/src/state.rs` (bump protocol) → decoder in `src/decode/src/` (plus a worker kind if scripts poll it, see [ipc-protocol.md](ipc-protocol.md)) → global in `sandbox.rs` → type and wrapper in `sdk/luau/modules/host.luau`, and its page in `sdk/luau/docs/` |
 | Offsets broke after a game update | [reverse-engineering.md](reverse-engineering.md)                                                                                                                                                                                                                           |
 | New sandbox global                | checklist in [injector-and-sandbox.md](injector-and-sandbox.md)                                                                                                                                                                                                            |
-| Loader UI                         | `src/loader/src/app.rs`, platform calls in `src/loader/src/backend/`                                                                                                                                                                                                       |

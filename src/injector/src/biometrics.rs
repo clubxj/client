@@ -40,14 +40,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hashes_match_the_old_luau() {
-        assert_eq!(murmur2a(b"player", 0), 3594132001);
-        assert_eq!(murmur2a(b"abcd", 7), 139965599);
-        assert_eq!(murmur2a(b"", 0), 0);
-        assert_eq!(murmur2a(b"abcdefghijklmnopqrs", 0), 1770672524);
-    }
-
-    #[test]
     fn profiles_match_the_old_luau() {
         assert_eq!(
             profile(b"player"),

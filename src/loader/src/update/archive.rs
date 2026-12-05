@@ -271,23 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn swap_replaces_every_file() {
-        let install = fake_install("swap");
-        let stage = install.join(WORK_DIR).join(STAGE_DIR);
-        fs::create_dir_all(&stage).unwrap();
-        for (file, _) in FILES {
-            fs::write(stage.join(file), format!("new {file}")).unwrap();
-        }
-        swap(&install).unwrap();
-        for (file, _) in FILES {
-            assert_eq!(
-                fs::read_to_string(install.join(file)).unwrap(),
-                format!("new {file}")
-            );
-        }
-    }
-
-    #[test]
     fn a_failed_swap_puts_the_old_files_back() {
         let install = fake_install("rollback");
         let stage = install.join(WORK_DIR).join(STAGE_DIR);

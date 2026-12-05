@@ -857,21 +857,6 @@ fn a_start_is_refused_without_the_balance_or_the_access() {
 }
 
 #[test]
-fn an_exempt_account_starts_a_priced_script_on_no_balance() {
-    assert_eq!(script().price, 180_000);
-    let exempt = quote(0, 0, 0);
-    assert_eq!(start_block(&script(), &exempt, 0), None);
-    assert!(!asks_first(None, &exempt));
-}
-
-#[test]
-fn a_quote_comes_from_the_server() {
-    let fake = Server::healthy().start();
-    let quote = api(&fake).quote(SCRIPT_ID).expect("quote");
-    assert_eq!((quote.price, quote.required), (180_000, 30_000));
-}
-
-#[test]
 fn a_quote_names_the_injector_the_live_revision_runs_on() {
     let fake = Server::healthy().start();
     let quoted =

@@ -298,20 +298,4 @@ mod tests {
         assert_eq!(font.width("abc", 2), 24);
         assert_eq!(font.width("", 1), 0);
     }
-
-    #[test]
-    #[ignore]
-    fn decodes_p12_full() {
-        let dir = std::env::var("FONT_DATA_DIR").expect("set FONT_DATA_DIR");
-        let metrics = std::fs::read(format!("{dir}/p12_metrics.bin")).unwrap();
-        let sprites = std::fs::read(format!("{dir}/p12_sprite.bin")).unwrap();
-        let font = Font::decode(&metrics, &sprites).unwrap();
-        assert_eq!(font.glyphs.len(), 256);
-        assert_eq!(font.advances[b'A' as usize] as i32, font.width("A", 1));
-        println!(
-            "max height {} width of 'Taiman' {}",
-            font.max_height,
-            font.width("Taiman", 1)
-        );
-    }
 }

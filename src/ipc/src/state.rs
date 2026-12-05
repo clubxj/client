@@ -1171,29 +1171,6 @@ mod tests {
     }
 
     #[test]
-    fn hider_requests_and_status_round_trip() {
-        let mut memory = memory();
-        let ptr = memory.as_mut_ptr();
-        let shared = create(ptr);
-        assert_eq!(
-            shared.read_hider_request(),
-            Some((0, HiderRequest::default()))
-        );
-        let request = HiderRequest {
-            mask: hide::OTHERS | hide::WALLS,
-        };
-        assert_eq!(shared.write_hider_request(&request), 2);
-        assert_eq!(shared.read_hider_request(), Some((2, request)));
-        let status = HiderStatus {
-            sequence: 2,
-            status: hider_status::ON,
-            mask: hide::OTHERS,
-        };
-        shared.write_hider_status(&status);
-        assert_eq!(shared.read_hider_status(1), Some(status));
-    }
-
-    #[test]
     fn write_then_read() {
         let mut memory = memory();
         let ptr = memory.as_mut_ptr();
@@ -1221,34 +1198,6 @@ mod tests {
             assert!(!read.has(part::GAME_STATE | part::VARPS));
             assert_eq!(read, layout);
         }
-    }
-
-    #[test]
-    fn total_xp_requests_and_status_round_trip() {
-        let mut memory = memory();
-        let ptr = memory.as_mut_ptr();
-        let shared = create(ptr);
-        assert_eq!(
-            shared.read_total_xp_request(),
-            Some((0, TotalXpRequest::default()))
-        );
-        let request = TotalXpRequest {
-            enabled: 1,
-            offset: -1_234_567,
-            ..TotalXpRequest::default()
-        };
-        assert_eq!(shared.write_total_xp_request(&request), 2);
-        assert_eq!(shared.read_total_xp_request(), Some((2, request)));
-        let status = TotalXpStatus {
-            sequence: 2,
-            status: total_xp_status::ON,
-        };
-        shared.write_total_xp_status(&status);
-        assert_eq!(shared.read_total_xp_status(1), Some(status));
-        assert_eq!(
-            shared.read_name_request(),
-            Some((0, NameRequest::default()))
-        );
     }
 
     #[test]

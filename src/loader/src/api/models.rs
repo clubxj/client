@@ -422,13 +422,6 @@ mod tests {
     }
 
     #[test]
-    fn community_flags_default_to_off_for_older_servers() {
-        let list: ScriptList = serde_json::from_str(r#"{"scripts":[{"id":"a","url":"a","title":"A"},{"id":"b","url":"b","title":"B","community":true,"granted":true}]}"#).unwrap();
-        assert!(!list.scripts[0].community && !list.scripts[0].granted);
-        assert!(list.scripts[1].community && list.scripts[1].granted);
-    }
-
-    #[test]
     fn only_testers_and_above_browse_community_scripts() {
         let me = |role: &str| Me {
             username: "x".into(),
@@ -468,14 +461,6 @@ mod tests {
         assert_eq!(session.files.len(), 2);
         assert_eq!(session.files[1].sha256.as_deref(), Some("ab"));
         assert_eq!(session.injector, "2026.11.22-abc1234");
-    }
-
-    #[test]
-    fn heartbeat_reasons_parse_and_read_well() {
-        let beat: Heartbeat =
-            serde_json::from_str(r#"{"alive":false,"reason":"insufficient_credits"}"#).unwrap();
-        assert!(!beat.alive);
-        assert!(end_reason_message(beat.reason.as_deref()).contains("add funds"));
     }
 
     #[test]

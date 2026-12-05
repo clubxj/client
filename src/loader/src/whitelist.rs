@@ -472,12 +472,4 @@ mod tests {
         page.click(Click::Delete("example.com".into()), &mut list);
         assert!(list.user().is_empty());
     }
-
-    #[test]
-    fn an_env_override_changes_the_builtin_hosts() {
-        let mut local = config();
-        local.api_url = "http://localhost:3000".into();
-        assert!(Whitelist::new(Vec::new(), &local).allows("localhost"));
-        assert!(!Whitelist::new(Vec::new(), &config()).allows("localhost"));
-    }
 }

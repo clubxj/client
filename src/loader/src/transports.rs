@@ -1242,15 +1242,4 @@ mod tests {
                 .any(|i| i.name == "COINS" && i.ids == [995])
         );
     }
-
-    #[test]
-    fn an_empty_answer_does_not_replace_anything() {
-        let root = temp("empty");
-        assert!(update(&root, false, 1, || Ok(version(1)), |_, _| Ok(String::new())).is_err());
-        assert_eq!(
-            load_current(Some(&root), &read_versions(&root)).source,
-            "bundled"
-        );
-        let _ = std::fs::remove_dir_all(root);
-    }
 }

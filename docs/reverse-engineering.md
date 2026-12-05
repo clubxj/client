@@ -11,7 +11,7 @@ Facts about the client's internals that the code does not state, and the steps f
   3. Require exactly one match. Anything else is a `ScanError`, so a changed shape fails the rule instead of hooking the wrong code.
   4. Store the result in an `ipc::state` layout type.
 - Every build in `archive/` is regression data. Each rule must still find exactly one match on all of them.
-- `archive/legacy/` holds older builds (from 2025-01). A rule should match every build from the last year when the data it reads hasn't moved there, since an anchor that holds across a year of rewrites is likely to hold through the next update. A failure is accepted only when the data moved (the client clock was a client field before 2026-10, the login provider's holder a global before 2026-07) or the feature is newer (the menu ranker and the UI-scaling getters arrived in 2026-09, the world switcher in 2026-11). `no_rule_panics_in_any_build` runs every rule on both folders, prints the `SURVEY` table with `--nocapture`, and fails only when one panics. A rule must return a `ScanError`, never panic: `find_offsets` calls each one through `guarded`, which turns a panic into `ScanError::Panicked` so the rest still run. A panic there used to end the whole search and the agent with it.
+- `archive/legacy/` holds older builds (from 2025-01). A rule should match every build from the last year when the data it reads hasn't moved there, since an anchor that holds across a year of rewrites is likely to hold through the next update. A failure is accepted only when the data moved (the client clock was a client field before 2026-10, the login provider's holder a global before 2026-07) or the feature is newer (the menu ranker and the UI-scaling getters arrived in 2026-09, the world switcher in 2026-11). `no_rule_panics_in_any_build` runs every rule but `find_highlights` on both folders, prints the `SURVEY` table with `--nocapture`, and fails only when one panics. A rule must return a `ScanError`, never panic: `find_offsets` calls each through `guarded`, which turns a panic into `ScanError::Panicked` so the rest still run (`find_packet_names` instead yields no names).
 - The client global comes from `find_client`: the one 8-byte global dereferenced at the game state field, on every build since 2025-01. Rules that read client fields take it from there, not from the local player, whose world-view getter only exists from 2026-04.
 - `lua_binding` reads two registration forms. From 2025-06 a binding's name is loaded with `lea rdx` and its code found after it. Before that, each `{code, name}` pair is built before one registering call: `lea rax,[code]` is stored first, then `lea rax,[name]`, so the code is the one loaded between the previous call and the name, and the code loaded after a name belongs to the next binding. Members of usertypes such as `osrs.MapCoord` only exist from 2025-06.
 - `find_npc_model` finds the NPC definition field from its own check (load the definition, compare its size field to 1, set the bounds flag), not from actor names, so models keep working when the Lua bindings change. It holds from 2025-08; `finds_every_offset_in_archived_builds` checks it equals actor names' field.
@@ -29,7 +29,7 @@ Facts about the client's internals that the code does not state, and the steps f
   1. Copy the installed exe (under Bolt: `~/.local/share/bolt-launcher/`) into `archive/` as `osclient-<version>.exe`.
   2. Hash the exe itself, because the `.sha256` file beside it doesn't match.
   3. Add a row to `archive/README.md`.
-- **`tools/memscan`** is a Linux-only crate outside the workspace (`cargo build --release` inside it). It reads `/proc/<pid>/mem` of a client running under Wine. It scans for exact 8-byte values, `[lo,hi)` pointer ranges, aligned `i32`s, `pair`s (x/y within 16 bytes) and `fpair`s. See `src/main.rs`.
+- **`tools/memscan`** is a Linux-only crate outside the workspace (`cargo build --release` inside it). It reads `/proc/<pid>/mem` of a client running under Wine. Its scan modes are in `src/main.rs`.
   - Workflow: scan for a value you can see in game, change it in game, rescan to narrow the hits, then turn the hit into a rule.
   - Helpers: `dump.py` dumps `i32` fields for diffing, and `watch.py` prints `i32` changes with timestamps. `snapmenu.py` and `probe_region.py` hardcode addresses from one build.
   - Under Wine, a diff that skips stack regions (`0x7ffffe...`) misses objects on the main thread's stack, such as the menu.
@@ -39,10 +39,6 @@ Facts about the client's internals that the code does not state, and the steps f
   - Finish with `delete; detach; quit`. Never kill gdb while breakpoints are set.
   - Never use `hbreak ... if` on a hot function: gdb stops on every hit to check the condition, and the client froze. Test the condition inside `commands` instead.
 - **Injector dumps**: `injector player-words <pid> <index> <count>`, `injector widget-dump <pid> <count>`, `injector cache-file <pid> <index> <group> <file> <out>`.
-
-## Keyboard focus (`client/focus.rs`)
-
-- The client drops posted `WM_KEYDOWN`s while `GetFocus` isn't its own window. Mouse input still works. The agent's `GetFocus` import hook answers with the render view, which fixes this. Swallowing `WM_KILLFOCUS` or posting `WM_SETFOCUS` does not help. Where the client makes the check wasn't traced.
 
 ## Login provider (`offsets/login_provider.rs`)
 
@@ -56,7 +52,7 @@ Facts about the client's internals that the code does not state, and the steps f
 
 - The menu object lives on the main thread's stack. The selected spell (Java's `widgetSelected` group) is a sub-object of it, found by `find_selection` through the native deselect and select functions.
 - The minimenu (the `minimenu_vtable` class, where the click, rows and view offsets point) is a sub-object of the menu object: `+0x140` up to 242.3, `+0x170` from 243.1, when the menu object grew by 0x30 there and by another 0x10 further on. `decode::menu` finds it at run time by its vtable.
-- **Open flag** (`find_menu_open`): the menu object holds a pointer to its active view, null while the menu is closed (`+0x7c0`, `+0x800` from 243.1). Its methods store `lea [this + view]` into it for the minimenu or another view object (`+0x540`/`+0x580`). The rule takes the minimenu's offset from where its constructor is called (`lea rcx,[this+A]`), then the one field stored from both `this+A` and another sub-object, lying after all of them. Before e470c533 the click entry slot (minimenu `+0x298`) and the menu's own copy of it in the open routine shared an offset, and the old rule leaned on that.
+- **Open flag** (`find_menu_open`): the menu object holds a pointer to its active view, null while the menu is closed (`+0x7c0`, `+0x800` from 243.1). Its methods store `lea [this + view]` into it for the minimenu or another view object (`+0x540`/`+0x580`). The rule takes the minimenu's offset from where its constructor is called (`lea rcx,[this+A]`), then the one field stored from both `this+A` and another sub-object, lying after all of them.
 - Rows are 22.5 px high with a 16 px header. The Java client's 19/15 is wrong for the native client.
 - **Order**: the minimenu registers its sort rules in one function (it takes the rank function's address, `find_menu_order`; the 2026-11-05 build: `0x140373210`) into a list at `minimenu+0x1b0`. The rule registered last decides first. From most to least significant: the rank score (higher first), entries about your own player, `action` (`ids+8`) ascending, the 64-bit key at `ids-8` descending, `index` (`ids+4`) ascending, the left-click swap hook (`minimenu+0x290`), `priority` ascending. The client only stores the sorted rows while the menu is open (built by the open routine into `minimenu+0x140`), so a closed menu is sorted by `decode::menu` with the same chain.
 - **Rank** (`ranker`; its callees give `find_menu_settings`): cancel -4, Examine priority -3, an NPC whose type has the follower flag (`+0x15b`) while the follower setting (`minimenu+0x27a`) is on -2, a widget with `category` <= 1 +1, then `category` (`kind+1`): 0 -> 0, 1 -> -1, 2 -> -2, 3 -> -2 when the player attack option (`minimenu+0x278`) puts this player on right click, 4 -> -2 when the NPC attack option (`minimenu+0x279`) does, else 0.
@@ -79,7 +75,7 @@ Facts about the client's internals that the code does not state, and the steps f
 ## Login world switcher (`offsets/world_select.rs`, `decode/src/world_select.rs`)
 
 - Rewritten in 243.1: rows in 2 columns (6 in compact view), sort headers, game-mode, region and members/free-to-play filters, pages with arrows. The old box grid and its rule don't apply to older builds, so the archive tests expect world select only from 243.1.
-- The switcher is a 0x188-byte heap object behind a global pointer, null while closed. It holds a filtered list (`+0x10` object, count at `+0x18`, data at `+0x20`), a state block (`+0x78`: selected world as an index into the master list, hovered, page, compact byte), the sprites (`+0xe0`) and a layout object (`+0x180`, 0xf8 bytes) of `{x, y, w, h}` rects and row metrics in the switcher's own 765x503 units. On screen x is `(login panel_x + x) * scale` and y is `y * scale`.
+- The switcher is a 0x188-byte heap object behind a global pointer, null while closed. It holds a filtered list (object at `+0x8`, count at `+0x18`, data at `+0x20`), a state block (`+0x78`: selected world as an index into the master list, hovered, page, compact byte), the sprites (`+0xe0`) and a layout object (`+0x180`, 0xf8 bytes) of `{x, y, w, h}` rects and row metrics in the switcher's own 765x503 units. On screen x is `(login panel_x + x) * scale` and y is `y * scale`.
 - Lists are 16-byte entries with the world pointer at `+8`; the master list is a global count followed by the data pointer. A world record keeps id `+0`, types `+4`, players `+8`, activity string `+0x28`, location `+0x40`.
 - Hit test: `index = (page * columns + column) * rows + row`, columns filling top to bottom; a row is `(y - list.y - row_offset) / row_height`, a column `(x - list.x) / (list.w / columns)`. Clicking a row switches world and closes the list; Escape closes it without switching.
 - Anchors: the function using `"sl_flags"` loads the sprites; its caller is called by the open function, which tests the global with `cmp [G], 0` and passes `[client + current world]` to the next method. Methods called with `rcx = [G]` include the input dispatcher (open byte, layout, state, list) and the render jump; the input handler gives the hit test (layout fields) and the state stores; the render's parts give the arrows (loaded just before the page-count call) and the header (master list, world record fields through the world-box function).
@@ -129,18 +125,7 @@ Facts about the client's internals that the code does not state, and the steps f
   - The three stack parameters are x, y and z.
   - The start cycle is `add edx,[rsp+n]` (delay plus client cycle).
 - The constructor is reached through a `make_shared` thunk from the spot-animation packet handler, either directly or through an allocating wrapper. Each site then appends to the list (`lea rcx,[view+list]` or `add rcx,list`), which gives the list offset.
-- Fields on 2026-10-28:
-
-  | Field       | Offset                       |
-  | ----------- | ---------------------------- |
-  | start cycle | `+0x260`                     |
-  | level       | `+0x264`                     |
-  | x, y, z     | `+0x268`, `+0x26c`, `+0x270` |
-  | id          | `+0x274`                     |
-  | view        | `+0x278`                     |
-  | animation   | `+0x280`                     |
-
-  z is the ground height minus the height sent, so negative is up.
+- z is the ground height minus the height sent, so negative is up. The archive tests pin each build's fields.
 
 - Live trigger: Telekinetic Grab on a ground item places id 144 on the item's tile. Teleports and similar spells set the actor's spot animation instead.
 - The agent reads the main view, plus the player's view when the player is on a boat. The overlay draws only the main view.
@@ -149,7 +134,7 @@ Facts about the client's internals that the code does not state, and the steps f
 
 - `pathX`, `pathY` and `pathLength` hold scene tiles, newest first. Entry 0 is the tile the server last set. The fine position lags it by a tick or two. The world tile is the view base (`view+0x24`, `+0x28`) plus entry 0.
 - Anchor: the path reset `(rcx actor, edx x, r8d y)` (Java `Player.ax`). It is a leaf with no `.pdata` entry, and it computes `local = (size + 2*tile) << 6`.
-- Fields (2026-10-11 and 2026-10-12): size `+0x278`, length `+0x3ec`, `pathX` `int[10]` at `+0x3f0`, `pathY` at `+0x418`.
+- `pathX` and `pathY` are `int[10]`; the archive tests pin each build's offsets.
 - The receive hook compares the server tile at its start (see Packets).
 
 ## Movement poses (`decode::world::PLAYER_MOVEMENT`)
@@ -188,7 +173,7 @@ Facts about the client's internals that the code does not state, and the steps f
   - Each case's reads go through small buffer read functions. A tiny interpreter classifies each one on probe bytes: byte order, the `x`/`x-128`/`-x`/`128-x` transforms and signedness from the caller's `movsx`.
   - Big-endian reads first test a global against `0x03020100`. The interpreter takes that test as equal.
   - A case's layout is its reads up to the first branch. It is kept only when the widths sum to the size in the table.
-  - The size table is found as the one `lea r,[rip+table]` right after a `jae` whose 151 values are all in -2..512, with 10 or more distinct values.
+  - The size table is found as the one `lea r,[rip+table]` right after a `jae` whose values (as many as the jump table's bound) are all in -2..512, with more than 10 distinct values.
   - Strings, smarts and loops have branches, so they don't classify. 86 of 151 packets get a layout, and none differs from what the Java client reads.
 - **Names** (`find_packet_names`) come from what a case's handler does, matched against offsets other rules find. Each name must match exactly one case or it is left out and the agent logs it.
   - `TICK`: the empty case that starts with `inc dword [client + tick count]`.
@@ -206,7 +191,7 @@ Facts about the client's internals that the code does not state, and the steps f
 
 ## CS2 interpreter (`offsets/script_runs.rs`, `client/script_runs.rs`)
 
-- Found from the Java side, where `StructComposition.az(event, 500000, 475000)` is the event runner: search the native image for the 500000 (`0x7a120`) operation limit.
+- The event runner is the one function of 0x200 to 0x800 bytes that compares with every placeholder `0x80000001..0x8000000a` and has a `sub 10` followed by `cmp 7`.
 - The agent hooks only the event runner, which handles nearly all runs. The interpreter, the trigger runner and the script-by-trigger runner are not hooked.
 - The interpreter's signature is `(ctx, &{control, Script*}, max_ops, ?)`. Script fields: `+0x30` instructions, `+0x48` int operands, `+0x78` long operands, `+0x80`/`+0x84`/`+0x88` local int/object/long counts.
 - Event fields:
@@ -215,7 +200,7 @@ Facts about the client's internals that the code does not state, and the steps f
   - `+0x10` argument vector of 0x28-byte variants (kind byte at `+0x20`: 1 int, 2 string). Argument 0 is the script id.
   - `+0x48`/`+0x4c` mouse x/y. The placeholder ints `0x80000001..a` are filled from the event.
 - The Script's id is at `+0x18` for event runs. Scripts found by trigger show `0xfe310000` there, so their id is unknown.
-- An idle account runs about 2000 scripts a second, mostly two per frame. The default blacklist from other tools is for other builds, so the loader needs its own blacklist box.
+- An idle account runs about 2000 scripts a second, mostly two per frame.
 
 ## Varcs (`offsets/varc_setters.rs`, `client/varc_log.rs`)
 
@@ -228,7 +213,7 @@ Facts about the client's internals that the code does not state, and the steps f
 - A variant is 0x28 bytes with its kind at `+0x20` (2 is a string).
 - A string is 0x18 bytes: up to 0x17 inline characters, with the room left in byte `+0x17`. When that byte's top bit is set, the string is on the heap with its pointer at `+0` and its length at `+8`. The empty string is all zeros with `0x17` in the last byte.
 
-## Item containers (`offsets/items.rs`, `offsets/item_setter.rs`)
+## Item containers (`offsets/values.rs`, `offsets/item_setter.rs`)
 
 - The containers are in a global hash table (inventory 93, equipment 94, bank 95). A node is `{id +0, items vector +8, quantities vector +0x20, next +0x38}`.
 - The slot writer `set_slot(ecx container, edx slot, r8d item, r9d qty)` (Java `setItemTableSlot`) is the one function that:
@@ -269,11 +254,10 @@ Facts about the client's internals that the code does not state, and the steps f
 - Name (the menu target, Java's `opbase`): a string at 0x2c0, found by searching a prayer button for its `<col=ff9040>Thick Skin</col>`.
 - Not found: target verb, border type, drag settings, the item quantity mode, and the model fields by correlation (no open interface had a model).
 
-## Objects and the scene's edge
+## Object definitions
 
-- Object definition transform opcodes 77 and 92 use 2-byte ids, and 97 and 98 use 3-byte ids. 92 and 98 end with a default id.
-- An opcode the decoder doesn't know fails the whole definition silently, and the object then has no collision or options. Missing 97 and 98 once hid 842 of 63,320 definitions, doors among them.
-- The client doesn't fill the scene's outer rows, which read as open ground. The planner takes those tiles from the cache. Planning on them made false routes and back-and-forth walking.
+- Transform opcodes 77 and 92 use 2-byte ids, and 97 and 98 use 3-byte ids. 92 and 98 end with a default id.
+- An opcode the decoder doesn't know fails the whole definition silently, and the object then has no collision or options (missing 97 and 98 once hid doors).
 
 ## Definitions in memory
 
@@ -337,5 +321,5 @@ Facts about the client's internals that the code does not state, and the steps f
 ## Native highlights (`offsets/highlights.rs`; test-only until something uses it)
 
 - The client draws entity and tile highlights itself in the 3D renderer (render targets `ObjectHighlight_SilhouetteRT`, `_OutlineRT`, `ObjectHighlightOcclusion`), configured per channel: colour (RGBA), `outlineWidth`, model and tile outline and fill, `alwaysOnTop`, `showInsideEdges`, `swOnly`, `snapToGrid`, `ignoreRebuild`, `saveToFile`. Game content drives it from CS2 (`highlight_npc_on`, `highlight_loc_on`, `highlight_tile_on`, `highlight_*_setup(channel, colour, ..., flags)`; the hover highlight setting is `mouseover_entity_highlight`, channel 9 yellow `0xc0c000` for NPCs and 10 cyan `0x00c0c0` for locs), and the client's Lua plugin system (sol2, mod.io or the `::luaplugin` dev command) binds the same engine as `highlightNpcOn`, `highlightTileOn`, `highlightChannelConfigure` and so on.
-- Anchor: each plugin binding is registered by `lea rdx` of its name, with the binding's function pointer loaded by the `lea rax` just before. The thunk pops three ints from the Lua stack and calls the engine's function with the manager `[client global] + 0x896c0` (242.3; `0x89680` and `0x896d0` in older ones) and the three ints in reverse order of popping. The rule takes the first direct call after the `add rcx`; NPC on/off hold on every archived build.
-- The Obj and Tile thunks first call a shared argument helper (`0x1405b0320` in 242.3), so their first direct call isn't the engine function; skip that helper before extending the rule to them. `highlightObjTypeOff` and `highlightChannelConfigure` didn't fit the thunk shape in a byte scan and weren't traced.
+- Anchor: each plugin binding is registered by `lea rdx` of its name, with the binding's function pointer loaded by the `lea rax` just before. The thunk pops three ints from the Lua stack and calls the engine's function with the manager `[client global] + 0x896c0` (243.1) and the three ints in reverse order of popping. The rule takes the first direct call after the `add rcx`; NPC on/off is tested on `archive/` only.
+- The Obj and Tile thunks first call a shared argument helper, so their first direct call isn't the engine function; skip that helper before extending the rule to them. `highlightObjTypeOff` and `highlightChannelConfigure` didn't fit the thunk shape in a byte scan and weren't traced.

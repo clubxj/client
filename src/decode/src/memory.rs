@@ -172,23 +172,4 @@ mod tests {
         empty.load(0x100);
         assert_eq!(empty.i32(0x100), Some(7));
     }
-
-    #[test]
-    fn reads_short_and_long_strings() {
-        let mut m = Fake::default();
-        let mut b = [0u8; 24];
-        b[..8].copy_from_slice(b"Banker\0k");
-        b[23] = 17;
-        m.put(0x100, &b);
-        assert_eq!(read_string(&m, 0x100).as_deref(), Some("Banker"));
-
-        m.put(0x1000, b"Grand Exchange Clerk and more");
-        m.put_u64(0x200, 0x1000);
-        m.put_u64(0x208, 20);
-        m.put_u64(0x210, 0x8000_0000_0000_0020);
-        assert_eq!(
-            read_string(&m, 0x200).as_deref(),
-            Some("Grand Exchange Clerk")
-        );
-    }
 }

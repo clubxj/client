@@ -526,14 +526,6 @@ pub enum MouseButton {
 }
 
 impl MouseButton {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Left => "left",
-            Self::Right => "right",
-            Self::Middle => "middle",
-        }
-    }
-
     pub fn parse(name: &str) -> Result<Self, String> {
         match name {
             "left" => Ok(Self::Left),
@@ -629,48 +621,6 @@ pub enum Input {
 }
 
 impl Input {
-    pub fn args(&self, pid: u32) -> Vec<String> {
-        let pid = pid.to_string();
-        let state = |down: &bool| if *down { "down" } else { "up" }.to_string();
-        match self {
-            Self::Move { x, y } => vec!["move".into(), pid, x.to_string(), y.to_string()],
-            Self::WindMouse { x, y, options } => vec![
-                "wind_mouse".into(),
-                pid,
-                x.to_string(),
-                y.to_string(),
-                options.speed.to_string(),
-                options.wind.to_string(),
-                options.gravity.to_string(),
-                options.timeout_ms.to_string(),
-                options.pace.to_string(),
-            ],
-            Self::Click {
-                button,
-                x,
-                y,
-                hold_ms,
-            } => {
-                vec![
-                    "click".into(),
-                    pid,
-                    button.name().into(),
-                    x.to_string(),
-                    y.to_string(),
-                    hold_ms.to_string(),
-                ]
-            }
-            Self::Button { button, down } => {
-                vec!["button".into(), pid, button.name().into(), state(down)]
-            }
-            Self::Scroll { notches } => vec!["scroll".into(), pid, notches.to_string()],
-            Self::Key { key, down } => vec!["key".into(), pid, key.to_string(), state(down)],
-            Self::Type { text, hold_ms } => {
-                vec!["type".into(), pid, text.clone(), hold_ms.to_string()]
-            }
-        }
-    }
-
     pub fn from_args(args: &[&str]) -> Option<Result<(u32, Self), String>> {
         let [command, pid, rest @ ..] = args else {
             return None;
@@ -1023,50 +973,82 @@ mod tests {
     use super::*;
 
     #[test]
-    fn input_round_trips_through_args() {
-        for input in [
-            Input::Move { x: 10, y: 20 },
-            Input::WindMouse {
-                x: -3,
-                y: 400,
-                options: wind_mouse::Options {
-                    speed: 12.5,
-                    wind: 0.1,
-                    gravity: 9.0,
-                    timeout_ms: 2500,
-                    pace: 1.25,
+    fn inputs_parse_from_args() {
+        for (args, input) in [
+            (&["move", "10", "20"][..], Input::Move { x: 10, y: 20 }),
+            (
+                &[
+                    "wind_mouse",
+                    "-3",
+                    "400",
+                    "12.5",
+                    "0.1",
+                    "9",
+                    "2500",
+                    "1.25",
+                ],
+                Input::WindMouse {
+                    x: -3,
+                    y: 400,
+                    options: wind_mouse::Options {
+                        speed: 12.5,
+                        wind: 0.1,
+                        gravity: 9.0,
+                        timeout_ms: 2500,
+                        pace: 1.25,
+                    },
                 },
-            },
-            Input::Click {
-                button: MouseButton::Right,
-                x: 0,
-                y: 5,
-                hold_ms: 90,
-            },
-            Input::Button {
-                button: MouseButton::Middle,
-                down: true,
-            },
-            Input::Button {
-                button: MouseButton::Left,
-                down: false,
-            },
-            Input::Scroll { notches: -3 },
-            Input::Key {
-                key: 37,
-                down: true,
-            },
-            Input::Key {
-                key: 160,
-                down: false,
-            },
-            Input::Type {
-                text: "Hello \"world\"".into(),
-                hold_ms: 45,
-            },
+            ),
+            (
+                &["click", "right", "0", "5", "90"],
+                Input::Click {
+                    button: MouseButton::Right,
+                    x: 0,
+                    y: 5,
+                    hold_ms: 90,
+                },
+            ),
+            (
+                &["button", "middle", "down"],
+                Input::Button {
+                    button: MouseButton::Middle,
+                    down: true,
+                },
+            ),
+            (
+                &["button", "left", "up"],
+                Input::Button {
+                    button: MouseButton::Left,
+                    down: false,
+                },
+            ),
+            (&["scroll", "-3"], Input::Scroll { notches: -3 }),
+            (
+                &["key", "37", "down"],
+                Input::Key {
+                    key: 37,
+                    down: true,
+                },
+            ),
+            (
+                &["key", "160", "up"],
+                Input::Key {
+                    key: 160,
+                    down: false,
+                },
+            ),
+            (
+                &["type", "Hello \"world\"", "45"],
+                Input::Type {
+                    text: "Hello \"world\"".into(),
+                    hold_ms: 45,
+                },
+            ),
         ] {
-            let args = input.args(32);
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let args: Vec<&str> = [args[0], "32"]
+                .into_iter()
+                .chain(args[1..].iter().copied())
+                .collect();
             assert_eq!(Input::from_args(&args), Some(Ok((32, input))));
         }
         assert_eq!(Input::from_args(&["list"]), None);

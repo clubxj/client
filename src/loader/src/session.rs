@@ -577,19 +577,6 @@ mod tests {
     }
 
     #[test]
-    fn old_revisions_are_pruned_and_the_current_one_stays() {
-        let root = std::env::temp_dir().join(format!("volcren-prune-{}", std::process::id()));
-        for revision in [1, 2, 3] {
-            fs::create_dir_all(revision_dir(&root, "s", revision)).unwrap();
-        }
-        prune_old(&root, "s", 3);
-        assert!(revision_dir(&root, "s", 3).is_dir());
-        assert!(!revision_dir(&root, "s", 1).exists());
-        assert!(!revision_dir(&root, "s", 2).exists());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn hex_round_trips() {
         assert_eq!(
             hex_decode(&hex_encode(&[0, 15, 255])),

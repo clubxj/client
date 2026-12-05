@@ -40,22 +40,6 @@ impl Row {
         self.run.args.first()?.parse().ok()
     }
 
-    #[cfg(test)]
-    pub fn text(&self, names: &Names) -> String {
-        let (name, args, took) = (self.name(names), self.args_text(), self.took());
-        let took = if took.is_empty() {
-            took
-        } else {
-            format!("  {took}")
-        };
-        let indent = "  ".repeat(self.run.depth as usize);
-        if args.is_empty() {
-            format!("{indent}{name}{took}")
-        } else {
-            format!("{indent}{name} ({args}){took}")
-        }
-    }
-
     pub fn name(&self, names: &Names) -> String {
         match self.script_id() {
             Some(id) => match names.name(id) {
@@ -349,22 +333,22 @@ mod tests {
     #[test]
     fn rows_name_the_script_and_show_its_other_arguments() {
         let (names, none) = (names(), Names::default());
-        assert_eq!(row(script(0, 6697)).text(&none), "Script 6697");
-        assert_eq!(row(script(0, 6697)).text(&names), "npc_name_timer (6697)");
-        assert_eq!(row(script(0, 4730)).text(&names), "Script 4730");
+        assert_eq!(row(script(0, 6697)).line(&none), "7\tScript 6697\t\t");
+        assert_eq!(row(script(0, 6697)).line(&names), "7\tnpc_name_timer (6697)\t\t");
+        assert_eq!(row(script(0, 4730)).line(&names), "7\tScript 4730\t\t");
         assert_eq!(
-            row(run(0, 76, 0, &["4730", "-1", "\"…\""], 3)).text(&names),
-            "Script 4730 (-1, \"…\")"
+            row(run(0, 76, 0, &["4730", "-1", "\"…\""], 3)).line(&names),
+            "7\tScript 4730\t-1, \"…\"\t"
         );
         assert_eq!(
-            row(run(0, 76, 2, &["4730", "5"], 11)).text(&names),
-            "    Script 4730 (5, … +9)"
+            row(run(0, 76, 2, &["4730", "5"], 11)).line(&names),
+            "7\t    Script 4730\t5, … +9\t"
         );
         assert_eq!(
-            row(run(0, 12, 0, &["393217"], 1)).text(&names),
-            "Trigger 12 (393217)"
+            row(run(0, 12, 0, &["393217"], 1)).line(&names),
+            "7\tTrigger 12\t393217\t"
         );
-        assert_eq!(row(run(0, 76, 0, &[], 0)).text(&names), "Trigger 76");
+        assert_eq!(row(run(0, 76, 0, &[], 0)).line(&names), "7\tTrigger 76\t\t");
     }
 
     #[test]
@@ -452,13 +436,13 @@ mod tests {
         let start = run(0, 76, 0, &["12"], 1);
         inspector.finish(32, now, poll(vec![start.clone()], 0));
         assert_eq!(inspector.visible()[0].duration_us, None);
-        assert_eq!(inspector.visible()[0].text(&Names::default()), "Script 12");
+        assert_eq!(inspector.visible()[0].line(&Names::default()), "7\tScript 12\t\t");
         inspector.start(32);
         inspector.finish(32, now, poll(vec![ended(start, 1, 1250)], 0));
         assert_eq!(inspector.visible()[0].duration_us, Some(1250));
         assert_eq!(
-            inspector.visible()[0].text(&Names::default()),
-            "Script 12  1.25 ms"
+            inspector.visible()[0].line(&Names::default()),
+            "7\tScript 12\t\t1.25 ms"
         );
         assert_eq!(duration_text(850), "850 µs");
     }

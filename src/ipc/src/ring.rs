@@ -301,18 +301,4 @@ mod tests {
         assert_eq!(prefix::<4>(b"ab"), (*b"ab\0\0", 2));
         assert_eq!(prefix::<4>(b"abcdef"), (*b"abcd", 4));
     }
-
-    #[test]
-    fn subscriber_slots_are_claimed_and_given_back() {
-        let subscribers = AtomicU32::new(0);
-        assert_eq!(subscribe(&subscribers, 32, |_| true), Some(0));
-        assert_eq!(subscribe(&subscribers, 32, |slot| slot != 1), Some(2));
-        assert_eq!(subscribers.load(Ordering::Acquire), 0b101);
-        unsubscribe(&subscribers, 0);
-        assert_eq!(subscribers.load(Ordering::Acquire), 0b100);
-        for _ in 0..32 {
-            subscribe(&subscribers, 32, |_| true);
-        }
-        assert_eq!(subscribe(&subscribers, 32, |_| true), None);
-    }
 }

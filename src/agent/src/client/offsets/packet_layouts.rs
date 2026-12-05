@@ -498,13 +498,6 @@ pub fn find_packet_layouts(pe: &Pe, packets: &Packets) -> Result<PacketLayouts, 
             }
         }
         let size = sizes[opcode];
-        #[cfg(test)]
-        if std::env::var("PACKET_DEBUG").is_ok() {
-            eprintln!(
-                "opcode {opcode} size {size} case {case:x}: {:?}",
-                found.iter().map(Field::spelling).collect::<Vec<_>>()
-            );
-        }
         let width: usize = found.iter().map(|f| f.shifts.len()).sum();
         let layout = match size {
             0 => Some(Vec::new()),

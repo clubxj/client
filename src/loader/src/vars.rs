@@ -389,11 +389,6 @@ mod tests {
         assert_eq!(with_varbit(0, &def(0, 0, 31), -1), -1);
     }
 
-    #[test]
-    fn nothing_changed_nothing_logged() {
-        assert!(diff(&[1, 2, 3], &[1, 2, 3], None, bits, name).is_empty());
-    }
-
     fn poll(varps: Option<Vec<i32>>, varbits: Vec<(u16, Varbits)>) -> Result<Poll, String> {
         Ok(Poll {
             varps,

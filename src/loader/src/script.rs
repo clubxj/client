@@ -1083,6 +1083,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "runs a script on a running client that has the agent loaded"]
     fn game_state_and_connection_read_a_real_client() {
         let Some(client) = live_client() else { return };
         let (lines, end) = run_live(
@@ -1094,36 +1095,6 @@ mod tests {
              assert(conn ~= nil, err2)\n\
              print('width', conn.width, 'height', conn.height)\n\
              assert(conn.width > 0 and conn.height > 0)",
-        );
-        assert_eq!(end, Some((Ok(()), false)), "{lines:?}");
-    }
-
-    #[test]
-    #[ignore]
-    fn lib_against_a_real_client() {
-        let Some(client) = live_client() else { return };
-        let (lines, end) = run_live(
-            &client,
-            "local Player = require('player')\n\
-             local SidePanels = require('side_panels')\n\
-             local Stats = require('stats')\n\
-             local Players = require('players')\n\
-             local Ticks = require('ticks')\n\
-             print('name', assert(Player.name()))\n\
-             print('position', assert(Player.position()))\n\
-             print('run', Player.run_energy(), Player.is_running(), 'weight', Player.weight())\n\
-             print('hp', Player.hitpoints()) print('prayer', Player.prayer())\n\
-             print('spec', Player.special_attack(), Player.special_attack_enabled(), Player.poison())\n\
-             print('attack', Stats.level('attack'), Stats.xp('Attack'))\n\
-             print('me', assert(Players.me()).index)\n\
-             local before = assert(SidePanels.current())\n\
-             print('tab', SidePanels.name(before))\n\
-             assert(SidePanels.open('stats'))\n\
-             print('opened', SidePanels.name(assert(SidePanels.current())))\n\
-             assert(SidePanels.open(before))\n\
-             print('back to', SidePanels.name(assert(SidePanels.current())))\n\
-             local t = assert(Ticks.current())\n\
-             print('tick', t, 'next', assert(Ticks.wait(1)))",
         );
         assert_eq!(end, Some((Ok(()), false)), "{lines:?}");
     }

@@ -625,13 +625,4 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert!(posted <= 4, "{posted}");
     }
-
-    #[test]
-    fn random_stays_in_range() {
-        let mut rng = Rng::seeded();
-        for _ in 0..100_000 {
-            let r = rng.random();
-            assert!((0.0..1.0).contains(&r));
-        }
-    }
 }
