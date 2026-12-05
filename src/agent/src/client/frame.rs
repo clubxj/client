@@ -1,8 +1,3 @@
-//! The game thread's frame (see `offsets::frame`). The per-frame work that reads client memory
-//! (drawn models, act, menu) runs right after the client's draw step, on the game thread, in
-//! every renderer mode. The swap hook keeps only the OpenGL work, because some modes present
-//! from a render thread of their own.
-
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
@@ -32,19 +27,15 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static OFFSET_X: AtomicI32 = AtomicI32::new(0);
 static OFFSET_Y: AtomicI32 = AtomicI32::new(0);
 
-/// Whether the draw step hook runs the per-frame work; until then the swap hook does.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
 
-/// The viewport's offset in the window, top-down, as the swap hook last read it.
 pub fn set_viewport_offset(x: i32, y: i32) {
     OFFSET_X.store(x, Ordering::Relaxed);
     OFFSET_Y.store(y, Ordering::Relaxed);
 }
 
-/// The frame's work on client memory: publish the drawn models, advance the act job, copy the
-/// finished menu for the worker.
 pub fn on_frame(offset: (i32, i32)) {
     let _ = catch_unwind(super::drawn::on_frame);
     let _ = catch_unwind(|| super::act::on_frame(offset));
@@ -93,8 +84,6 @@ unsafe fn hook_draw(app: u64) {
     }
 }
 
-/// Hooks the draw step from the first tick, where the app object is at hand, so the draw
-/// step's address comes from its vtable rather than being guessed.
 unsafe extern "system" fn tick(app: u64, delta: f32) {
     let _call = HookCall::enter();
     if !DRAW_TRIED.swap(true, Ordering::AcqRel) {
@@ -120,8 +109,6 @@ pub unsafe fn hook(module_base: u64, image_size: u64, rule: Frame) {
     );
 }
 
-/// Leaves `active` set: once the draw step took the per-frame work, the swap hook must not take
-/// it back on a render thread while the agent unloads.
 pub unsafe fn unhook() {
     detour::disable(
         DRAW.get(),

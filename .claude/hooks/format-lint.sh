@@ -18,6 +18,10 @@ if [[ $f == "$root"/sdk/luau/*.luau ]]; then
 	exit 0
 fi
 [[ $f == *.rs && $f != "$root"/target/* && $f != "$root"/archive/* ]] || exit 0
+if ! comments=$(ast-grep scan --report-style short "$f" 2>&1); then
+	printf 'Lint issues in %s:\n%s\n' "$f" "$comments" >&2
+	exit 2
+fi
 dir=$(dirname "$f")
 while [[ $dir != "$root" && ! -f $dir/Cargo.toml ]]; do dir=$(dirname "$dir"); done
 cd "$dir" || exit 0

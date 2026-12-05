@@ -389,11 +389,6 @@ fn post(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Result<()
     Ok(())
 }
 
-/// Puts this thread in `window`'s DPI awareness until dropped. Windows rescales the
-/// coordinates of mouse messages posted from a thread of another awareness, and gives
-/// cursor and screen positions in the calling thread's: a DPI-unaware injector posting
-/// to a per-monitor aware client at 125% lands every move 1.25x too far. In the
-/// window's own awareness, coordinates are the client's.
 pub(crate) struct DpiOf(DPI_AWARENESS_CONTEXT);
 
 impl DpiOf {

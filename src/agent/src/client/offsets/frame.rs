@@ -1,10 +1,5 @@
 use super::*;
 
-/// The game thread's frame. `tick(app, f32)` runs the update steps, then the draw step
-/// `app->vtable[draw_slot](app, f32)` when the renderer takes a frame, then presents when the
-/// client draws on its own thread. When the client hands frames to a render thread, the
-/// present (and so the swap) runs there instead, but `tick` and the draw step stay on the
-/// game thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Frame {
     pub tick: u32,
@@ -79,8 +74,6 @@ fn passes_float(instrs: &[Instruction], call: usize) -> bool {
         .any(|i| i.op0_kind() == OpKind::Register && i.op0_register() == Register::XMM1)
 }
 
-/// The update call is `vtable[d]` and the draw call after it is `vtable[d + 8]`, which passes
-/// the frame's float in `xmm1`.
 fn draw_slot(instrs: &[Instruction]) -> Option<u32> {
     let slots: Vec<(usize, u32)> = instrs
         .iter()
@@ -124,16 +117,14 @@ mod tests {
 
     #[test]
     fn pairs_the_update_and_draw_slots() {
-        // call [rax+0F0h]; call [rbx+18h]; movaps xmm1,xmm6; call [rax+0F8h]
-        let code = [
+        let update_then_draw = [
             0xff, 0x90, 0xf0, 0x00, 0x00, 0x00, 0xff, 0x53, 0x18, 0x0f, 0x28, 0xce, 0xff, 0x90,
             0xf8, 0x00, 0x00, 0x00,
         ];
-        assert_eq!(draw_slot(&decode(&code, 0x1000)), Some(0xf8));
-        assert_eq!(draw_slot(&decode(&code[..9], 0x1000)), None);
-        // call [rax+10h]; call [rax+18h]: no float passed
-        let unrelated = [0xff, 0x50, 0x10, 0xff, 0x50, 0x18];
-        assert_eq!(draw_slot(&decode(&unrelated, 0x1000)), None);
+        assert_eq!(draw_slot(&decode(&update_then_draw, 0x1000)), Some(0xf8));
+        assert_eq!(draw_slot(&decode(&update_then_draw[..9], 0x1000)), None);
+        let pair_without_float = [0xff, 0x50, 0x10, 0xff, 0x50, 0x18];
+        assert_eq!(draw_slot(&decode(&pair_without_float, 0x1000)), None);
     }
 
     #[test]

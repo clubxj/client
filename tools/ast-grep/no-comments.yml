@@ -1,0 +1,10 @@
+id: no-comments
+language: rust
+severity: error
+message: Comments are not allowed. Make the code say it, or put the why in docs/.
+rule:
+  any:
+    - kind: line_comment
+    - kind: block_comment
+ignores:
+  - src/injector/src/wind_mouse.rs

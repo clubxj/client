@@ -36,6 +36,7 @@ Automates the native game client (C++ x64 PE) on Windows, or on Linux with the c
 ## Build
 
 - Aliases in `.cargo/config.toml`: `cargo fast-win` (injector with its embedded agent, `fast` profile), `cargo fast-loader`, `cargo b-injector`/`b-loader` (release, separate target dirs so they build in parallel), `cargo lint` (clippy, Windows target).
+- `ast-grep scan` bans comments, doc comments included, in Rust (`sgconfig.yml`, rules in `tools/ast-grep/`). `src/injector/src/wind_mouse.rs` is exempt because it keeps the upstream license notice.
 - Outputs: `target/x86_64-pc-windows-gnu/<profile>/injector.exe`, `target/<profile>/loader`. The agent alone lands in `target/embedded-agent/x86_64-pc-windows-gnu/<profile>/agent.dll`.
 - The agent's tests only build for the Windows target.
 - Editions: `agent`, `ipc` 2021; `decode`, `injector`, `loader` 2024.
