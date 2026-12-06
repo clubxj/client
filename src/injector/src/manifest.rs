@@ -33,16 +33,21 @@ impl Announcements {
         self.drops.contains(&id)
     }
 
-    fn validate(&self) -> Result<(), String> {
-        for (i, skill) in self.skills.iter().enumerate() {
-            if !ipc::state::SKILL_NAMES.contains(&skill.as_str()) {
+    fn validate(&mut self) -> Result<(), String> {
+        for i in 0..self.skills.len() {
+            let skill = &self.skills[i];
+            let Some(name) = ipc::state::SKILL_NAMES
+                .iter()
+                .find(|name| name.eq_ignore_ascii_case(skill))
+            else {
                 return Err(format!(
                     "announcements: \"{skill}\" isn't a skill; skills are named as in the game, such as \"Mining\""
                 ));
-            }
-            if self.skills[..i].contains(skill) {
+            };
+            if self.skills[..i].iter().any(|listed| listed == name) {
                 return Err(format!("announcements: \"{skill}\" is listed twice"));
             }
+            self.skills[i] = (*name).to_owned();
         }
         if self.drops.len() > MAX_ANNOUNCED_DROPS {
             return Err(format!(
@@ -120,7 +125,7 @@ impl Manifest {
         {
             return Err(format!("{FILE_NAME}: announcements is an object"));
         }
-        let manifest: Self =
+        let mut manifest: Self =
             serde_json::from_value(value).map_err(|e| format!("{FILE_NAME}: {e}"))?;
         manifest
             .validate()
@@ -145,7 +150,7 @@ impl Manifest {
             .map_or(Ok(None), |dir| Self::read(&dir.join(FILE_NAME)))
     }
 
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&mut self) -> Result<(), String> {
         if !(1..=MAX_FINISH_GRACE_MINUTES).contains(&self.finish_grace_minutes) {
             return Err(format!(
                 "finish_grace_minutes is 1 to {MAX_FINISH_GRACE_MINUTES}"
@@ -174,7 +179,7 @@ impl Manifest {
         if let Some(settings) = &self.settings {
             crate::form::validate(settings).map_err(|e| format!("settings: {e}"))?;
         }
-        if let Some(announcements) = &self.announcements {
+        if let Some(announcements) = &mut self.announcements {
             announcements.validate()?;
         }
         Ok(())
@@ -210,10 +215,11 @@ mod tests {
             "finish_grace_minutes": 10,
             "auto_forward": false,
             "settings": { "fields": [{ "id": "eat_at", "kind": "number", "default": 50 }] },
-            "announcements": { "skills": ["Mining", "Smithing"], "drops": [21270, 13582] }
+            "announcements": { "skills": ["mining", "SMITHING"], "drops": [21270, 13582] }
         }))
         .unwrap();
         let announcements = manifest.announcements.as_ref().unwrap();
+        assert_eq!(announcements.skills, ["Mining", "Smithing"]);
         assert!(announcements.skill("Mining") && !announcements.skill("Crafting"));
         assert!(announcements.drop(13582) && !announcements.drop(995));
         assert!(manifest.queueable);
@@ -236,7 +242,8 @@ mod tests {
             json!({ "goals": [{ "id": "a", "label": "A" }, { "id": "a", "label": "B" }] }),
             json!({ "settings": { "fields": [{ "id": "x", "kind": "slider" }] } }),
             json!({ "announcements": { "skill": ["Mining"] } }),
-            json!({ "announcements": { "skills": ["mining"] } }),
+            json!({ "announcements": { "skills": ["Minning"] } }),
+            json!({ "announcements": { "skills": ["Mining", "mining"] } }),
             json!({ "announcements": { "skills": ["Mining", "Mining"] } }),
             json!({ "announcements": { "drops": [0] } }),
             json!({ "announcements": { "drops": [-1] } }),
