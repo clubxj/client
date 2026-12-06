@@ -621,7 +621,7 @@ impl LoaderApp {
                     .gap(theme::LINE_GAP)
                     .child(widgets::heading("VOLCREN Discord"))
                     .child(widgets::weak(
-                        "Shares your level-ups and drops in the achievements channel of the VOLCREN Discord, mentioning you. Only scripts that opt in can announce, and the server checks each one first. Your account names are never sent.",
+                        "Shares your level-ups and drops in the achievements channel of the VOLCREN Discord, mentioning you. Only scripts that opt in can announce, and the server checks each one first. Your account names are never sent but your discord username will be visible.",
                     ))
                     .child(grid_cell().child(fields::checkbox(
                         "notify-announce",
@@ -848,7 +848,11 @@ pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
 pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 3] = [
     (NetworkTab::Http, ICON_HTTP, "HTTP"),
     (NetworkTab::Proxies, ICON_PROXIES, "Proxies"),
-    (NetworkTab::Notifications, ICON_NOTIFICATIONS, "Notifications"),
+    (
+        NetworkTab::Notifications,
+        ICON_NOTIFICATIONS,
+        "Notifications",
+    ),
 ];
 
 fn grid_cell() -> Div {
