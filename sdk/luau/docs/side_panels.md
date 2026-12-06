@@ -96,7 +96,7 @@ Definition:
 ```luau
 function SidePanels.button(tab: number | string): Widget?
 ```
-The tab's button widget. Nil when not logged in, the tab is unknown, or the current root interface's layout isn't known.
+The tab's button widget in the fixed, resizable classic or resizable modern layout. Nil when not logged in, the tab is unknown, or the root interface is none of these.
 
 Example:
 ```luau

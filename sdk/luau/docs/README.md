@@ -77,6 +77,7 @@
 - [Logout](logout.md)
 - [Magic](magic.md)
 - [Prayer](prayer.md)
+- [SettingsSide](settings_side.md)
 - [SidePanels](side_panels.md)
 - [Stats](stats.md)
 - [Worldswitcher](worldswitcher.md)
