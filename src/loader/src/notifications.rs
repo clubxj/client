@@ -84,6 +84,7 @@ pub struct Settings {
     pub run_ended_url: String,
     pub messages: bool,
     pub messages_url: String,
+    pub announce: bool,
 }
 
 impl Default for Settings {
@@ -101,6 +102,7 @@ impl Default for Settings {
             run_ended_url: String::new(),
             messages: true,
             messages_url: String::new(),
+            announce: false,
         }
     }
 }
@@ -212,6 +214,7 @@ pub enum Event {
         quantity: u64,
         value: u64,
         notable: bool,
+        id: Option<u32>,
     },
     Message(String),
     RunEnded(Ending),
@@ -236,14 +239,42 @@ impl Event {
                 quantity,
                 value,
                 notable,
+                id,
             } => Self::Drop {
                 item,
                 quantity,
                 value,
                 notable,
+                id,
             },
             injector::form::Notification::Message { text } => Self::Message(text),
         }
+    }
+}
+
+pub fn achievements(
+    event: &Event,
+    announcements: &injector::manifest::Announcements,
+) -> Vec<crate::api::models::Achievement> {
+    use crate::api::models::Achievement;
+    match event {
+        Event::LevelUps(levels) => levels
+            .iter()
+            .filter(|(skill, _)| announcements.skill(skill))
+            .map(|(skill, level)| Achievement::Level {
+                skill: skill.clone(),
+                level: *level,
+            })
+            .collect(),
+        Event::Drop {
+            id: Some(id),
+            quantity,
+            ..
+        } if announcements.drop(*id) => vec![Achievement::Drop {
+            item_id: *id,
+            quantity: *quantity,
+        }],
+        _ => Vec::new(),
     }
 }
 
@@ -340,6 +371,7 @@ pub fn body(notice: &Notice) -> Value {
             quantity,
             value,
             notable,
+            ..
         } => {
             let stack = match quantity {
                 1 => escape(item),
@@ -637,6 +669,7 @@ mod tests {
             quantity: 1,
             value,
             notable,
+            id: None,
         };
         assert_eq!(settings.wants(drop(99_999, false)), None);
         assert!(settings.wants(drop(100_000, false)).is_some());
@@ -658,12 +691,65 @@ mod tests {
     }
 
     #[test]
+    fn only_what_the_manifest_lists_is_announced() {
+        use crate::api::models::Achievement;
+        let announcements = injector::manifest::Announcements {
+            skills: vec!["Mining".into()],
+            drops: vec![4151],
+        };
+        assert_eq!(
+            achievements(
+                &Event::LevelUps(vec![("Mining".into(), 85), ("Hitpoints".into(), 90)]),
+                &announcements
+            ),
+            vec![Achievement::Level {
+                skill: "Mining".into(),
+                level: 85
+            }]
+        );
+        let drop = |id| Event::Drop {
+            item: "Abyssal whip".into(),
+            quantity: 2,
+            value: 0,
+            notable: false,
+            id,
+        };
+        assert_eq!(
+            achievements(&drop(Some(4151)), &announcements),
+            vec![Achievement::Drop {
+                item_id: 4151,
+                quantity: 2
+            }]
+        );
+        assert!(achievements(&drop(Some(995)), &announcements).is_empty());
+        assert!(achievements(&drop(None), &announcements).is_empty());
+        assert!(achievements(&Event::Message("hi".into()), &announcements).is_empty());
+        assert_eq!(
+            serde_json::to_value(Achievement::Drop {
+                item_id: 4151,
+                quantity: 2
+            })
+            .unwrap(),
+            json!({ "kind": "drop", "item_id": 4151, "quantity": 2 })
+        );
+        assert_eq!(
+            serde_json::to_value(Achievement::Level {
+                skill: "Mining".into(),
+                level: 85
+            })
+            .unwrap(),
+            json!({ "kind": "level", "skill": "Mining", "level": 85 })
+        );
+    }
+
+    #[test]
     fn the_body_is_a_discord_embed_that_pings_no_one() {
         let body = body(&notice(Event::Drop {
             item: "Dragon_bones @everyone".into(),
             quantity: 2500,
             value: 6_250_000,
             notable: false,
+            id: Some(536),
         }));
         assert_eq!(body["allowed_mentions"]["parse"], json!([]));
         let embed = &body["embeds"][0];

@@ -64,7 +64,7 @@ Usage: `injector run [--script <path>] [--sdk <dir>] [pid]`. Lines are `\u{1e}`-
 - Then optional `MODULES <len>` + JSON `{path: source}` (the decrypted store files, served from memory), then `SCRIPT <len>` + source. Without `SCRIPT`, all of stdin is the source (hand runs).
 - After the script, stdin carries `ANTIBAN`, `PRICES`, `ACCOUNTS`, `DEBUG`, `SKIP`, `UPDATE` (`form_update()`), `FINISH` (`finish_requested()` turns true and stays true), `PAUSE <0|1>`; any other line answers the pending request. When stdin closes the run exits at once, so it never outlives its loader.
 - **Pause** is cooperative: under Wine the loader's child is `start.exe`, and Windows has no signal to suspend it. A run prints `PAUSABLE` once it has read the script, and the loader sends `PAUSE` only to such a run, since an older injector would take the line as a reply. While paused, the Luau interrupt holds the script at its next instruction and the input worker before its next input; a host call already running finishes first. `time()` leaves out paused time.
-- `report_notification` writes a `NOTIFY` line (`form::Notification`, validated on both sides); the loader alone decides whether it reaches the user's webhook.
+- `report_notification` writes a `NOTIFY` line (`form::Notification`, validated on both sides); the loader alone decides whether it reaches the user's webhook. A drop's `id` is optional, since loaders read lines from injectors pinned to releases that don't send it; only a drop with one can be announced in the VOLCREN Discord.
 - `report_exit("done" | "blocked", reason?)` writes `EXIT`. The loader treats a clean exit without one as done, and an error or a kill as failed.
 
 ## `require`

@@ -12,7 +12,7 @@ Definition:
 ```luau
 function Notify.drop(item: Item.Item, quantity: number?, notable: boolean?)
 ```
-Reports a drop of `quantity` (default 1) of `item`, an id or a name. The name and the stack's value come from [ItemData](item_data.md); an untraded item, or prices that couldn't be downloaded, count as worth 0. The user's minimum value filters drops unless `notable` is true: use it for what is rare whatever it's worth, such as a pet or a unique.
+Reports a drop of `quantity` (default 1) of `item`, an id or a name. The name and the stack's value come from [ItemData](item_data.md); an untraded item, or prices that couldn't be downloaded, count as worth 0. The user's minimum value filters drops unless `notable` is true: use it for what is rare whatever it's worth, such as a pet or a unique. A drop of an item id listed under `announcements` in the script's `manifest.json` (see [Host.settings](host.md)) can also be announced in the VOLCREN Discord, for users who turn it on; the server names and values it there, and an item given by a name the price data doesn't know has no id, so it is never announced.
 
 Example:
 ```luau

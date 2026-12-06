@@ -1143,6 +1143,7 @@ mod fakes {
             rank: 0,
             fee: 0,
             fee_charged: 0,
+            announcements: None,
         });
         let mut run = Run::new(
             id,

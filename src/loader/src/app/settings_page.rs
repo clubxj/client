@@ -522,7 +522,7 @@ impl LoaderApp {
                     }),
                 )
             }
-            NetworkTab::Webhook => (self.render_notifications(inputs, window, cx), None),
+            NetworkTab::Notifications => (self.render_notifications(inputs, window, cx), None),
         }
     }
 
@@ -619,7 +619,24 @@ impl LoaderApp {
                     .flex()
                     .flex_col()
                     .gap(theme::LINE_GAP)
-                    .child(widgets::heading("Notifications"))
+                    .child(widgets::heading("VOLCREN Discord"))
+                    .child(widgets::weak(
+                        "Shares your level-ups and drops in the achievements channel of the VOLCREN Discord, mentioning you. Only scripts that opt in can announce, and the server checks each one first. Your account names are never sent.",
+                    ))
+                    .child(grid_cell().child(fields::checkbox(
+                        "notify-announce",
+                        "Announce level-ups and drops in the VOLCREN Discord",
+                        settings.announce,
+                        true,
+                        change(|s, on| s.announce = on),
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::LINE_GAP)
+                    .child(widgets::heading("Webhooks"))
                     .child(widgets::weak(
                         "Messages about your runs, sent by this loader to a webhook of yours, such as a Discord channel's. Each kind can go to its own webhook. The URLs stay on this computer, and scripts can't reach them.",
                     )),
@@ -831,7 +848,7 @@ pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
 pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 3] = [
     (NetworkTab::Http, ICON_HTTP, "HTTP"),
     (NetworkTab::Proxies, ICON_PROXIES, "Proxies"),
-    (NetworkTab::Webhook, ICON_WEBHOOK, "Webhooks"),
+    (NetworkTab::Notifications, ICON_NOTIFICATIONS, "Notifications"),
 ];
 
 fn grid_cell() -> Div {
@@ -872,8 +889,9 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         ("network-proxies-empty", |app| {
             app.page = Page::Settings(SettingsTab::Network(NetworkTab::Proxies))
         }),
-        ("network-webhook", |app| {
-            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Webhook));
+        ("network-notifications", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Notifications));
+            app.notifier.settings.announce = true;
             app.notifier.settings.url = "https://discord.com/api/webhooks/1/token".into();
             app.notifier.settings.min_value = 100_000;
             app.notifier.settings.drops_url = "https://discord.com/api/webhooks/2/token".into();

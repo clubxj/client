@@ -335,7 +335,7 @@ Host.settings: () -> { [string]: any }
 ```
 The values the user set before the script started, by field id; an empty table when the script has no settings. Settings are declared, not asked for: the `settings` of the `manifest.json` beside the entry file, which the loader shows before anything starts (and, for a store script, before the session is billed). `injector run` without the loader uses the manifest's defaults.
 
-`manifest.json` holds `settings` (the form below), `queueable` (the loader's queue may run the script: it starts from any safe idle state, checks `Host.finish_requested` and reports `Host.report_exit`), `goals` (`[{ "id", "label" }]`, ids of `Host.report_counters` counters a queue entry can stop at) and `finish_grace_minutes` (1 to 120, default 5: how long the queue waits after `FINISH` before stopping the script). Unknown keys are refused at upload.
+`manifest.json` holds `settings` (the form below), `queueable` (the loader's queue may run the script: it starts from any safe idle state, checks `Host.finish_requested` and reports `Host.report_exit`), `goals` (`[{ "id", "label" }]`, ids of `Host.report_counters` counters a queue entry can stop at) `finish_grace_minutes` (1 to 120, default 5: how long the queue waits after `FINISH` before stopping the script) and `announcements` (`{ "skills": ["Mining"], "drops": [21270] }`, both optional: the skills the script gains experience in and the item ids of drops worth showing, which users who turn it on in the loader may announce in the VOLCREN Discord; a script without it announces nothing). Skills are named as in the game; at most 500 drops. Unknown keys are refused at upload.
 
 Field kinds: `label`, `check`, `number`, `text`, `choice`, `list` (ticked rows, `items = [{ id, label, default }]` giving `{ id = true }`), `grid`, `loot_table` and `tasks` (see below), `equipment`, `inventory`, `prayer`. The last three add a loader tab where the user captures and edits layouts; the value is the chosen `EquipmentLayout`, `InventoryLayout` or `PrayerLayout`, or nil. `equipment`/`inventory` take `required` (`LayoutRequirement`s padlocked into every layout); `prayer` takes `locked` (keys the script controls, excluded from layouts). Values and layouts are remembered per script title.
 
@@ -1907,7 +1907,7 @@ Definition:
 ```luau
 Host.report_notification: (notification: Notification) -> ()
 ```
-Asks the loader to send a notification to the user's webhook. A `drop` is `{ item, quantity, value, notable? }`, with `value` the stack's total in coins; the user's minimum value filters it unless `notable` is true. A `message` is `{ text }`, 1 to 500 characters. The loader decides whether anything is sent: the user picks which kinds they get, and it sends at most 5 a minute per run. Use [Notify](notify.md).
+Asks the loader to send a notification to the user's webhook. A `drop` is `{ item, quantity, value, notable?, id? }`, with `value` the stack's total in coins; the user's minimum value filters it unless `notable` is true. `id` (a whole number from 1 to 2147483647) is the item's id: only a drop with one can be announced in the VOLCREN Discord, when the script's `manifest.json` lists it under `announcements`. A `message` is `{ text }`, 1 to 500 characters. The loader decides whether anything is sent: the user picks which kinds they get, and it sends at most 5 a minute per run. Use [Notify](notify.md).
 
 Example:
 ```luau

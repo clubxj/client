@@ -148,7 +148,16 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - The tab shows the agent's applied mask, not what was asked, polled every `hider::POLL_EVERY` while open, so a box the agent turned off turns off here too. A read asked before the latest change is dropped, so a poll can't undo a click.
 - Nothing is saved. The boxes are greyed out unless this loader's own agent is loaded, since an older one speaks another protocol.
 
-## Webhook notifications
+## Notifications
+
+### VOLCREN Discord announcements
+
+- Off by default (`announce` in the notifications settings). When on, a store run's level-ups and script drops are also posted to `POST /launcher/sessions/:id/achievements`, whatever the user's webhook URLs and filters say. Agent runs and the queue's log-out run never announce.
+- Only what the live revision's manifest lists under `announcements` is posted: level-ups in its `skills`, and drops whose item id is in its `drops`. The manifest is the one cached for the session's revision; a run whose revision doesn't match the cache announces nothing. A drop needs the item id from `Notify.drop`, which revisions pinned to releases before it don't send.
+- The request carries only the session, the skill and level or the item id and quantity. The server checks them, names and values the drop, picks the thresholds and writes the message, so nothing a script or the loader says reaches the channel as text, and no account name or hash is ever sent.
+- A refusal (422) is normal, such as a level below the server's threshold, and is dropped silently. Any other failure is a warning in the run's log once per run.
+
+### Webhooks
 
 - The loader posts to the user's webhook itself, from one thread, so a slow webhook never holds up the window or a run. At most 50 wait; past that one is dropped and logged. A 429 waits for Discord's `retry_after` (at most 60 s, 3 times); any other failure drops the message.
 - The URLs are kept in `app.ron` and never pass through the whitelist: putting a webhook's host on it would let every script post to any webhook on that host. Scripts reach the user's channels only through `NOTIFY` lines, and the loader decides what is sent. The URLs are never logged.

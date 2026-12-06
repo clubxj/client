@@ -241,6 +241,19 @@ pub struct Heartbeat {
     pub fee_charged: Option<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Achievement {
+    Level { skill: String, level: i64 },
+    Drop { item_id: u32, quantity: u64 },
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Posted {
+    #[serde(default)]
+    pub posted: bool,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Ended {
     #[serde(default)]

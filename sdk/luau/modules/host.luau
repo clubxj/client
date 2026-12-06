@@ -31,6 +31,7 @@ export type Notification =
 		quantity: number,
 		value: number,
 		notable: boolean?,
+		id: number?,
 	}
 	| {
 		kind: "message",

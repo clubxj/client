@@ -193,6 +193,7 @@ pub(super) fn fake_run(
         rank: 1,
         fee,
         fee_charged,
+        announcements: None,
     });
     let target = super::store_page::fake_target(pid);
     let mut run = Run::new(

@@ -15,6 +15,13 @@ local function item_name(item: Item.Item, data: ItemData.ItemPrice?): string
 	return item
 end
 
+local function item_id(item: Item.Item, data: ItemData.ItemPrice?): number?
+	if type(item) == "number" then
+		return item
+	end
+	return data and data.id
+end
+
 function Notify.drop(item: Item.Item, quantity: number?, notable: boolean?)
 	local amount = quantity or 1
 	local data = ItemData.price_data(item)
@@ -25,6 +32,7 @@ function Notify.drop(item: Item.Item, quantity: number?, notable: boolean?)
 		quantity = amount,
 		value = price * amount,
 		notable = notable,
+		id = item_id(item, data),
 	})
 end
 

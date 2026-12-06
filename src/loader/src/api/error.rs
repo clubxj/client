@@ -9,6 +9,7 @@ pub enum ApiError {
     Forbidden(String),
     InsufficientCredits { required: Option<i64> },
     NotFound(String),
+    Refused(String),
     Network(String),
     Server(String),
 }
@@ -26,9 +27,10 @@ impl fmt::Display for ApiError {
                 credits_label(*required as f64)
             ),
             Self::InsufficientCredits { required: None } => write!(f, "Not enough CREDIT."),
-            Self::Forbidden(message) | Self::NotFound(message) | Self::Server(message) => {
-                write!(f, "{message}")
-            }
+            Self::Forbidden(message)
+            | Self::NotFound(message)
+            | Self::Refused(message)
+            | Self::Server(message) => write!(f, "{message}"),
             Self::Network(message) => write!(f, "Can't reach Volcren: {message}"),
         }
     }
@@ -58,6 +60,7 @@ impl ApiError {
             },
             403 => Self::Forbidden(message),
             404 => Self::NotFound(message),
+            422 => Self::Refused(message),
             _ => Self::Server(message),
         }
     }
@@ -90,6 +93,10 @@ mod tests {
         assert_eq!(
             ApiError::from_status(409, body(r#"{"error":"no live revision"}"#)),
             ApiError::Server("no live revision".into())
+        );
+        assert_eq!(
+            ApiError::from_status(422, body(r#"{"error":"below the threshold"}"#)),
+            ApiError::Refused("below the threshold".into())
         );
         assert_eq!(
             ApiError::from_status(500, body("{}")),

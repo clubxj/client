@@ -233,6 +233,11 @@ enum Event {
         result: Result<(), String>,
     },
     RunKept(Result<(), String>),
+    Announced {
+        run: u64,
+        achievement: crate::api::models::Achievement,
+        result: Result<crate::api::models::Posted, ApiError>,
+    },
 }
 
 struct StoreRun {
@@ -244,6 +249,7 @@ struct StoreRun {
     rank: i64,
     fee: i64,
     fee_charged: i64,
+    announcements: Option<injector::manifest::Announcements>,
 }
 
 impl StoreRun {
@@ -305,6 +311,7 @@ struct Run {
     account: Option<String>,
     notices: crate::notifications::Allowance,
     notify: bool,
+    announce_warned: bool,
 }
 
 impl Run {
@@ -347,6 +354,7 @@ impl Run {
             account: None,
             notices: Default::default(),
             notify: true,
+            announce_warned: false,
         }
     }
 
@@ -530,7 +538,7 @@ const ICON_INTERFACE: &str = "\u{f1fc}";
 const ICON_TRANSPORTATION: &str = "\u{f277}";
 const ICON_HTTP: &str = "\u{f0ac}";
 const ICON_PROXIES: &str = "\u{f0ec}";
-const ICON_WEBHOOK: &str = "\u{f0f3}";
+const ICON_NOTIFICATIONS: &str = "\u{f0f3}";
 const ICON_STOP: &str = "\u{f04d}";
 const ICON_CANCEL: &str = "\u{f00d}";
 const ICON_RESTART: &str = "\u{f01e}";
@@ -652,7 +660,7 @@ enum SettingsTab {
 enum NetworkTab {
     Http,
     Proxies,
-    Webhook,
+    Notifications,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -3460,7 +3468,9 @@ impl LoaderApp {
                         }
                     }
                     if !levels.is_empty() {
-                        self.notify(id, crate::notifications::Event::LevelUps(levels));
+                        let event = crate::notifications::Event::LevelUps(levels);
+                        self.announce(id, &event);
+                        self.notify(id, event);
                     }
                 }
                 Event::RecentSessions(result) => self
@@ -3474,6 +3484,11 @@ impl LoaderApp {
                     kind,
                     result,
                 } => self.feedback.reported(&session_id, kind, result),
+                Event::Announced {
+                    run,
+                    achievement,
+                    result,
+                } => self.announced(run, &achievement, result),
                 Event::RunKept(Ok(())) => {}
                 Event::RunKept(Err(error)) => {
                     self.error(format!("Couldn't keep the run for bug reports: {error}"))
@@ -3716,6 +3731,7 @@ impl LoaderApp {
                 }
             };
             let mut notices = Vec::new();
+            let mut announce = Vec::new();
             for event in events {
                 let finished = matches!(event, ScriptEvent::Finished { .. });
                 let run = &mut self.runs[index];
@@ -3753,6 +3769,7 @@ impl LoaderApp {
                             }
                             event => event,
                         };
+                        announce.push(event.clone());
                         let sent = self.notifier.settings.wants(event.clone()).is_some();
                         if sent && run.notices.take(Instant::now()) {
                             notices.push(event);
@@ -3792,9 +3809,72 @@ impl LoaderApp {
                 }
             }
             let id = self.runs[index].id;
+            for event in announce {
+                self.announce(id, &event);
+            }
             for event in notices {
                 self.notify(id, event);
             }
+        }
+    }
+
+    fn announce(&mut self, id: u64, event: &crate::notifications::Event) {
+        if !self.notifier.settings.announce {
+            return;
+        }
+        let Some(run) = self.run_by_id(id).filter(|run| !run.agent && run.notify) else {
+            return;
+        };
+        let Some((session_id, announcements)) = run.store.as_ref().and_then(|store| {
+            store
+                .announcements
+                .as_ref()
+                .map(|announcements| (store.session_id.clone(), announcements))
+        }) else {
+            return;
+        };
+        for achievement in crate::notifications::achievements(event, announcements) {
+            let session_id = session_id.clone();
+            self.api_job(move |api| Event::Announced {
+                run: id,
+                result: api.announce(&session_id, &achievement),
+                achievement,
+            });
+        }
+    }
+
+    fn announced(
+        &mut self,
+        id: u64,
+        achievement: &crate::api::models::Achievement,
+        result: Result<crate::api::models::Posted, ApiError>,
+    ) {
+        use crate::api::models::Achievement;
+        let Some(run) = self.run_by_id_mut(id) else {
+            return;
+        };
+        match result {
+            Ok(posted) if posted.posted => run.info(match achievement {
+                Achievement::Level { skill, level } => {
+                    format!("Announced level {level} {skill} in the VOLCREN Discord.")
+                }
+                Achievement::Drop { .. } => "Announced the drop in the VOLCREN Discord.".into(),
+            }),
+            Ok(_)
+            | Err(
+                ApiError::Refused(_)
+                | ApiError::NotFound(_)
+                | ApiError::Unauthorized
+                | ApiError::SignedOut(_),
+            ) => {}
+            Err(error) if !run.announce_warned => {
+                run.announce_warned = true;
+                run.log.push_tone(
+                    Tone::Warning,
+                    format!("Couldn't announce in the VOLCREN Discord: {error}"),
+                );
+            }
+            Err(_) => {}
         }
     }
 
@@ -4053,6 +4133,11 @@ impl LoaderApp {
                     rank: prepared.session.rank,
                     fee: prepared.session.fee,
                     fee_charged: 0,
+                    announcements: self
+                        .manifests
+                        .get(&script.id)
+                        .filter(|(revision, _)| *revision == prepared.session.revision)
+                        .and_then(|(_, manifest)| manifest.announcements.clone()),
                 };
                 let id = match configured
                     .filter(|id| self.run_by_id(*id).is_some_and(Run::is_configuring))

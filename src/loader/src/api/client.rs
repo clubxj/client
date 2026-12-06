@@ -10,9 +10,9 @@ use super::{
     config::Config,
     error::{ApiError, ErrorBody},
     models::{
-        AgentBeat, AgentSession, Ended, Heartbeat, Me, Quote, RecentSession, RecentSessions,
-        Redeemed, Removed, Report, Reported, Scored, ScriptContent, ScriptList, ScriptManifest,
-        StartedSession, Stats, StoreScript,
+        Achievement, AgentBeat, AgentSession, Ended, Heartbeat, Me, Posted, Quote, RecentSession,
+        RecentSessions, Redeemed, Removed, Report, Reported, Scored, ScriptContent, ScriptList,
+        ScriptManifest, StartedSession, Stats, StoreScript,
     },
 };
 
@@ -318,6 +318,20 @@ impl Api {
             Some(stats) => self.post(&path, &serde_json::json!({ "stats": stats })),
             None => self.post(&path, &serde_json::json!({})),
         }
+    }
+
+    pub fn announce(
+        &self,
+        session_id: &str,
+        achievement: &Achievement,
+    ) -> Result<Posted, ApiError> {
+        self.post(
+            &format!(
+                "/launcher/sessions/{}/achievements",
+                path_id(session_id, "session")?
+            ),
+            achievement,
+        )
     }
 
     pub fn end_session(&self, session_id: &str) -> Result<Ended, ApiError> {

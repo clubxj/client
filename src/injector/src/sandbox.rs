@@ -1565,6 +1565,11 @@ pub fn run_with_modules(
                     .map_err(invalid)?,
                 value: crate::form::notify_number(note.get("value")?, "value").map_err(invalid)?,
                 notable: note.get::<Option<bool>>("notable")?.unwrap_or(false),
+                id: note
+                    .get::<Option<f64>>("id")?
+                    .map(crate::form::notify_item_id)
+                    .transpose()
+                    .map_err(invalid)?,
             },
             "message" => crate::form::Notification::Message {
                 text: note.get("text")?,
@@ -2711,8 +2716,29 @@ mod tests {
                 quantity: 3,
                 value: 7500,
                 notable: true,
+                id: None,
             }
         );
+        assert_eq!(
+            parsed("report_notification({ kind = 'drop', item = 'Abyssal whip', quantity = 1, value = 1, id = 4151 })")
+                .unwrap(),
+            crate::form::Notification::Drop {
+                item: "Abyssal whip".into(),
+                quantity: 1,
+                value: 1,
+                notable: false,
+                id: Some(4151),
+            }
+        );
+        for id in ["0", "4151.5", "2147483648"] {
+            assert!(
+                parsed(&format!(
+                    "report_notification({{ kind = 'drop', item = 'Coins', quantity = 1, value = 1, id = {id} }})"
+                ))
+                .is_err(),
+                "{id}"
+            );
+        }
         assert_eq!(
             parsed("report_notification({ kind = 'message', text = 'Got a pet' })").unwrap(),
             crate::form::Notification::Message {

@@ -91,6 +91,7 @@ pub const NOTIFY_PREFIX: &str = "\u{1e}NOTIFY ";
 pub const NOTIFY_ITEM_MAX: usize = 100;
 pub const NOTIFY_TEXT_MAX: usize = 500;
 const NOTIFY_NUMBER_MAX: f64 = 9_007_199_254_740_991.0;
+pub const ITEM_ID_MAX: u32 = 2_147_483_647;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -101,6 +102,8 @@ pub enum Notification {
         value: u64,
         #[serde(default)]
         notable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u32>,
     },
     Message {
         text: String,
@@ -122,6 +125,7 @@ impl Notification {
                 quantity,
                 value,
                 notable,
+                id,
             } => {
                 let item = clean(&item);
                 if item.is_empty() || item.chars().count() > NOTIFY_ITEM_MAX {
@@ -132,11 +136,15 @@ impl Notification {
                 if quantity == 0 {
                     return Err("a drop's quantity is at least 1".into());
                 }
+                if id.is_some_and(|id| !(1..=ITEM_ID_MAX).contains(&id)) {
+                    return Err(format!("a drop's id is 1 to {ITEM_ID_MAX}"));
+                }
                 Ok(Self::Drop {
                     item,
                     quantity,
                     value,
                     notable,
+                    id,
                 })
             }
             Self::Message { text } => {
@@ -155,6 +163,14 @@ pub fn notify_number(value: f64, what: &str) -> Result<u64, String> {
         Ok(value.round() as u64)
     } else {
         Err(format!("{what} must be a finite number of 0 or more"))
+    }
+}
+
+pub fn notify_item_id(value: f64) -> Result<u32, String> {
+    if value.fract() == 0.0 && (1.0..=f64::from(ITEM_ID_MAX)).contains(&value) {
+        Ok(value as u32)
+    } else {
+        Err(format!("id must be a whole number from 1 to {ITEM_ID_MAX}"))
     }
 }
 
@@ -1500,6 +1516,29 @@ fn parse_answer(line: &str, what: &str, key: &str) -> Result<Option<String>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drop_ids_are_optional_and_bounded() {
+        let old =
+            parse_notification(r#"{"kind":"drop","item":"Bones","quantity":1,"value":0}"#).unwrap();
+        assert!(matches!(old, Notification::Drop { id: None, .. }));
+        let line = notification_line(&old);
+        assert!(!line.contains("\"id\""));
+        assert!(matches!(
+            parse_notification(r#"{"kind":"drop","item":"Bones","quantity":1,"value":0,"id":526}"#),
+            Some(Notification::Drop { id: Some(526), .. })
+        ));
+        assert!(
+            parse_notification(r#"{"kind":"drop","item":"Bones","quantity":1,"value":0,"id":0}"#)
+                .is_none()
+        );
+        assert!(
+            parse_notification(
+                r#"{"kind":"drop","item":"Bones","quantity":1,"value":0,"id":2147483648}"#
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn updates_are_kept_until_taken() {

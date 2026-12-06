@@ -7,11 +7,61 @@ pub const FILE_NAME: &str = "manifest.json";
 pub const DEFAULT_FINISH_GRACE_MINUTES: u32 = 5;
 pub const MAX_FINISH_GRACE_MINUTES: u32 = 120;
 const MAX_GOALS: usize = 16;
+const MAX_ANNOUNCED_DROPS: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Goal {
     pub id: String,
     pub label: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Announcements {
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub drops: Vec<u32>,
+}
+
+impl Announcements {
+    pub fn skill(&self, name: &str) -> bool {
+        self.skills.iter().any(|skill| skill == name)
+    }
+
+    pub fn drop(&self, id: u32) -> bool {
+        self.drops.contains(&id)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for (i, skill) in self.skills.iter().enumerate() {
+            if !ipc::state::SKILL_NAMES.contains(&skill.as_str()) {
+                return Err(format!(
+                    "announcements: \"{skill}\" isn't a skill; skills are named as in the game, such as \"Mining\""
+                ));
+            }
+            if self.skills[..i].contains(skill) {
+                return Err(format!("announcements: \"{skill}\" is listed twice"));
+            }
+        }
+        if self.drops.len() > MAX_ANNOUNCED_DROPS {
+            return Err(format!(
+                "announcements: at most {MAX_ANNOUNCED_DROPS} drops"
+            ));
+        }
+        for (i, id) in self.drops.iter().enumerate() {
+            if !(1..=crate::form::ITEM_ID_MAX).contains(id) {
+                return Err(format!(
+                    "announcements: a drop is an item id from 1 to {}",
+                    crate::form::ITEM_ID_MAX
+                ));
+            }
+            if self.drops[..i].contains(id) {
+                return Err(format!("announcements: drop {id} is listed twice"));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn default_grace() -> u32 {
@@ -35,6 +85,8 @@ pub struct Manifest {
     pub finish_grace_minutes: u32,
     #[serde(default = "default_auto_forward")]
     pub auto_forward: bool,
+    #[serde(default)]
+    pub announcements: Option<Announcements>,
 }
 
 impl Default for Manifest {
@@ -45,6 +97,7 @@ impl Default for Manifest {
             settings: None,
             finish_grace_minutes: DEFAULT_FINISH_GRACE_MINUTES,
             auto_forward: true,
+            announcements: None,
         }
     }
 }
@@ -60,6 +113,12 @@ impl Manifest {
     pub fn parse(value: Value) -> Result<Self, String> {
         if value.is_null() {
             return Ok(Self::default());
+        }
+        if value
+            .get("announcements")
+            .is_some_and(|announcements| !announcements.is_object())
+        {
+            return Err(format!("{FILE_NAME}: announcements is an object"));
         }
         let manifest: Self =
             serde_json::from_value(value).map_err(|e| format!("{FILE_NAME}: {e}"))?;
@@ -115,6 +174,9 @@ impl Manifest {
         if let Some(settings) = &self.settings {
             crate::form::validate(settings).map_err(|e| format!("settings: {e}"))?;
         }
+        if let Some(announcements) = &self.announcements {
+            announcements.validate()?;
+        }
         Ok(())
     }
 
@@ -147,9 +209,13 @@ mod tests {
             "goals": [{ "id": "kills", "label": "Kills" }],
             "finish_grace_minutes": 10,
             "auto_forward": false,
-            "settings": { "fields": [{ "id": "eat_at", "kind": "number", "default": 50 }] }
+            "settings": { "fields": [{ "id": "eat_at", "kind": "number", "default": 50 }] },
+            "announcements": { "skills": ["Mining", "Smithing"], "drops": [21270, 13582] }
         }))
         .unwrap();
+        let announcements = manifest.announcements.as_ref().unwrap();
+        assert!(announcements.skill("Mining") && !announcements.skill("Crafting"));
+        assert!(announcements.drop(13582) && !announcements.drop(995));
         assert!(manifest.queueable);
         assert_eq!(manifest.finish_grace_minutes, 10);
         assert!(!manifest.auto_forward);
@@ -169,6 +235,17 @@ mod tests {
             json!({ "goals": [{ "id": "kills", "label": "" }] }),
             json!({ "goals": [{ "id": "a", "label": "A" }, { "id": "a", "label": "B" }] }),
             json!({ "settings": { "fields": [{ "id": "x", "kind": "slider" }] } }),
+            json!({ "announcements": { "skill": ["Mining"] } }),
+            json!({ "announcements": { "skills": ["mining"] } }),
+            json!({ "announcements": { "skills": ["Mining", "Mining"] } }),
+            json!({ "announcements": { "drops": [0] } }),
+            json!({ "announcements": { "drops": [-1] } }),
+            json!({ "announcements": { "drops": [1.5] } }),
+            json!({ "announcements": { "drops": [2147483648_u64] } }),
+            json!({ "announcements": { "drops": [526, 526] } }),
+            json!({ "announcements": { "drops": (1..=501).collect::<Vec<u32>>() } }),
+            json!({ "announcements": [] }),
+            json!({ "announcements": null }),
         ] {
             assert!(Manifest::parse(bad.clone()).is_err(), "{bad}");
         }
