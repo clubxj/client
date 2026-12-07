@@ -16,13 +16,20 @@ local Widgets = require("@volcren/widgets")
 
 local Minecart = {}
 
-Minecart.GROUP = 947
-Minecart.TITLE = 3
-Minecart.TITLE_INDEX = 3
+export type List = {
+	group: number,
+	title: number,
+	title_index: number,
+	list: number,
+	close: number,
+	close_index: number?,
+}
+
+Minecart.LISTS = {
+	{ group = 187, title = 0, title_index = 1, list = 3, close = 4 },
+	{ group = 947, title = 3, title_index = 3, list = 9, close = 3, close_index = 4 },
+} :: { List }
 Minecart.TITLE_PREFIX = "Minecart rides"
-Minecart.LIST = 9
-Minecart.CLOSE = 3
-Minecart.CLOSE_INDEX = 4
 Minecart.LOCKED_COLOUR = "5f5f5f"
 Minecart.CANCEL = "(Cancel)"
 Minecart.OBJECT = "Minecart"
@@ -84,16 +91,24 @@ export type Destination = {
 	row: Widget,
 }
 
-function Minecart.is_open(): boolean
-	if not Toplevel.is_open(Minecart.GROUP) then
-		return false
-	end
-	for _, child in ipairs(widget_children(Minecart.GROUP, Minecart.TITLE) or {}) do
-		if child.index == Minecart.TITLE_INDEX then
-			return string.sub(child.text or "", 1, #Minecart.TITLE_PREFIX) == Minecart.TITLE_PREFIX
+local function open_list(): List?
+	for _, list in ipairs(Minecart.LISTS) do
+		if Toplevel.is_open(list.group) then
+			for _, child in ipairs(widget_children(list.group, list.title) or {}) do
+				if
+					child.index == list.title_index
+					and string.sub(child.text or "", 1, #Minecart.TITLE_PREFIX) == Minecart.TITLE_PREFIX
+				then
+					return list
+				end
+			end
 		end
 	end
-	return false
+	return nil
+end
+
+function Minecart.is_open(): boolean
+	return open_list() ~= nil
 end
 
 function Minecart.wait_open(timeout_ms: number?): boolean
@@ -108,10 +123,11 @@ local function split(text: string): (string?, string?, boolean)
 end
 
 function Minecart.destinations(): { Destination }?
-	if not Minecart.is_open() then
+	local list = open_list()
+	if list == nil then
 		return nil
 	end
-	local rows = widget_children(Minecart.GROUP, Minecart.LIST)
+	local rows = widget_children(list.group, list.list)
 	if rows == nil then
 		return nil
 	end
@@ -206,18 +222,24 @@ function Minecart.select(stop: Stop, key_probability: number?): string?
 end
 
 function Minecart.close_button(): Widget?
-	if not Minecart.is_open() then
+	local list = open_list()
+	if list == nil then
 		return nil
 	end
-	return Widgets.shown_child(Minecart.GROUP, Minecart.CLOSE, Minecart.CLOSE_INDEX)
+	if list.close_index == nil then
+		local button = Host.widget(list.group, list.close)
+		return if button ~= nil and not button.hidden then button else nil
+	end
+	return Widgets.shown_child(list.group, list.close, list.close_index)
 end
 
 function Minecart.close(key_probability: number?): boolean
-	if not Minecart.is_open() then
+	local list = open_list()
+	if list == nil then
 		return true
 	end
 	return Toplevel.close(
-		Minecart.GROUP,
+		list.group,
 		Minecart.close_button,
 		if key_probability ~= nil and key_probability > 0 then key_probability else nil
 	)

@@ -84,6 +84,11 @@ Transports.RIDE_SILENT_MS = 25000
 Transports.TICKET_TIMEOUT_MS = 40000
 Transports.TICKET_DONE_MS = 2500
 Transports.TICKET_IDLE_MS = 8000
+Transports.TICKET_STOPS = table.freeze({
+	["2995,9835"] = "Ice Mountain",
+	["2876,9868"] = "White Wolf Mountain",
+	["3141,3504"] = "Grand Exchange",
+}) :: { [string]: string }
 Transports.RIDE_DOCK_PAUSE_MS = { 2500, 4000 }
 Transports.RIDE_NPC_RANGE = 12
 Transports.RIDE_NPC_LOOKS = 8
@@ -2764,7 +2769,7 @@ function Transports.dialogue_pick(options: { { text: string } }, hints: { string
 	return nil
 end
 
-local function buy_ticket(fare: string): boolean
+local function buy_ticket(fare: string, stop: string?): boolean
 	local Player = lib("@volcren/player")
 	local Npcs = lib("@volcren/npcs")
 	local ChatOptions = lib("@volcren/chat_options")
@@ -2800,6 +2805,8 @@ local function buy_ticket(fare: string): boolean
 			for _, option in ipairs(choices) do
 				local text = string.lower(option.text)
 				if pick == nil and string.find(text, "ticket", 1, true) ~= nil then
+					pick = option.text
+				elseif pick == nil and stop ~= nil and string.find(text, string.lower(stop), 1, true) ~= nil then
 					pick = option.text
 				elseif pick == nil and fare ~= "" and string.find(text, fare, 1, true) ~= nil then
 					pick = option.text
@@ -3007,14 +3014,18 @@ function Transports.ride(choice: Choice): (boolean, boolean?)
 				return true, nil
 			end
 		end
-		local messages: { { uid: number, text: string } } = Chat.new_messages(seen) or {}
+		local messages: { { uid: number, kind: number, text: string } } = Chat.new_messages(seen) or {}
 		for _, message in ipairs(messages) do
 			seen = math.max(seen, message.uid)
-			if not ticket_tried and string.find(string.lower(message.text), "purchase a ticket", 1, true) ~= nil then
+			if
+				not ticket_tried
+				and message.kind ~= Chat.MessageType.DIALOG
+				and string.find(string.lower(message.text), "ticket", 1, true) ~= nil
+			then
 				ticket_tried = true
 				local fare = string.match(t.items, "COINS=(%d+)") or ""
 				Log.log("Transports", `{id}: the cart wants a ticket ({fare} coins)`)
-				if not buy_ticket(fare) then
+				if not buy_ticket(fare, Transports.TICKET_STOPS[`{to.x},{to.y}`]) then
 					return fail(id, "couldn't buy the ticket"), nil
 				end
 				seen = (Chat.last_message() or { uid = seen }).uid
