@@ -45,6 +45,7 @@ export type Break = {
 	length: number,
 	std_var: number,
 	logout_chance: number,
+	logs_out: boolean?,
 	next: number,
 	key: string?,
 }
@@ -54,6 +55,7 @@ export type Sleep = {
 	length: number,
 	std_var: number,
 	logout_chance: number,
+	logs_out: boolean?,
 	next: number,
 	key: string?,
 }
@@ -426,8 +428,17 @@ local function countdown_of(task: Break | Sleep): Countdown
 	return { finish = Host.time() + math.floor(math.abs(Random.gauss(task.length, task.length * task.std_var))) }
 end
 
-local function maybe_logout(chance: number)
-	if Random.chance(chance) then
+local function rolls_logout(task: Break | Sleep): boolean
+	if task.logs_out == nil then
+		task.logs_out = Random.chance(task.logout_chance)
+	end
+	return task.logs_out :: boolean
+end
+
+local function maybe_logout(task: Break | Sleep)
+	local logs_out = rolls_logout(task)
+	task.logs_out = nil
+	if logs_out then
 		Log.log("Antiban", "Logging out.")
 		local ok = Logout.logout()
 		if not ok then
@@ -446,7 +457,7 @@ function Antiban.take_break(task: Break)
 			Antiban.on_start_break(task)
 		end
 
-		maybe_logout(task.logout_chance)
+		maybe_logout(task)
 
 		if Biometrics.random_boolean(0.5) then
 			Antiban.lose_focus()
@@ -486,7 +497,7 @@ function Antiban.take_sleep(task: Sleep)
 			Antiban.on_start_sleep(task)
 		end
 
-		maybe_logout(task.logout_chance)
+		maybe_logout(task)
 
 		if Random.chance(0.7) then
 			Antiban.lose_focus()
@@ -548,6 +559,19 @@ function Antiban.break_due(): boolean
 	for _, list in { Antiban.breaks, Antiban.sleeps } do
 		for _, task in list do
 			if now > task.next then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function Antiban.due_logout(): boolean
+	Antiban.sync_config()
+	local now = running_ms()
+	for _, list in { Antiban.breaks, Antiban.sleeps } do
+		for _, task in list do
+			if now > task.next and rolls_logout(task) then
 				return true
 			end
 		end

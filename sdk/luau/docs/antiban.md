@@ -175,6 +175,25 @@ if not Antiban.break_due() then
 end
 ```
 
+## Antiban.due_logout
+
+Definition:
+
+```luau
+function Antiban.due_logout(): boolean
+```
+
+Whether a break or sleep that is due will log out. Each break and sleep rolls its `logout_chance` once, the first time this asks or when it is taken, so `take_break` and `take_sleep` keep the answer. Use it to pick where to stop: a break that logs out can be taken anywhere safe.
+
+Example:
+
+```luau
+if Antiban.break_due() and not Antiban.due_logout() then
+	walk_to_lobby()
+end
+Antiban.do_antiban(false, true, true)
+```
+
 ## Antiban.do_antiban
 
 Definition:
@@ -297,7 +316,7 @@ Definition:
 function Antiban.take_break(task: Break)
 ```
 
-Takes `task` now, due or not. Blocks for about `task.length` (gaussian), logs out with `task.logout_chance`, loses focus half the time, and calls `on_breaking` every 5 seconds.
+Takes `task` now, due or not. Blocks for about `task.length` (gaussian), logs out with `task.logout_chance` (or as `due_logout` already rolled), loses focus half the time, and calls `on_breaking` every 5 seconds.
 
 Example:
 
