@@ -66,6 +66,7 @@ Usage: `injector run [--script <path>] [--sdk <dir>] [pid]`. Lines are `\u{1e}`-
 - **Pause** is cooperative: under Wine the loader's child is `start.exe`, and Windows has no signal to suspend it. A run prints `PAUSABLE` once it has read the script, and the loader sends `PAUSE` only to such a run, since an older injector would take the line as a reply. While paused, the Luau interrupt holds the script at its next instruction and the input worker before its next input; a host call already running finishes first. `time()` leaves out paused time.
 - `report_notification` writes a `NOTIFY` line (`form::Notification`, validated on both sides); the loader alone decides whether it reaches the user's webhook. A drop's `id` is optional, since loaders read lines from injectors pinned to releases that don't send it; only a drop with one can be announced in the VOLCREN Discord.
 - `report_exit("done" | "blocked", reason?)` writes `EXIT`. The loader treats a clean exit without one as done, and an error or a kill as failed.
+- A script error goes to stderr as `FAILED <error>`, running to the end of stderr, and the loader shows only that. Stderr also carries the injector's progress lines, such as the landmass build, so a crash or an older injector without the line falls back to the last stderr lines, where those lines read as part of the failure.
 
 ## `require`
 

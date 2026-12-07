@@ -9,6 +9,7 @@ pub const LAMP_REQUEST_PREFIX: &str = "\u{1e}LAMPREQ ";
 pub const SETTINGS_PREFIX: &str = "\u{1e}SETTINGS ";
 pub const FINISH_PREFIX: &str = "\u{1e}FINISH";
 pub const EXIT_PREFIX: &str = "\u{1e}EXIT ";
+pub const FAILED_PREFIX: &str = "\u{1e}FAILED ";
 pub const RESUME_PREFIX: &str = "\u{1e}RESUME ";
 pub const UPDATE_PREFIX: &str = "\u{1e}UPDATE ";
 pub const STATS_PREFIX: &str = "\u{1e}STATS ";

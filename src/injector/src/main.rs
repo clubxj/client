@@ -818,7 +818,7 @@ fn run_script(args: &[&str]) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("{}{error}", form::FAILED_PREFIX);
             ExitCode::FAILURE
         }
     }

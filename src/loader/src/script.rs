@@ -552,6 +552,18 @@ impl Script {
 }
 
 fn failure(stderr: &[String], status: ExitStatus) -> String {
+    if let Some(error) = stderr
+        .iter()
+        .rposition(|line| line.starts_with(injector::form::FAILED_PREFIX))
+        .and_then(|at| {
+            stderr[at..]
+                .join("\n")
+                .strip_prefix(injector::form::FAILED_PREFIX)
+                .map(str::to_owned)
+        })
+    {
+        return error;
+    }
     let lines = &stderr[stderr.len().saturating_sub(STDERR_LINES)..];
     if let Some(line) = lines.iter().find(|line| is_out_of_memory(line)) {
         return format!("the computer ran out of memory ({line}).");
@@ -916,6 +928,7 @@ mod tests {
         let (result, stopped) = end.unwrap();
         let error = result.unwrap_err();
         assert!(error.contains("script.luau:2: boom"), "{error}");
+        assert!(!error.contains(injector::form::FAILED_PREFIX), "{error}");
         assert!(!stopped);
     }
 
@@ -940,6 +953,23 @@ mod tests {
                 status
             ),
             "script.luau:2: memory allocation of a table failed"
+        );
+    }
+
+    #[test]
+    fn a_script_error_is_shown_without_the_lines_before_it() {
+        let status = Command::new("false").status().expect("`false` runs");
+        let stderr = [
+            "59675 landmasses found in 0.2 s".to_owned(),
+            format!(
+                "{}runtime error: pitfall.luau:245: attempt to index nil",
+                injector::form::FAILED_PREFIX
+            ),
+            "stack traceback:".to_owned(),
+        ];
+        assert_eq!(
+            failure(&stderr, status),
+            "runtime error: pitfall.luau:245: attempt to index nil\nstack traceback:"
         );
     }
 
