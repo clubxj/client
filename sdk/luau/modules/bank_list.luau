@@ -126,4 +126,12 @@ return {
 	{ x = 3843, y = 6353, plane = 1, name = "Bank boat" },
 	{ x = 3619, y = 9473, plane = 0, name = "Bank Chest" },
 	{ x = 4121, y = 5553, plane = 0, name = "Bank Chest" },
+	{ x = 2194, y = 2314, plane = 0, name = "Bank chest", id = 58628 },
+	{ x = 2587, y = 2260, plane = 0, name = "Bank chest", id = 62390 },
+	{ x = 2569, y = 2865, plane = 0, name = "Bank booth", id = 11394 },
+	{ x = 2780, y = 2782, plane = 0, name = "Bank chest", id = 28803 },
+	{ x = 3494, y = 3211, plane = 0, name = "Bank Booth", id = 12759 },
+	{ x = 3352, y = 9119, plane = 0, name = "Bank Camel", id = 46223 },
+	{ x = 3219, y = 9623, plane = 0, name = "Chest", id = 12308 },
+	{ x = 3742, y = 3805, plane = 0, name = "Bank chest", id = 31427 },
 }

@@ -444,7 +444,7 @@ function Bankmain.nearest(): Source?
 	return best
 end
 
-export type Bank = { x: number, y: number, plane: number, name: string }
+export type Bank = { x: number, y: number, plane: number, name: string, id: number? }
 export type Requirement = {
 	area: { x1: number, y1: number, x2: number, y2: number },
 	quests: { string }?,
@@ -480,6 +480,12 @@ function Bankmain.usable(bank: Bank, wilderness: boolean?): boolean
 	local Transports = transports()
 	if not wilderness and Transports.wilderness_level(bank.x, bank.y) > 0 then
 		return false
+	end
+	if bank.id then
+		local view = (Host.loc_shown({ bank.id }) or {})[1]
+		if view == nil or not is_bank(view) then
+			return false
+		end
 	end
 	for _, need in ipairs(Bankmain.REQUIREMENTS) do
 		if within(need.area, bank) then

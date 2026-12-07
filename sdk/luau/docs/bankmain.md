@@ -129,7 +129,7 @@ end
 Definition:
 
 ```luau
-export type Bank = { x: number, y: number, plane: number, name: string }
+export type Bank = { x: number, y: number, plane: number, name: string, id: number? }
 export type Requirement = {
 	area: { x1: number, y1: number, x2: number, y2: number },
 	quests: { string }?,
@@ -141,7 +141,7 @@ Bankmain.TRAVEL_NEAR = 8
 Bankmain.TRAVEL_TRIES = 3
 ```
 
-`BANKS` is every bank in the game, one object of each, from the `bank_list` module. `tools/bank_list.luau` generates that module from the cache: every object that offers "Bank", or "Use" with "Collect", grouped when within 12 tiles on one plane. Regenerate it after a game update adds or moves a bank by running the tool with `injector run` on any client and saving its output as `modules/bank_list.luau`. `REQUIREMENTS` are written by hand: the quests and skills a bank inside `area` needs. Anything they miss is learnt: a bank that can't be reached or doesn't open is left out for the rest of the run.
+`BANKS` is every bank in the game, one object of each, from the `bank_list` module. `tools/bank_list.luau` generates that module from the cache: every object that offers "Bank", or "Use" with "Collect", grouped when within 12 tiles on one plane. A bank that changes with the account's progress, such as a chest the player builds, has no options in the cache: the tool keeps the ones that are a bank on the account it runs on, and lists them with their object `id`, so prefer an account that has built them. Such a group is listed by one of its objects that is always a bank when it has one. Regenerate it after a game update adds or moves a bank by running the tool with `injector run` on any client and saving its output as `modules/bank_list.luau`. `REQUIREMENTS` are written by hand: the quests and skills a bank inside `area` needs. Anything they miss is learnt: a bank that can't be reached or doesn't open is left out for the rest of the run.
 
 ## Bankmain.usable
 
@@ -151,7 +151,7 @@ Definition:
 function Bankmain.usable(bank: Bank, wilderness: boolean?): boolean
 ```
 
-Whether the account meets the bank's `REQUIREMENTS`, and the bank is outside the Wilderness unless `wilderness` is true.
+Whether the account meets the bank's `REQUIREMENTS`, the bank is outside the Wilderness unless `wilderness` is true, and a bank listed with an `id` is a bank for this account now (`Host.loc_shown`), which leaves out a chest the player hasn't built.
 
 ## Bankmain.travel
 
