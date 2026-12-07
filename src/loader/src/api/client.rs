@@ -10,9 +10,9 @@ use super::{
     config::Config,
     error::{ApiError, ErrorBody},
     models::{
-        Achievement, AgentBeat, AgentSession, Ended, Heartbeat, Me, Posted, Quote, RecentSession,
-        RecentSessions, Redeemed, Removed, Report, Reported, Scored, ScriptContent, ScriptList,
-        ScriptManifest, StartedSession, Stats, StoreScript,
+        Achievement, AgentBeat, AgentSession, Announced, Ended, Heartbeat, Me, Quote,
+        RecentSession, RecentSessions, Redeemed, Removed, Report, Reported, Scored, ScriptContent,
+        ScriptList, ScriptManifest, StartedSession, Stats, StoreScript,
     },
 };
 
@@ -324,13 +324,20 @@ impl Api {
         &self,
         session_id: &str,
         achievement: &Achievement,
-    ) -> Result<Posted, ApiError> {
+        named: bool,
+    ) -> Result<Announced, ApiError> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            #[serde(flatten)]
+            achievement: &'a Achievement,
+            named: bool,
+        }
         self.post(
             &format!(
                 "/launcher/sessions/{}/achievements",
                 path_id(session_id, "session")?
             ),
-            achievement,
+            &Body { achievement, named },
         )
     }
 

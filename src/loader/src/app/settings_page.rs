@@ -522,11 +522,98 @@ impl LoaderApp {
                     }),
                 )
             }
-            NetworkTab::Notifications => (self.render_notifications(inputs, window, cx), None),
+            NetworkTab::Announcements => (self.render_announcements(cx), None),
+            NetworkTab::Webhooks => (self.render_webhooks(inputs, window, cx), None),
         }
     }
 
-    fn render_notifications(
+    fn render_announcements(&mut self, cx: &mut Context<Self>) -> Div {
+        use crate::notifications::Announce;
+        use crate::ui::fields;
+        let settings = self.notifier.settings.clone();
+        let app = cx.entity().downgrade();
+        let change = |edit: fn(&mut crate::notifications::Settings, bool)| {
+            let app = app.clone();
+            move |on: bool, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    edit(&mut app.notifier.settings, on);
+                    cx.notify();
+                })
+                .ok();
+            }
+        };
+        let choices = Announce::ALL
+            .into_iter()
+            .map(|choice| {
+                let app = app.clone();
+                widgets::Choice::new(choice.text(), choice == settings.discord, move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.notifier.settings.discord = choice;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            })
+            .collect();
+        let explanation = match settings.discord {
+            Announce::Anonymous => Some(
+                "Anonymous posts won't mention your name but will report the exact level your account reached.",
+            ),
+            Announce::Named => Some(
+                "You'll be mentioned in the message, and it will only say you got a level and in which skill.",
+            ),
+            Announce::Off => None,
+        };
+        let on = settings.discord != Announce::Off;
+        div()
+            .flex()
+            .flex_col()
+            .gap(FIELD_GAP)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::LINE_GAP)
+                    .child(widgets::heading("VOLCREN Discord"))
+                    .child(widgets::weak(
+                        "Shares your level-ups and drops in the achievements channel of the VOLCREN Discord.",
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::LINE_GAP)
+                    .child(label("Announce:", None))
+                    .child(grid_cell().child(widgets::combo(
+                        "notifications-discord",
+                        settings.discord.text(),
+                        choices,
+                    )))
+                    .children(explanation.map(widgets::weak)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(grid_cell().child(fields::checkbox(
+                        "announce-levels",
+                        "Level-ups",
+                        settings.discord_levels,
+                        on,
+                        change(|s, on| s.discord_levels = on),
+                    )))
+                    .child(grid_cell().child(fields::checkbox(
+                        "announce-drops",
+                        "Drops",
+                        settings.discord_drops,
+                        on,
+                        change(|s, on| s.discord_drops = on),
+                    ))),
+            )
+    }
+
+    fn render_webhooks(
         &mut self,
         inputs: &Inputs,
         window: &mut Window,
@@ -614,23 +701,6 @@ impl LoaderApp {
             .flex()
             .flex_col()
             .gap(FIELD_GAP)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::LINE_GAP)
-                    .child(widgets::heading("VOLCREN Discord"))
-                    .child(widgets::weak(
-                        "Shares your level-ups and drops in the achievements channel of the VOLCREN Discord, mentioning you. Only scripts that opt in can announce, and the server checks each one first. Your account names are never sent but your discord username will be visible.",
-                    ))
-                    .child(grid_cell().child(fields::checkbox(
-                        "notify-announce",
-                        "Announce level-ups and drops in the VOLCREN Discord",
-                        settings.announce,
-                        true,
-                        change(|s, on| s.announce = on),
-                    ))),
-            )
             .child(
                 div()
                     .flex()
@@ -845,14 +915,15 @@ pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
     ),
 ];
 
-pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 3] = [
+pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 4] = [
     (NetworkTab::Http, ICON_HTTP, "HTTP"),
     (NetworkTab::Proxies, ICON_PROXIES, "Proxies"),
     (
-        NetworkTab::Notifications,
-        ICON_NOTIFICATIONS,
-        "Notifications",
+        NetworkTab::Announcements,
+        ICON_ANNOUNCEMENTS,
+        "Announcements",
     ),
+    (NetworkTab::Webhooks, ICON_WEBHOOKS, "Webhooks"),
 ];
 
 fn grid_cell() -> Div {
@@ -893,9 +964,13 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         ("network-proxies-empty", |app| {
             app.page = Page::Settings(SettingsTab::Network(NetworkTab::Proxies))
         }),
-        ("network-notifications", |app| {
-            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Notifications));
-            app.notifier.settings.announce = true;
+        ("network-announcements", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Announcements));
+            app.notifier.settings.discord = crate::notifications::Announce::Named;
+            app.notifier.settings.discord_drops = false;
+        }),
+        ("network-webhooks", |app| {
+            app.page = Page::Settings(SettingsTab::Network(NetworkTab::Webhooks));
             app.notifier.settings.url = "https://discord.com/api/webhooks/1/token".into();
             app.notifier.settings.min_value = 100_000;
             app.notifier.settings.drops_url = "https://discord.com/api/webhooks/2/token".into();

@@ -48,6 +48,26 @@ impl Label {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Announce {
+    #[default]
+    Anonymous,
+    Named,
+    Off,
+}
+
+impl Announce {
+    pub const ALL: [Self; 3] = [Self::Anonymous, Self::Named, Self::Off];
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Anonymous => "Anonymously",
+            Self::Named => "Mentioning me",
+            Self::Off => "Off",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     LevelUps,
@@ -84,7 +104,9 @@ pub struct Settings {
     pub run_ended_url: String,
     pub messages: bool,
     pub messages_url: String,
-    pub announce: bool,
+    pub discord: Announce,
+    pub discord_levels: bool,
+    pub discord_drops: bool,
 }
 
 impl Default for Settings {
@@ -102,7 +124,9 @@ impl Default for Settings {
             run_ended_url: String::new(),
             messages: true,
             messages_url: String::new(),
-            announce: false,
+            discord: Announce::default(),
+            discord_levels: true,
+            discord_drops: true,
         }
     }
 }

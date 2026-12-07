@@ -249,9 +249,8 @@ pub enum Achievement {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Posted {
-    #[serde(default)]
-    pub posted: bool,
+pub struct Announced {
+    pub delayed: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

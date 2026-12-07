@@ -236,7 +236,7 @@ enum Event {
     Announced {
         run: u64,
         achievement: crate::api::models::Achievement,
-        result: Result<crate::api::models::Posted, ApiError>,
+        result: Result<crate::api::models::Announced, ApiError>,
     },
 }
 
@@ -538,7 +538,8 @@ const ICON_INTERFACE: &str = "\u{f1fc}";
 const ICON_TRANSPORTATION: &str = "\u{f277}";
 const ICON_HTTP: &str = "\u{f0ac}";
 const ICON_PROXIES: &str = "\u{f0ec}";
-const ICON_NOTIFICATIONS: &str = "\u{f0f3}";
+const ICON_ANNOUNCEMENTS: &str = "\u{f0a1}";
+const ICON_WEBHOOKS: &str = "\u{f0f3}";
 const ICON_STOP: &str = "\u{f04d}";
 const ICON_CANCEL: &str = "\u{f00d}";
 const ICON_RESTART: &str = "\u{f01e}";
@@ -660,7 +661,8 @@ enum SettingsTab {
 enum NetworkTab {
     Http,
     Proxies,
-    Notifications,
+    Announcements,
+    Webhooks,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -3819,9 +3821,13 @@ impl LoaderApp {
     }
 
     fn announce(&mut self, id: u64, event: &crate::notifications::Event) {
-        if !self.notifier.settings.announce {
-            return;
-        }
+        let settings = &self.notifier.settings;
+        let named = match settings.discord {
+            crate::notifications::Announce::Off => return,
+            crate::notifications::Announce::Anonymous => false,
+            crate::notifications::Announce::Named => true,
+        };
+        let (levels, drops) = (settings.discord_levels, settings.discord_drops);
         let Some(run) = self.run_by_id(id).filter(|run| !run.agent && run.notify) else {
             return;
         };
@@ -3833,11 +3839,18 @@ impl LoaderApp {
         }) else {
             return;
         };
-        for achievement in crate::notifications::achievements(event, announcements) {
+        let wanted = |achievement: &crate::api::models::Achievement| match achievement {
+            crate::api::models::Achievement::Level { .. } => levels,
+            crate::api::models::Achievement::Drop { .. } => drops,
+        };
+        for achievement in crate::notifications::achievements(event, announcements)
+            .into_iter()
+            .filter(wanted)
+        {
             let session_id = session_id.clone();
             self.api_job(move |api| Event::Announced {
                 run: id,
-                result: api.announce(&session_id, &achievement),
+                result: api.announce(&session_id, &achievement, named),
                 achievement,
             });
         }
@@ -3847,21 +3860,25 @@ impl LoaderApp {
         &mut self,
         id: u64,
         achievement: &crate::api::models::Achievement,
-        result: Result<crate::api::models::Posted, ApiError>,
+        result: Result<crate::api::models::Announced, ApiError>,
     ) {
         use crate::api::models::Achievement;
         let Some(run) = self.run_by_id_mut(id) else {
             return;
         };
         match result {
-            Ok(posted) if posted.posted => run.info(match achievement {
-                Achievement::Level { skill, level } => {
-                    format!("Announced level {level} {skill} in the VOLCREN Discord.")
-                }
-                Achievement::Drop { .. } => "Announced the drop in the VOLCREN Discord.".into(),
-            }),
-            Ok(_)
-            | Err(
+            Ok(announced) => {
+                let what = match achievement {
+                    Achievement::Level { skill, level } => format!("level {level} {skill}"),
+                    Achievement::Drop { .. } => "the drop".into(),
+                };
+                run.info(if announced.delayed {
+                    format!("Will announce {what} in the VOLCREN Discord within the hour.")
+                } else {
+                    format!("Announced {what} in the VOLCREN Discord.")
+                });
+            }
+            Err(
                 ApiError::Refused(_)
                 | ApiError::NotFound(_)
                 | ApiError::Unauthorized
