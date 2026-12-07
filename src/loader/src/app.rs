@@ -1359,7 +1359,7 @@ pub struct LoaderApp {
     store: Store,
     store_page: Option<store_page::Ui>,
     open_script: Option<String>,
-    script_search: Option<(
+    sidebar_search: Option<(
         gpui_kit::Entity<gpui_kit::component::input::InputState>,
         gpui_kit::Subscription,
     )>,
@@ -1495,7 +1495,7 @@ impl LoaderApp {
             store: Store::default(),
             store_page: None,
             open_script: None,
-            script_search: None,
+            sidebar_search: None,
             accounts: Arc::new(RwLock::new(crate::accounts::Accounts::load())),
             http_whitelist: Arc::new(RwLock::new(crate::whitelist::Whitelist::new(
                 storage.get(HTTP_WHITELIST_KEY).unwrap_or_default(),

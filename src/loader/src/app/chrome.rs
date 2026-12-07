@@ -3,6 +3,7 @@ use super::*;
 use crate::ui::{theme, widgets};
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement;
 
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(200);
 const SIDEBAR_FONT_SIZE: Pixels = px(15.0);
@@ -88,6 +89,21 @@ fn flatten(nodes: Vec<Node>, guide: &str, current: Pick, rows: &mut Vec<Row>) {
     }
 }
 
+fn filter(nodes: Vec<Node>, query: &str) -> Vec<Node> {
+    nodes
+        .into_iter()
+        .filter_map(|mut node| {
+            node.children = filter(std::mem::take(&mut node.children), query);
+            if !node.children.is_empty() {
+                node.folds = false;
+                return Some(node);
+            }
+            let matches = node.script.is_some() || node.name().to_lowercase().contains(query);
+            matches.then_some(node)
+        })
+        .collect()
+}
+
 pub(super) struct Chrome {
     pub(super) focus: FocusHandle,
     drawer: widgets::Slide,
@@ -131,11 +147,9 @@ pub(super) fn sidebar_pick(page: Page, active_run: Option<u64>) -> Pick {
     }
 }
 
-fn sidebar_frame(id: &'static str) -> Stateful<Div> {
+fn sidebar_frame() -> Div {
     div()
-        .id(id)
         .size_full()
-        .overflow_y_scroll()
         .bg(theme::BG_DARK)
         .pl(SIDEBAR_INSET)
         .py(px(6.0))
@@ -395,7 +409,11 @@ impl LoaderApp {
             settings,
         ];
         nodes.sort_by(|a, b| a.name().cmp(b.name()));
-        nodes
+        if query.is_empty() {
+            nodes
+        } else {
+            filter(nodes, query)
+        }
     }
 
     pub(super) fn development_items(&self) -> [(&'static str, &'static str, Option<Pick>); 5] {
@@ -505,8 +523,8 @@ impl LoaderApp {
         {
             self.fetch_scripts();
         }
-        let (search, _) = self.script_search.get_or_insert_with(|| {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search scripts"));
+        let (search, _) = self.sidebar_search.get_or_insert_with(|| {
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
             let subscription = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                 if let InputEvent::Change = event {
                     cx.notify();
@@ -533,12 +551,14 @@ impl LoaderApp {
             .flex_col()
             .bg(theme::BG_DARK)
             .child(
-                sidebar_frame("left-sidebar")
+                sidebar_frame()
                     .flex_1()
                     .min_h_0()
                     .child(sidebar_heading())
                     .child(self.render_sidebar_root())
-                    .children(rows),
+                    .children(rows)
+                    .overflow_y_scrollbar()
+                    .id("left-sidebar"),
             )
             .child(
                 div()
@@ -1284,4 +1304,39 @@ fn explorer(app: &mut LoaderApp) {
     super::sessions::populated(app);
     app.page = Page::Run(RunPage::Tools(ToolsTab::Settings));
     app.active_run = app.runs.iter().find(|r| r.is_running()).map(|r| r.id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree() -> Vec<Node> {
+        let pick = (Page::Feedback, None);
+        let mut network = Node::page(pick, "\u{f0ac} network");
+        network.children = vec![Node::page(pick, "\u{f0ac} proxies")];
+        let mut settings = Node::page(pick, "\u{f013} settings");
+        settings.folds = true;
+        settings.children = vec![Node::page(pick, "\u{f108} system"), network];
+        vec![Node::page(pick, "\u{f007} accounts"), settings]
+    }
+
+    fn labels(nodes: &[Node]) -> Vec<String> {
+        nodes
+            .iter()
+            .flat_map(|node| std::iter::once(node.name().to_owned()).chain(labels(&node.children)))
+            .collect()
+    }
+
+    #[test]
+    fn a_search_keeps_nested_matches_with_their_parents_open() {
+        let found = filter(tree(), "prox");
+        assert_eq!(labels(&found), ["settings/", "network/", "proxies/"]);
+        assert!(!found[0].folds);
+    }
+
+    #[test]
+    fn a_search_drops_the_children_that_do_not_match() {
+        assert_eq!(labels(&filter(tree(), "settings")), ["settings/"]);
+        assert!(filter(tree(), "nothing").is_empty());
+    }
 }
