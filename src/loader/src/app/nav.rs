@@ -107,7 +107,7 @@ impl LoaderApp {
 
     pub(super) fn listed_clients(&self) -> Vec<u32> {
         let mut pids: Vec<u32> = self.targets.iter().map(|t| t.client.pid).collect();
-        for pid in self.runs.iter().filter_map(Run::pid) {
+        for pid in self.runs.iter().filter(|r| r.is_running()).filter_map(Run::pid) {
             if !pids.contains(&pid) {
                 pids.push(pid);
             }
@@ -247,6 +247,20 @@ mod tests {
         assert_eq!(app.client_state(4120), ClientState::Failed);
         assert!(app.page_shown(Page::Queue(4120)));
         assert_eq!(app.client_state(5388), ClientState::Unloaded);
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_client_leaves_the_list_once_its_run_ends(cx: &mut TestAppContext) {
+        let mut app = app(cx);
+        fake_run(&mut app, 4120, "Miner", running(false), None, 3);
+        app.targets.retain(|t| t.client.pid != 4120);
+        assert!(app.listed_clients().contains(&4120));
+        if let Some(script) = app.runs[0].script.as_mut() {
+            script.finish_now();
+        }
+        app.runs[0].finished = Some((Ok(()), false));
+        assert!(!app.listed_clients().contains(&4120));
+        assert_eq!(app.runs.len(), 1);
     }
 
     #[gpui_kit::test]
