@@ -275,6 +275,7 @@ function Bankmain.open_tab(tab: number, timeout_ms: number?): boolean
 	end
 	local button = Bankmain.tab_button(tab)
 	if button == nil then
+		Log.log("Bankmain", `open_tab: tab {tab} has no shown button`)
 		return false
 	end
 	Mouse.click(button)
@@ -285,7 +286,11 @@ function Bankmain.open_tab(tab: number, timeout_ms: number?): boolean
 		end
 		Host.sleep(100)
 	end
-	return Bankmain.tab() == tab
+	if Bankmain.tab() == tab then
+		return true
+	end
+	Log.log("Bankmain", `open_tab: clicked tab {tab} but the bank stayed on tab {Bankmain.tab() or "?"}`)
+	return false
 end
 
 function Bankmain.wait_open(timeout_ms: number?): boolean
@@ -962,7 +967,11 @@ function Bankmain.scroll_to(slot: number, timeout_ms: number?): boolean
 	local first = true
 	while Host.time() < deadline do
 		local g, w = grid(), slot_widget(slot)
-		if g == nil or w == nil then
+		if g == nil then
+			Log.log("Bankmain", "scroll_to: the bank grid isn't shown")
+			return false
+		elseif w == nil then
+			Log.log("Bankmain", `scroll_to: bank slot {slot} has no shown widget`)
 			return false
 		end
 		local need = distance_of(g, w)
@@ -990,12 +999,17 @@ function Bankmain.scroll_to(slot: number, timeout_ms: number?): boolean
 		end
 		Host.sleep(SCROLL_SETTLE_MS)
 	end
-	return Bankmain.is_slot_shown(slot)
+	if Bankmain.is_slot_shown(slot) then
+		return true
+	end
+	Log.log("Bankmain", `scroll_to: bank slot {slot} is still out of view after {timeout_ms or SCROLL_TIMEOUT_MS} ms`)
+	return false
 end
 
 function Bankmain.show_slot(slot: number): boolean
 	local tab = Bankmain.tab_of_slot(slot)
 	if tab == nil then
+		Log.log("Bankmain", `show_slot: couldn't read the tab sizes for bank slot {slot}`)
 		return false
 	end
 	if not Bankmain.open_tab(tab) then
@@ -1070,6 +1084,7 @@ function Bankmain.withdraw(
 	use_quantity_buttons: boolean?
 ): boolean
 	if not Bankmain.is_open() then
+		Log.log("Bankmain", "withdraw: the bank isn't open")
 		return false
 	end
 	local slot, stock = stocked_slot(item)
@@ -1082,6 +1097,7 @@ function Bankmain.withdraw(
 		wanted = 0
 	end
 	if noted ~= nil and not Bankmain.set_notes(noted) then
+		Log.log("Bankmain", `withdraw: couldn't switch to withdrawing {if noted then "notes" else "items"}`)
 		return false
 	end
 	local before = items.count_ex(item) or 0
@@ -1128,6 +1144,7 @@ function Bankmain.withdraw(
 		end
 	else
 		if not Bankmain.show_slot(slot) then
+			Log.log("Bankmain", `withdraw: couldn't show bank slot {slot}`)
 			return false
 		end
 		local option, typed = withdraw_option(wanted)
@@ -1139,6 +1156,7 @@ function Bankmain.withdraw(
 			typed
 			and not Chat.answer_query(CUSTOM_QUANTITY_QUERY, tostring(math.floor(wanted)), ENTER_AMOUNT_TIMEOUT_MS)
 		then
+			Log.log("Bankmain", `withdraw: couldn't type {wanted} for {option}`)
 			return false
 		end
 	end
@@ -1174,6 +1192,7 @@ end
 
 function Bankmain.withdraw_selected(item: Item | { Item }, wait: boolean?): boolean
 	if not Bankmain.is_open() then
+		Log.log("Bankmain", "withdraw_selected: the bank isn't open")
 		return false
 	end
 	local slot = stocked_slot(item)
