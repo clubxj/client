@@ -540,15 +540,7 @@ impl Script {
             let result = if status.success() {
                 Ok(())
             } else {
-                let detail = {
-                    let lines = lock(&self.stderr);
-                    lines[lines.len().saturating_sub(STDERR_LINES)..].join("\n")
-                };
-                Err(if detail.is_empty() {
-                    format!("Script failed ({status}).")
-                } else {
-                    detail
-                })
+                Err(failure(&lock(&self.stderr), status))
             };
             events.push(ScriptEvent::Finished {
                 result,
@@ -557,6 +549,24 @@ impl Script {
         }
         events
     }
+}
+
+fn failure(stderr: &[String], status: ExitStatus) -> String {
+    let lines = &stderr[stderr.len().saturating_sub(STDERR_LINES)..];
+    if let Some(line) = lines.iter().find(|line| is_out_of_memory(line)) {
+        return format!("the computer ran out of memory ({line}).");
+    }
+    if lines.is_empty() {
+        format!("Script failed ({status}).")
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn is_out_of_memory(line: &str) -> bool {
+    line.strip_prefix("memory allocation of ")
+        .and_then(|rest| rest.strip_suffix(" bytes failed"))
+        .is_some_and(|bytes| bytes.parse::<u64>().is_ok())
 }
 
 #[cfg(test)]
@@ -907,6 +917,30 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.contains("script.luau:2: boom"), "{error}");
         assert!(!stopped);
+    }
+
+    #[test]
+    fn running_out_of_memory_is_named_over_the_last_lines() {
+        let status = Command::new("false").status().expect("`false` runs");
+        let lines = |text: &[&str]| text.iter().map(|&l| l.to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            failure(
+                &lines(&[
+                    "59675 landmasses found in 0.3 s",
+                    "memory allocation of 6422528 bytes failed",
+                    "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+                ]),
+                status
+            ),
+            "the computer ran out of memory (memory allocation of 6422528 bytes failed)."
+        );
+        assert_eq!(
+            failure(
+                &lines(&["script.luau:2: memory allocation of a table failed"]),
+                status
+            ),
+            "script.luau:2: memory allocation of a table failed"
+        );
     }
 
     #[test]

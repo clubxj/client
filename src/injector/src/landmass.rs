@@ -11,7 +11,45 @@ use crate::{
     pathfinding::{DIRECTIONS, straight_blocks},
 };
 
-type Labels = Option<Box<[u32; TILES]>>;
+enum SquareLabels {
+    Few(Vec<u32>, Box<[u8; TILES]>),
+    Many(Box<[u32; TILES]>),
+}
+
+impl SquareLabels {
+    fn new() -> Self {
+        Self::Few(Vec::new(), Box::new([0; TILES]))
+    }
+
+    fn get(&self, tile: usize) -> u32 {
+        match self {
+            Self::Few(labels, tiles) => tiles[tile]
+                .checked_sub(1)
+                .map_or(0, |i| labels[usize::from(i)]),
+            Self::Many(tiles) => tiles[tile],
+        }
+    }
+
+    fn set(&mut self, tile: usize, label: u32) {
+        if let Self::Few(labels, _) = self
+            && labels.last() != Some(&label)
+            && labels.len() == usize::from(u8::MAX)
+        {
+            *self = Self::Many(Box::new(std::array::from_fn(|t| self.get(t))));
+        }
+        match self {
+            Self::Few(labels, tiles) => {
+                if labels.last() != Some(&label) {
+                    labels.push(label);
+                }
+                tiles[tile] = labels.len() as u8;
+            }
+            Self::Many(tiles) => tiles[tile] = label,
+        }
+    }
+}
+
+type Labels = Option<Box<SquareLabels>>;
 
 pub struct Landmasses {
     squares: Vec<Labels>,
@@ -29,11 +67,15 @@ fn step_onto(flags: Option<Movement>, sx: i32, sy: i32) -> bool {
 }
 
 fn label_at(squares: &[Labels], square: usize, tile: usize) -> u32 {
-    squares[square].as_ref().map_or(0, |labels| labels[tile])
+    squares[square]
+        .as_ref()
+        .map_or(0, |labels| labels.get(tile))
 }
 
 fn set_label(squares: &mut [Labels], square: usize, tile: usize, label: u32) {
-    squares[square].get_or_insert_with(|| Box::new([0; TILES]))[tile] = label;
+    squares[square]
+        .get_or_insert_with(|| Box::new(SquareLabels::new()))
+        .set(tile, label);
 }
 
 impl Landmasses {
@@ -351,6 +393,32 @@ mod tests {
         assert_eq!(l.count, 2 + 3, "and the three other planes are open");
         assert_eq!(l.raw(64 + 20, 64 + 5, 0), 0, "the wall itself has none");
         assert_eq!(l.raw(10, 10, 0), 0, "outside the map has none");
+    }
+
+    #[test]
+    fn a_square_of_more_landmasses_than_a_byte_holds_keeps_them_all() {
+        let mut w = WorldCollision::<Movement>::default();
+        w.add_square(0x0101);
+        for x in 0..64 {
+            for y in 0..64 {
+                if (x + y) % 2 == 1 {
+                    w.add(0, 64 + x, 64 + y, flag::OBJECT);
+                }
+            }
+        }
+        let l = Landmasses::build(&w, &Default::default());
+        assert_eq!(l.count, 2048 + 3);
+        let mut seen = HashSet::new();
+        for x in 0..64 {
+            for y in 0..64 {
+                let label = l.raw(64 + x, 64 + y, 0);
+                if (x + y) % 2 == 1 {
+                    assert_eq!(label, 0);
+                } else {
+                    assert!(label != 0 && seen.insert(label), "{x}, {y}: {label}");
+                }
+            }
+        }
     }
 
     #[test]
