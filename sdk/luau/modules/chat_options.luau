@@ -145,23 +145,23 @@ local function snapshot(): (string?, boolean?)
 	return table.concat(groups :: { any }, ",") .. "|" .. text, ready
 end
 
-local function wait_change(before: string): boolean
+local function wait_change(before: string): (boolean, string)
 	local waited, stable, last = 0, 0, before
 	while true do
 		local now, ready = snapshot()
 		if now == nil then
-			return false
+			return false, "no dialogue"
 		end
 		local waiting = string.find(now, ChatOptions.WAIT_TEXT, 1, true) ~= nil
 		if now ~= before and not waiting then
 			if ready or stable >= SETTLE_MS then
-				return true
+				return true, now
 			end
 		end
 		stable = if now == last then stable + POLL_MS else 0
 		last = now
 		if waited >= CHANGE_TIMEOUT_MS then
-			return now ~= before and not waiting
+			return now ~= before and not waiting, if now == before then `still {now}` else now
 		end
 		sleep(POLL_MS)
 		waited += POLL_MS
@@ -194,8 +194,9 @@ function ChatOptions.select(text: string, match_case: boolean?, key_probability:
 		Log.log("ChatOptions", `couldn't pick "{option.text}" ({how})`)
 		return false
 	end
-	if not wait_change(before) then
-		Log.log("ChatOptions", `the dialogue didn't move on after "{option.text}" ({how})`)
+	local moved, shown = wait_change(before)
+	if not moved then
+		Log.log("ChatOptions", `the dialogue didn't move on after "{option.text}" ({how}), the chatbox shows: {shown}`)
 		return false
 	end
 	return true
@@ -247,7 +248,7 @@ function ChatOptions.continue_chat(key_probability: number?): boolean
 		if now == nil then
 			return false
 		end
-		return wait_change(now)
+		return (wait_change(now))
 	end
 	local before = snapshot()
 	if before == nil then
@@ -258,8 +259,9 @@ function ChatOptions.continue_chat(key_probability: number?): boolean
 		Log.log("ChatOptions", `couldn't press "Click here to continue" ({how})`)
 		return false
 	end
-	if not wait_change(before) then
-		Log.log("ChatOptions", `the dialogue didn't move on ({how})`)
+	local moved, shown = wait_change(before)
+	if not moved then
+		Log.log("ChatOptions", `the dialogue didn't move on ({how}), the chatbox shows: {shown}`)
 		return false
 	end
 	return true
