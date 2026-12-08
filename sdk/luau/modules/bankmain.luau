@@ -299,17 +299,10 @@ end
 
 local function walk_cost(at: Tile, plane: number?): number?
 	local plan = Walker.plan(at, plane, { near = Clickbox.APPROACH_NEAR })
-	if plan == nil then
+	if plan == nil or not plan.reached then
 		return nil
 	end
-	local cost = #plan.tiles
-	if not plan.reached then
-		local last = plan.tiles[#plan.tiles]
-		if last then
-			cost += Walker.distance(last, at)
-		end
-	end
-	return cost
+	return #plan.tiles
 end
 
 function Bankmain.is_banker(npc: Npc): boolean
@@ -442,9 +435,6 @@ function Bankmain.nearest(): Source?
 		if cost and cost < best_cost then
 			best, best_cost = c.source, cost
 		end
-	end
-	if best == nil and candidates[1] then
-		return candidates[1].source
 	end
 	return best
 end
