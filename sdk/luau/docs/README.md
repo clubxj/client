@@ -100,6 +100,7 @@
 - [BankList](bank_list.md)
 - [BankpinKeypad](bankpin_keypad.md)
 - [Bankpouch](bankpouch.md)
+- [BoatSelection](boat_selection.md)
 - [Boltpouch](boltpouch.md)
 - [Canoe](canoe.md)
 - [Certer](certer.md)
