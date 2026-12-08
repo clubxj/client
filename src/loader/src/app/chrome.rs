@@ -359,8 +359,8 @@ impl LoaderApp {
             (Page::Settings(SettingsTab::System), None),
             format!("{ICON_SETTINGS} settings/"),
         );
-        settings.children = settings_page::SETTINGS_TABS
-            .iter()
+        settings.children = self
+            .settings_tabs()
             .map(|&(tab, icon, name)| {
                 let mut node = tab_node(tab, icon, name);
                 if let SettingsTab::Network(_) = tab {

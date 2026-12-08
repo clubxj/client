@@ -87,6 +87,7 @@ struct Inputs {
     kind_webhooks: [Entity<InputState>; 4],
     min_level: Entity<InputState>,
     min_value: Entity<InputState>,
+    impersonate: Entity<InputState>,
 }
 
 impl Inputs {
@@ -108,6 +109,14 @@ impl Inputs {
 #[derive(Default)]
 pub(super) struct Ui {
     inputs: Option<Inputs>,
+    admin: Admin,
+}
+
+#[derive(Default)]
+struct Admin {
+    user: String,
+    busy: bool,
+    error: Option<String>,
 }
 
 fn sync_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App) {
@@ -266,6 +275,24 @@ impl LoaderApp {
             window,
             cx,
         );
+        let impersonate =
+            cx.new(|cx| InputState::new(window, cx).placeholder("UUID or exact username"));
+        cx.subscribe_in(
+            &impersonate,
+            window,
+            |app, input, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => {
+                    app.settings_page.admin.user = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    app.impersonate();
+                    cx.notify();
+                }
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        )
+        .detach();
         let inputs = Inputs {
             sdk_dir,
             helper,
@@ -276,6 +303,7 @@ impl LoaderApp {
             kind_webhooks,
             min_level,
             min_value,
+            impersonate,
         };
         self.settings_page.inputs = Some(inputs.clone());
         inputs
@@ -334,6 +362,48 @@ impl LoaderApp {
         cx.notify();
     }
 
+    pub(super) fn settings_tabs(
+        &self,
+    ) -> impl Iterator<Item = &'static (SettingsTab, &'static str, &'static str)> + use<> {
+        let admin = self.auth.me().is_some_and(Me::is_admin);
+        SETTINGS_TABS
+            .iter()
+            .filter(move |(tab, _, _)| admin || *tab != SettingsTab::Admin)
+    }
+
+    fn can_impersonate(&self) -> bool {
+        let admin = &self.settings_page.admin;
+        !admin.busy && !admin.user.trim().is_empty() && !self.start_pending()
+    }
+
+    fn impersonate(&mut self) {
+        if !self.can_impersonate() {
+            return;
+        }
+        let user = self.settings_page.admin.user.trim().to_owned();
+        self.settings_page.admin.busy = true;
+        self.settings_page.admin.error = None;
+        self.api_job(move |api| Event::Impersonated(api.impersonate(&user)));
+    }
+
+    pub(super) fn impersonated(&mut self, result: Result<crate::api::Impersonation, ApiError>) {
+        self.settings_page.admin.busy = false;
+        match result {
+            Ok(login) => {
+                self.leave_account();
+                self.settings_page.admin.user.clear();
+                self.auth = Auth::Restoring;
+                self.info(format!("Logging in as {}…", login.username));
+                self.api_job(move |api| {
+                    api.set_tokens(login.tokens);
+                    Event::SignedIn(api.me().map_err(|e| e.to_string()))
+                });
+            }
+            Err(ApiError::SignedOut(why)) => self.sign_out(Some(why)),
+            Err(error) => self.settings_page.admin.error = Some(error.to_string()),
+        }
+    }
+
     pub(super) fn render_settings(
         &mut self,
         tab: SettingsTab,
@@ -343,7 +413,7 @@ impl LoaderApp {
         let inputs = self.settings_inputs(window, cx);
         let tabs = development::page_tabs(
             "settings-tab",
-            SETTINGS_TABS.iter().map(|&(shown, icon, name)| {
+            self.settings_tabs().map(|&(shown, icon, name)| {
                 let selected = std::mem::discriminant(&shown) == std::mem::discriminant(&tab);
                 (icon, name, Some((Page::Settings(shown), None)), selected)
             }),
@@ -353,6 +423,7 @@ impl LoaderApp {
             SettingsTab::System => (self.render_system_settings(&inputs, window, cx), None),
             SettingsTab::Interface => (self.render_interface_settings(&inputs, window, cx), None),
             SettingsTab::Transportation => (self.render_transport_settings(), None),
+            SettingsTab::Admin => (self.render_admin_settings(&inputs, window, cx), None),
             SettingsTab::Network(sub) => {
                 let (body, dialog) = self.render_network(sub, &inputs, window, cx);
                 let tabs = development::page_tabs(
@@ -843,6 +914,59 @@ impl LoaderApp {
         )
     }
 
+    fn render_admin_settings(
+        &mut self,
+        inputs: &Inputs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        sync_input(
+            &inputs.impersonate,
+            &self.settings_page.admin.user,
+            window,
+            cx,
+        );
+        let admin = &self.settings_page.admin;
+        let running = self.runs.iter().any(Run::is_live);
+        let enabled = self.can_impersonate();
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme::LINE_GAP)
+            .child(widgets::heading("Log in as a user"))
+            .child(widgets::weak(
+                "Replaces your own sign-in, here and in the MCP server, until you sign out. Every login is recorded. Administrators can't be logged in as.",
+            ))
+            .when(running, |this| {
+                this.child(widgets::weak(
+                    "Your running scripts and queues stop first.",
+                ))
+            })
+            .child(
+                grid_cell()
+                    .pt(px(6.0))
+                    .gap(theme::ITEM_GAP)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(FIELD_MIN)
+                            .max_w(FIELD_MAX)
+                            .child(Input::new(&inputs.impersonate).small()),
+                    )
+                    .child(widgets::button(
+                        "admin-impersonate",
+                        "Log in as",
+                        enabled,
+                        cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.impersonate();
+                            cx.notify();
+                        }),
+                    ))
+                    .when(admin.busy, |this| this.child(Spinner::new().small())),
+            )
+            .children(admin.error.clone().map(widgets::error))
+    }
+
     fn render_transport_settings(&mut self) -> Div {
         let data = crate::transports::status();
         if data.busy {
@@ -900,7 +1024,7 @@ impl LoaderApp {
 
 const FIELD_GAP: Pixels = px(16.0);
 
-pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
+pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 5] = [
     (SettingsTab::System, ICON_SYSTEM, "System"),
     (SettingsTab::Interface, ICON_INTERFACE, "Interface"),
     (
@@ -913,6 +1037,7 @@ pub(super) const SETTINGS_TABS: [(SettingsTab, &str, &str); 4] = [
         ICON_TRANSPORTATION,
         "Transportation",
     ),
+    (SettingsTab::Admin, ICON_ADMIN, "Admin"),
 ];
 
 pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 4] = [
@@ -978,6 +1103,13 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         }),
         ("settings-transportation", |app| {
             app.page = Page::Settings(SettingsTab::Transportation)
+        }),
+        ("settings-admin", |app| {
+            app.page = Page::Settings(SettingsTab::Admin);
+            if let Some(me) = app.auth.me_mut() {
+                me.role = "administrator".into();
+            }
+            app.settings_page.admin.user = "someone".into();
         }),
         ("network-proxies", |app| {
             app.page = Page::Settings(SettingsTab::Network(NetworkTab::Proxies));

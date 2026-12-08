@@ -115,7 +115,18 @@ pub fn normalize_share_code(input: &str) -> Option<String> {
     (code.len() == 64 && code.bytes().all(|b| b.is_ascii_hexdigit())).then_some(code)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct Impersonation {
+    pub username: String,
+    #[serde(flatten)]
+    pub tokens: super::auth::Tokens,
+}
+
 impl Me {
+    pub fn is_admin(&self) -> bool {
+        self.role == "administrator"
+    }
+
     pub fn can_browse_community(&self) -> bool {
         matches!(
             self.role.as_str(),
@@ -349,6 +360,17 @@ pub fn end_reason_message(reason: Option<&str>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_impersonation_carries_the_users_tokens() {
+        let login: Impersonation = serde_json::from_str(
+            r#"{"username":"someone","access_token":"a","refresh_token":"r","expires_in":3600}"#,
+        )
+        .unwrap();
+        assert_eq!(login.username, "someone");
+        assert_eq!(login.tokens.refresh_token, "r");
+        assert_eq!(login.tokens.expires_in, 3600);
+    }
 
     #[test]
     fn parses_me() {

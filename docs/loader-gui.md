@@ -29,11 +29,12 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - PIN, lamp and `http_request` are answered on the script's output thread, since a script blocks until answered. Nothing a script asks for waits for the window.
 - All `Api` calls block and run on `api_job` threads.
 - Pausing a store script does not pause billing.
-- Sign-out (button or server-revoked) and exit run `LoaderApp::stop_all` first: stop scripts and end sessions within 3 s; the server's sweep covers the rest.
+- Sign-out (button or server-revoked), exit and logging in as another user run `LoaderApp::stop_all` first: stop scripts and end sessions within 3 s; the server's sweep covers the rest.
 
 ## Sign-in and storage
 
 - Discord via Supabase, PKCE; listener on `127.0.0.1:5217`, redirect URL `http://localhost:5217/`. Login times out after 5 min.
+- **Log in as a user** (settings `admin/`, shown only to administrators): `POST /launcher/admin/impersonate` returns the user's session, which replaces the administrator's like a sign-in, keyring included, so `loader mcp` follows and the administrator returns by signing out. The swap happens only once the API answers, after `stop_all`, so the old account's sessions end under its own token. It is refused while a store start or its dialogs are pending.
 - Keyring service `volcren-loader`: `refresh-token` (shared with `loader mcp`) and `accounts-key` (AES-256-GCM key for `accounts.bin`, `proxies.bin` and run records). Never in `app.ron`.
 - `app.ron` keeps the folder (app id `Loader`) and RON map format eframe used and keeps keys it doesn't know, so existing installs keep their data. Written every 30 s and on exit, through a temporary file and a rename.
 - `accounts.bin` is `nonce || ciphertext || tag`. If it can't be opened (no keyring, wrong key) the page refuses to save so it isn't overwritten. Only `hash_name` of the account name is kept, normalised like the client.

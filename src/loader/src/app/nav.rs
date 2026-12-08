@@ -107,7 +107,12 @@ impl LoaderApp {
 
     pub(super) fn listed_clients(&self) -> Vec<u32> {
         let mut pids: Vec<u32> = self.targets.iter().map(|t| t.client.pid).collect();
-        for pid in self.runs.iter().filter(|r| r.is_running()).filter_map(Run::pid) {
+        for pid in self
+            .runs
+            .iter()
+            .filter(|r| r.is_running())
+            .filter_map(Run::pid)
+        {
             if !pids.contains(&pid) {
                 pids.push(pid);
             }
@@ -126,6 +131,7 @@ impl LoaderApp {
             Page::Run(RunPage::Overview) => self.run().is_some(),
             Page::Run(RunPage::Tools(_)) => self.run().is_some_and(Run::is_live),
             Page::Account(index, _) => index < crate::script::read(&self.accounts).names().len(),
+            Page::Settings(SettingsTab::Admin) => self.auth.me().is_some_and(Me::is_admin),
             Page::History
             | Page::Running
             | Page::Store

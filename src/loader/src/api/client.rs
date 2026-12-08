@@ -10,9 +10,9 @@ use super::{
     config::Config,
     error::{ApiError, ErrorBody},
     models::{
-        Achievement, AgentBeat, AgentSession, Announced, Ended, Heartbeat, Me, Quote,
-        RecentSession, RecentSessions, Redeemed, Removed, Report, Reported, Scored, ScriptContent,
-        ScriptList, ScriptManifest, StartedSession, Stats, StoreScript,
+        Achievement, AgentBeat, AgentSession, Announced, Ended, Heartbeat, Impersonation, Me,
+        Quote, RecentSession, RecentSessions, Redeemed, Removed, Report, Reported, Scored,
+        ScriptContent, ScriptList, ScriptManifest, StartedSession, Stats, StoreScript,
     },
 };
 
@@ -400,5 +400,12 @@ impl Api {
 
     pub fn report_client(&self, report: &Report) -> Result<Reported, ApiError> {
         self.post("/launcher/reports", report)
+    }
+
+    pub fn impersonate(&self, user: &str) -> Result<Impersonation, ApiError> {
+        self.post(
+            "/launcher/admin/impersonate",
+            &serde_json::json!({ "user": user }),
+        )
     }
 }

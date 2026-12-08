@@ -157,6 +157,7 @@ enum Event {
     },
     Restored(Result<Option<Me>, ApiError>),
     SignedIn(Result<Me, String>),
+    Impersonated(Result<crate::api::Impersonation, ApiError>),
     Me(Result<Me, ApiError>),
     Scripts {
         fetch: u64,
@@ -540,6 +541,7 @@ const ICON_HTTP: &str = "\u{f0ac}";
 const ICON_PROXIES: &str = "\u{f0ec}";
 const ICON_ANNOUNCEMENTS: &str = "\u{f0a1}";
 const ICON_WEBHOOKS: &str = "\u{f0f3}";
+const ICON_ADMIN: &str = "\u{f0e3}";
 const ICON_STOP: &str = "\u{f04d}";
 const ICON_CANCEL: &str = "\u{f00d}";
 const ICON_RESTART: &str = "\u{f01e}";
@@ -655,6 +657,7 @@ enum SettingsTab {
     Interface,
     Network(NetworkTab),
     Transportation,
+    Admin,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1610,12 +1613,19 @@ impl LoaderApp {
         }
     }
 
-    fn sign_out(&mut self, why: Option<String>) {
+    fn leave_account(&mut self) {
         self.stop_all();
+        self.store = Store {
+            fetch: self.store.fetch,
+            ..Store::default()
+        };
+        self.warning = None;
+    }
+
+    fn sign_out(&mut self, why: Option<String>) {
+        self.leave_account();
         self.api.sign_out();
         self.auth = Auth::SignedOut;
-        self.store = Store::default();
-        self.warning = None;
         match why {
             Some(why) => self.error(format!("Signed out: {why}")),
             None => self.info("Signed out."),
@@ -3244,6 +3254,7 @@ impl LoaderApp {
                         self.error(error);
                     }
                 },
+                Event::Impersonated(result) => self.impersonated(result),
                 Event::Update(result) => match result {
                     Ok(available) => {
                         let failed = matches!(self.update_state, UpdateState::Failed(_));

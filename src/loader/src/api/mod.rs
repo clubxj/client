@@ -8,5 +8,6 @@ pub use client::{Api, SCRIPT_PAGE};
 pub use config::Config;
 pub use error::ApiError;
 pub use models::{
-    AgentSession, Heartbeat, Me, Redeemed, Removed, StartedSession, Stats, StoreScript,
+    AgentSession, Heartbeat, Impersonation, Me, Redeemed, Removed, StartedSession, Stats,
+    StoreScript,
 };
