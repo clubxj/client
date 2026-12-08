@@ -29,6 +29,7 @@
 - [PrayerLayout](prayer_layout.md)
 - [Quests](quests.md)
 - [Safespot](safespot.md)
+- [Sailing](sailing.md)
 - [Transports](transports.md)
 - [Varbits](varbits.md)
 - [Varps](varps.md)

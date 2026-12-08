@@ -15,6 +15,7 @@ local Npcs = require("@volcren/npcs")
 local Objects = require("@volcren/objects")
 local Player = require("@volcren/player")
 local Random = require("@volcren/random")
+local Sailing = require("@volcren/sailing")
 local Toplevel = require("@volcren/toplevel")
 local Widgets = require("@volcren/widgets")
 local Box = Geometry.Box
@@ -32,7 +33,6 @@ BoatSelection.LIST = 19
 BoatSelection.RECENT = 21
 BoatSelection.MODE_VARBIT = 18553
 BoatSelection.MODES = table.freeze({ [3] = "board", [5] = "recover" } :: { [number]: Mode })
-BoatSelection.ABOARD_VARBIT = 19104
 BoatSelection.LAST_BOAT_VARBIT = 18554
 BoatSelection.PORT_VARBIT = 19260
 BoatSelection.PORT_VARBIT_STRIDE = 38
@@ -95,10 +95,6 @@ function BoatSelection.title(): string?
 	end
 	local title = Widgets.shown_child(BoatSelection.GROUP, BoatSelection.FRAME, BoatSelection.TITLE_INDEX)
 	return if title and title.text then Chat.clean(title.text) else nil
-end
-
-function BoatSelection.is_aboard(): boolean
-	return Host.varbit(BoatSelection.ABOARD_VARBIT) == 1
 end
 
 function BoatSelection.port(slot: number): number?
@@ -235,7 +231,7 @@ local function press(mode: Mode, boat: string | number): (Boat?, string?)
 end
 
 local function wait_aboard(): boolean
-	return Widgets.wait_for(BoatSelection.is_aboard, BoatSelection.BOARD_TIMEOUT_MS, BoatSelection.POLL_MS)
+	return Widgets.wait_for(Sailing.is_aboard, BoatSelection.BOARD_TIMEOUT_MS, BoatSelection.POLL_MS)
 end
 
 function BoatSelection.board(boat: (string | number)?): (boolean, string?)
@@ -368,7 +364,7 @@ local function prepare(mode: Mode): (boolean?, string?)
 	if BoatSelection.is_open(mode) then
 		return true, nil
 	end
-	if BoatSelection.is_aboard() then
+	if Sailing.is_aboard() then
 		return false, "aboard a boat"
 	end
 	if not Toplevel.escape_clear() then

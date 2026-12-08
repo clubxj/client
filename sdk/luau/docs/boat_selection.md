@@ -10,8 +10,6 @@ The rows are read from the interface. The recent boat shows no number, so its sl
 
 Each boat's port is a varbit, 38 apart per slot from 19260 (`sailing_boat_1_port`); Deepfin Point is 26 and The Pandemonium 1. Recovering takes the cost from the coins straight away, with no confirmation, closes the window and leaves the shipwright's "All done!" dialogue open. Shipwrights have a different name at each port, so they're found by their "Recover-boat" option.
 
-Being aboard is varbit 19104 (`sailing_player_is_on_player_boat`). Aboard, the player's position is a tile of the boat's own map (around 14400, 14400 on plane 1), not the sea's, and the dock's gangplank isn't among `Objects`.
-
 A `Boat` is `{ slot, name, location, recent, available, cost, expanded, visible, row, button }`: `slot` is the boat's number, `location` where it's moored (`"Deepfin Point"`), `recent` whether it's the recent boat, `available` whether its row isn't greyed, `cost` the coins recovering it takes (nil when boarding), `expanded` whether its details are shown, `visible` whether its button is inside the list's view, `row` the row to Expand or Collapse and `button` its Board or Recover button. A boat is given by name (a unique part of it is enough) or slot.
 
 ## Constants
@@ -27,7 +25,6 @@ BoatSelection.LIST = 19
 BoatSelection.RECENT = 21
 BoatSelection.MODE_VARBIT = 18553
 BoatSelection.MODES = { [3] = "board", [5] = "recover" }
-BoatSelection.ABOARD_VARBIT = 19104
 BoatSelection.LAST_BOAT_VARBIT = 18554
 BoatSelection.PORT_VARBIT = 19260
 BoatSelection.PORT_VARBIT_STRIDE = 38
@@ -44,7 +41,7 @@ BoatSelection.RECOVER_TIMEOUT_MS = 4000
 BoatSelection.POLL_MS = 100
 BoatSelection.MAX_SCROLLS = 12
 ```
-The interface piece numbers, the varbits for the window's mode, being aboard, the recent boat's slot and slot 1's port with the gap to the next slot's, the colour of a greyed row, the object, NPC and button options, the prompt the friend's boat button opens, and the waits: for the window to open, for being aboard after a Board click, for the port to change after a Recover click, between looks, and the most scrolls `scroll_to` tries.
+The interface piece numbers, the varbits for the window's mode, the recent boat's slot and slot 1's port with the gap to the next slot's, the colour of a greyed row, the object, NPC and button options, the prompt the friend's boat button opens, and the waits: for the window to open, for being aboard after a Board click, for the port to change after a Recover click, between looks, and the most scrolls `scroll_to` tries.
 
 ## BoatSelection.mode
 
@@ -106,21 +103,6 @@ Example:
 local BoatSelection = require("@volcren/boat_selection")
 
 print(BoatSelection.title())
-```
-
-## BoatSelection.is_aboard
-
-Definition:
-```luau
-function BoatSelection.is_aboard(): boolean
-```
-Whether the player is aboard a player's boat, their own or a friend's.
-
-Example:
-```luau
-local BoatSelection = require("@volcren/boat_selection")
-
-print("aboard:", BoatSelection.is_aboard())
 ```
 
 ## BoatSelection.port
