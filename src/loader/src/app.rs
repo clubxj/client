@@ -542,6 +542,9 @@ const ICON_PROXIES: &str = "\u{f0ec}";
 const ICON_ANNOUNCEMENTS: &str = "\u{f0a1}";
 const ICON_WEBHOOKS: &str = "\u{f0f3}";
 const ICON_ADMIN: &str = "\u{f0e3}";
+const ICON_BUG: &str = "\u{f188}";
+const ICON_FEATURE: &str = "\u{f0eb}";
+const ICON_RATINGS: &str = "\u{f005}";
 const ICON_STOP: &str = "\u{f04d}";
 const ICON_CANCEL: &str = "\u{f00d}";
 const ICON_RESTART: &str = "\u{f01e}";
@@ -640,9 +643,16 @@ enum Page {
     Terminal,
     Accounts,
     Account(usize, AccountTab),
-    Feedback,
+    Feedback(FeedbackTab),
     Antiban,
     Settings(SettingsTab),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum FeedbackTab {
+    Bugs,
+    Features,
+    Ratings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -2375,7 +2385,8 @@ impl LoaderApp {
     fn send_client_report(&mut self, kind: ReportKind, description: String) {
         let versions = self.versions(None);
         let bug = kind == ReportKind::Bug;
-        let include_system = bug && self.settings.include_system_info;
+        let diagnostics =
+            bug.then(|| feedback::diagnostics(&versions, self.settings.include_system_info));
         let log = bug.then(|| {
             let mut names: Vec<String> = self.runs.iter().flat_map(|r| r.names.clone()).collect();
             names.extend(crate::script::read(&self.accounts).names());
@@ -2389,7 +2400,7 @@ impl LoaderApp {
                 description,
                 log: log.filter(|log| !log.is_empty()),
                 snapshot: None,
-                diagnostics: feedback::diagnostics(&versions, include_system),
+                diagnostics,
                 settings: None,
             };
             let result = api
@@ -2418,7 +2429,8 @@ impl LoaderApp {
             .find(|r| r.session_id() == Some(session_id.as_str()));
         let versions = self.versions(run);
         let bug = kind == ReportKind::Bug;
-        let include_system = bug && self.settings.include_system_info;
+        let diagnostics =
+            bug.then(|| feedback::diagnostics(&versions, self.settings.include_system_info));
         let (tx, wake, api, settings) = (
             self.tx.clone(),
             self.wake.clone(),
@@ -2434,7 +2446,6 @@ impl LoaderApp {
             )
         });
         thread::spawn(move || {
-            let diagnostics = feedback::diagnostics(&versions, include_system);
             let report = match live {
                 Some((log, mut names, client, values)) => {
                     let snapshot = client

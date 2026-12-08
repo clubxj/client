@@ -396,12 +396,25 @@ impl LoaderApp {
             loading.dim = true;
             scripts.children.push(loading);
         }
+        let mut feedback = Node::new(
+            (Page::Feedback(FeedbackTab::Bugs), None),
+            "\u{f075} feedback/",
+        );
+        feedback.children = feedback_page::FEEDBACK_TABS
+            .iter()
+            .map(|&(tab, icon, name)| {
+                Node::new(
+                    (Page::Feedback(tab), None),
+                    format!("{icon} {}/", name.to_lowercase()),
+                )
+            })
+            .collect();
         let mut nodes = vec![
             accounts,
             Node::new((Page::Antiban, None), format!("{ICON_ANTIBAN} antiban/")),
             self.client_entry(),
             self.development_node(),
-            Node::new((Page::Feedback, None), "\u{f075} feedback/"),
+            feedback,
             Node::new((Page::History, None), format!("{ICON_HISTORY} history/")),
             queue,
             self.running_node(),
@@ -1057,7 +1070,7 @@ impl LoaderApp {
                 Page::Accounts
                     | Page::Account(..)
                     | Page::Settings(_)
-                    | Page::Feedback
+                    | Page::Feedback(_)
                     | Page::Antiban
             );
             self.log_tab = followed.1.map_or(LogTab::Loader, LogTab::Run);
@@ -1116,7 +1129,7 @@ impl LoaderApp {
             Page::Terminal => self.render_terminal(window, cx),
             Page::Accounts => self.render_accounts(window, cx),
             Page::Account(index, tab) => self.render_account_page(index, tab, window, cx),
-            Page::Feedback => self.render_feedback(window, cx),
+            Page::Feedback(tab) => self.render_feedback(tab, window, cx),
             Page::Antiban => self.render_antiban(cx),
             Page::Settings(tab) => self.render_settings(tab, window, cx),
         }
@@ -1311,7 +1324,7 @@ mod tests {
     use super::*;
 
     fn tree() -> Vec<Node> {
-        let pick = (Page::Feedback, None);
+        let pick = (Page::Feedback(FeedbackTab::Bugs), None);
         let mut network = Node::page(pick, "\u{f0ac} network");
         network.children = vec![Node::page(pick, "\u{f0ac} proxies")];
         let mut settings = Node::page(pick, "\u{f013} settings");

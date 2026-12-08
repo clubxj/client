@@ -119,8 +119,8 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Feedback
 
-- `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one per script per account), `POST .../:id/report` (bug report or feature request about the script, the SDK or the client; one of each per session), `POST /launcher/reports` (problems with no run).
-- Only bug reports carry attachments: the run's log, game state and the settings it last sent (left out over 12 KiB), or for the client card the loader's log.
+- `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one per script per account), `POST .../:id/report` (bug report or feature request about the script or the SDK; one of each per session), `POST /launcher/reports` (the client entry, which carries no run). The loader never files a run report about the client: client reports go through the client entry, and testers move a run report to the client on the website.
+- Only bug reports carry attachments: diagnostics and the run's log, game state and the settings it last sent (left out over 12 KiB), or for the client card diagnostics and the loader's log. Feature requests send only the description.
 - A report's game state has no account names and no skill XP, only levels, so it can't identify the account through hiscores.
 - Account names are scrubbed (`feedback::scrub`): every name seen during the run, in any case and separator, becomes `[account]`. The loader's log is scrubbed of every run's names and every saved account's.
 - On store run end, before ending the session, a record is sealed to `<data>/runs/<session id>.bin` under the accounts key, so a report on an ended session can include its log. Pruned after 24 h, the server's window.

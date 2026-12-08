@@ -349,12 +349,15 @@ fn prune_in(dir: &Path) {
 
 #[derive(Default)]
 pub struct Draft {
-    pub kind: ReportKind,
     pub target: ReportTarget,
     pub description: String,
-    pub pending_score: Option<u8>,
     pub sending: bool,
-    pub open: bool,
+    pub message: Option<Result<String, String>>,
+}
+
+#[derive(Default)]
+pub struct Rating {
+    pub pending: Option<u8>,
     pub message: Option<Result<String, String>>,
 }
 
@@ -364,7 +367,8 @@ pub struct Page {
     pub loading: bool,
     pub error: Option<String>,
     pub fetched_at: Option<Instant>,
-    pub drafts: HashMap<String, Draft>,
+    pub drafts: HashMap<(ReportKind, String), Draft>,
+    pub ratings: HashMap<String, Rating>,
 }
 
 pub enum Action {
@@ -408,15 +412,23 @@ impl Page {
                 self.sessions = sessions;
                 self.error = None;
                 let sessions = &self.sessions;
-                self.drafts
-                    .retain(|id, _| id == CLIENT || sessions.iter().any(|s| s.session_id == *id));
+                let known =
+                    |id: &String| id == CLIENT || sessions.iter().any(|s| s.session_id == *id);
+                self.drafts.retain(|(_, id), _| known(id));
+                self.ratings.retain(|id, _| known(id));
             }
             Err(error) => self.error = Some(error),
         }
     }
 
-    pub fn draft(&mut self, session_id: &str) -> &mut Draft {
-        self.drafts.entry(session_id.to_owned()).or_default()
+    pub fn draft(&mut self, kind: ReportKind, session_id: &str) -> &mut Draft {
+        self.drafts
+            .entry((kind, session_id.to_owned()))
+            .or_default()
+    }
+
+    pub fn rating(&mut self, session_id: &str) -> &mut Rating {
+        self.ratings.entry(session_id.to_owned()).or_default()
     }
 
     pub fn scored(&mut self, session_id: &str, result: Result<u8, String>) {
@@ -425,18 +437,18 @@ impl Page {
             .iter()
             .find(|s| s.session_id == session_id)
             .map(|s| s.script_id.clone());
-        let draft = self.draft(session_id);
-        draft.pending_score = None;
+        let rating = self.rating(session_id);
+        rating.pending = None;
         match result {
             Ok(score) => {
-                draft.message = Some(Ok(format!("Scored {score}/10.")));
+                rating.message = Some(Ok(format!("Rated {score}/10.")));
                 if let Some(script) = script {
                     for session in self.sessions.iter_mut().filter(|s| s.script_id == script) {
                         session.score = Some(score);
                     }
                 }
             }
-            Err(error) => draft.message = Some(Err(error)),
+            Err(error) => rating.message = Some(Err(error)),
         }
     }
 
@@ -454,12 +466,11 @@ impl Page {
                 ReportKind::Feature => session.feature_requested = true,
             }
         }
-        let draft = self.draft(session_id);
+        let draft = self.draft(kind, session_id);
         draft.sending = false;
         match result {
             Ok(()) => {
                 draft.description.clear();
-                draft.open = false;
                 draft.message = Some(Ok(if replaced {
                     "Report updated. Thank you!"
                 } else {
@@ -471,61 +482,42 @@ impl Page {
         }
     }
 
-    pub fn click(
-        &mut self,
-        session_id: &str,
-        click: Click,
-        include_system: &mut bool,
-    ) -> Option<Action> {
-        let session = self.sessions.iter().find(|s| s.session_id == session_id);
-        let saved_score = session.and_then(|s| s.score);
-        let scorable = session.is_some_and(|s| s.scorable);
-        let draft = self.draft(session_id);
+    pub fn rate(&mut self, session_id: &str, score: u8) -> Option<Action> {
+        let session = self.sessions.iter().find(|s| s.session_id == session_id)?;
+        let (saved, scorable) = (session.score, session.scorable);
+        let rating = self.rating(session_id);
+        if !scorable || rating.pending.is_some() || saved == Some(score) {
+            return None;
+        }
+        rating.pending = Some(score);
+        rating.message = None;
+        Some(Action::Score {
+            session_id: session_id.to_owned(),
+            score,
+        })
+    }
+
+    pub fn click(&mut self, kind: ReportKind, session_id: &str, click: Click) -> Option<Action> {
+        let draft = self.draft(kind, session_id);
         match click {
-            Click::Score(score) => {
-                if !scorable || draft.pending_score.is_some() || saved_score == Some(score) {
-                    return None;
-                }
-                draft.pending_score = Some(score);
-                draft.message = None;
-                Some(Action::Score {
-                    session_id: session_id.to_owned(),
-                    score,
-                })
-            }
-            Click::Toggle => {
-                draft.open = !draft.open;
-                None
-            }
-            Click::Kind(kind) => {
-                draft.kind = kind;
-                None
-            }
             Click::Target(target) => {
                 draft.target = target;
                 None
             }
-            Click::IncludeSystem(include) => {
-                *include_system = include;
-                None
-            }
             Click::Send => {
                 let description = draft.description.trim().to_owned();
-                let needs_description = draft.kind == ReportKind::Feature || session_id == CLIENT;
+                let needs_description = kind == ReportKind::Feature || session_id == CLIENT;
                 if draft.sending || (needs_description && description.is_empty()) {
                     return None;
                 }
                 draft.sending = true;
                 draft.message = None;
                 Some(if session_id == CLIENT {
-                    Action::ReportClient {
-                        kind: draft.kind,
-                        description,
-                    }
+                    Action::ReportClient { kind, description }
                 } else {
                     Action::Report {
                         session_id: session_id.to_owned(),
-                        kind: draft.kind,
+                        kind,
                         target: draft.target,
                         description,
                     }
@@ -534,62 +526,78 @@ impl Page {
         }
     }
 
-    pub fn render(
+    pub fn render_reports(
         &self,
-        include_system: bool,
+        kind: ReportKind,
+        include_system: Option<Checkbox>,
         running: &[String],
-        descriptions: &HashMap<String, Entity<TextareaState>>,
+        descriptions: &HashMap<(ReportKind, String), Entity<TextareaState>>,
         on_refresh: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         on_click: impl Fn(&str) -> OnClick,
     ) -> Div {
         let empty = Draft::default();
-        let client = descriptions.get(CLIENT).map(|description| {
-            widgets::card().w_full().mt(px(8.0)).child(client_ui(
-                self.drafts.get(CLIENT).unwrap_or(&empty),
-                include_system,
-                description,
-                on_click(CLIENT),
-            ))
-        });
-        let status = if self.loading && self.sessions.is_empty() {
-            Some(div().child("Loading your sessions…"))
-        } else if self.sessions.is_empty() {
-            Some(widgets::weak(
-                "No sessions in the last 24 hours. Run a script from a client's scripts page first.",
-            ))
-        } else {
-            None
+        let draft = |id: &str| self.drafts.get(&(kind, id.to_owned())).unwrap_or(&empty);
+        let form = |id: &str, run_sent: Option<bool>| {
+            descriptions.get(&(kind, id.to_owned())).map(|description| {
+                report_form(id, kind, draft(id), description, &on_click(id), run_sent)
+            })
         };
+        let client = form(CLIENT, None).map(|form| {
+            entry_card("Client", ["loader, injector and agent".to_owned()]).child(form)
+        });
         let cards = self.sessions.iter().filter_map(|session| {
             let id = &session.session_id;
-            let description = descriptions.get(id)?;
-            let draft = self.drafts.get(id).unwrap_or(&empty);
-            Some(
-                widgets::card()
-                    .w_full()
-                    .mt(px(8.0))
-                    .flex()
-                    .flex_col()
-                    .gap(theme::LINE_GAP)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_x(theme::ITEM_GAP)
-                            .gap_y(theme::LINE_GAP)
-                            .child(widgets::strong(session.title.clone()))
-                            .child(widgets::weak(format!("revision {}", session.revision)))
-                            .child(widgets::weak(when(session, running.contains(id)))),
-                    )
-                    .child(session_ui(
-                        session,
-                        draft,
-                        include_system,
-                        description,
-                        on_click(id),
-                    )),
-            )
+            let form = form(id, Some(sent(session, kind)))?;
+            Some(session_card(session, running.contains(id)).child(form))
         });
+        let (intro, note) = match kind {
+            ReportKind::Bug => (
+                "Report bugs in the client or in the scripts you ran in the last 24 hours.",
+                "Account names are removed from the logs and game state, don't put them in the descriptions either.\nYour discord username is included.",
+            ),
+            ReportKind::Feature => (
+                "Request features for the client or for the scripts you ran in the last 24 hours.",
+                "Your discord username is included.",
+            ),
+        };
+        self.layout(intro, on_refresh)
+            .child(widgets::weak(note))
+            .when(kind == ReportKind::Feature, |this| {
+                this.child(widgets::error(
+                    "Feature requests don't include any logs nor diagnostics, make sure what you want isn't a bug report.",
+                ))
+            })
+            .children(include_system)
+            .children(client)
+            .children(self.status())
+            .children(cards)
+    }
+
+    pub fn render_ratings(
+        &self,
+        running: &[String],
+        on_refresh: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        on_rate: impl Fn(&str) -> OnRate,
+    ) -> Div {
+        let empty = Rating::default();
+        let cards = self.sessions.iter().map(|session| {
+            let id = &session.session_id;
+            session_card(session, running.contains(id)).child(rating_ui(
+                session,
+                self.ratings.get(id).unwrap_or(&empty),
+                on_rate(id),
+            ))
+        });
+        self.layout("Rate the scripts you ran in the last 24 hours.", on_refresh)
+            .children(self.status())
+            .children(cards)
+    }
+
+    fn layout(
+        &self,
+        intro: &'static str,
+        on_refresh: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Div {
         div()
             .flex()
             .flex_col()
@@ -601,9 +609,7 @@ impl Page {
                     .items_center()
                     .gap_x(theme::ITEM_GAP)
                     .gap_y(theme::LINE_GAP)
-                    .child(widgets::weak(
-                        "Score the scripts you ran in the last 24 hours, report bugs and request features.",
-                    ))
+                    .child(widgets::weak(intro))
                     .child(widgets::button(
                         "feedback-refresh",
                         "Refresh",
@@ -614,25 +620,30 @@ impl Page {
             .when_some(self.error.clone(), |this, error| {
                 this.child(widgets::error(error))
             })
-            .children(client)
-            .children(status)
-            .children(cards)
+    }
+
+    fn status(&self) -> Option<Div> {
+        if self.loading && self.sessions.is_empty() {
+            Some(div().child("Loading your sessions…"))
+        } else if self.sessions.is_empty() {
+            Some(widgets::weak(
+                "No sessions in the last 24 hours. Run a script from a client's scripts page first.",
+            ))
+        } else {
+            None
+        }
     }
 }
 
 pub enum Click {
-    Score(u8),
-    Toggle,
-    Kind(ReportKind),
     Target(ReportTarget),
-    IncludeSystem(bool),
     Send,
 }
 
 pub type OnClick = Rc<dyn Fn(Click, &mut Window, &mut App)>;
+pub type OnRate = Rc<dyn Fn(u8, &mut Window, &mut App)>;
 
 const SCORE_WIDTH: Pixels = px(28.0);
-const REPORT_INDENT: Pixels = px(18.0);
 const REPORT_ROWS: (usize, usize) = (3, 12);
 
 pub fn description_input(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
@@ -667,37 +678,51 @@ pub fn short_time(iso: &str) -> String {
     text
 }
 
-pub fn session_ui(
-    session: &RecentSession,
-    draft: &Draft,
-    include_system: bool,
-    description: &Entity<TextareaState>,
-    on_click: OnClick,
-) -> Stateful<Div> {
-    let current = draft.pending_score.or(session.score);
-    let scoring = session.scorable && draft.pending_score.is_none();
+fn entry_card(title: impl Into<SharedString>, details: impl IntoIterator<Item = String>) -> Div {
+    widgets::card()
+        .w_full()
+        .mt(px(8.0))
+        .flex()
+        .flex_col()
+        .gap(theme::LINE_GAP)
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x(theme::ITEM_GAP)
+                .gap_y(theme::LINE_GAP)
+                .child(widgets::strong(title))
+                .children(details.into_iter().map(widgets::weak)),
+        )
+}
+
+fn session_card(session: &RecentSession, running: bool) -> Div {
+    entry_card(
+        session.title.clone(),
+        [
+            format!("revision {}", session.revision),
+            when(session, running),
+        ],
+    )
+}
+
+fn rating_ui(session: &RecentSession, rating: &Rating, on_rate: OnRate) -> Stateful<Div> {
+    let current = rating.pending.or(session.score);
+    let rating_open = session.scorable && rating.pending.is_none();
     let scores = (1..=10u8).map(|score| {
-        let on_click = on_click.clone();
-        widgets::button(("score", usize::from(score)), score.to_string(), scoring, move |_, window, cx| {
-            on_click(Click::Score(score), window, cx)
+        let on_rate = on_rate.clone();
+        widgets::button(("score", usize::from(score)), score.to_string(), rating_open, move |_, window, cx| {
+            on_rate(score, window, cx)
         })
         .min_w(SCORE_WIDTH)
         .justify_center()
         .when(current == Some(score), |this| this.bg(theme::SEL))
-        .when(scoring, |this| {
+        .when(rating_open, |this| {
             this.tooltip(widgets::tooltip(
-                "1 is the worst, 10 the best. Only the author and moderators see scores, and not who gave them.",
+                "1 is the worst, 10 the best. Only the author and moderators see ratings, and not who gave them.",
             ))
         })
     });
-    let (header, body) = report_form(
-        draft,
-        include_system,
-        description,
-        &on_click,
-        Some(sent(session, draft.kind)),
-    );
-    let message = draft_message(draft);
     div()
         .id(SharedString::from(session.session_id.clone()))
         .flex()
@@ -710,42 +735,23 @@ pub fn session_ui(
                 .items_center()
                 .gap_x(theme::ITEM_GAP)
                 .gap_y(theme::LINE_GAP)
-                .child("Your score:")
+                .child("Your rating:")
                 .children(scores)
                 .map(|this| match (session.scorable, session.score) {
                     (false, _) => this.child(widgets::weak(
-                        "(a run can score the script once it has gone an hour)",
+                        "(a run can rate the script once it has gone an hour)",
                     )),
-                    (true, Some(_)) if scoring => this.child(widgets::weak(
-                        "(one score per script: scoring again replaces it)",
+                    (true, Some(_)) if rating_open => this.child(widgets::weak(
+                        "(one rating per script: rating again replaces it)",
                     )),
                     _ => this,
                 }),
         )
-        .child(header)
-        .children(body)
-        .children(message)
+        .children(message(&rating.message))
 }
 
-pub fn client_ui(
-    draft: &Draft,
-    include_system: bool,
-    description: &Entity<TextareaState>,
-    on_click: OnClick,
-) -> Stateful<Div> {
-    let (header, body) = report_form(draft, include_system, description, &on_click, None);
-    div()
-        .id(CLIENT)
-        .flex()
-        .flex_col()
-        .gap(theme::LINE_GAP)
-        .child(header)
-        .children(body)
-        .children(draft_message(draft))
-}
-
-fn draft_message(draft: &Draft) -> Option<Div> {
-    draft.message.as_ref().map(|message| match message {
+fn message(message: &Option<Result<String, String>>) -> Option<Div> {
+    message.as_ref().map(|message| match message {
         Ok(text) => div().text_color(theme::GREEN).child(text.clone()),
         Err(text) => widgets::error(text.clone()),
     })
@@ -773,129 +779,92 @@ fn choices<T: Copy + PartialEq + 'static>(
 fn audience(target: ReportTarget) -> &'static str {
     match target {
         ReportTarget::Script => "the script's author and testers",
-        ReportTarget::Sdk | ReportTarget::Client => "testers and moderators",
+        ReportTarget::Sdk => "testers and moderators",
     }
 }
 
 fn report_form(
+    id: &str,
+    kind: ReportKind,
     draft: &Draft,
-    include_system: bool,
     description: &Entity<TextareaState>,
     on_click: &OnClick,
     run_sent: Option<bool>,
-) -> (Stateful<Div>, Option<Div>) {
+) -> Stateful<Div> {
     let run = run_sent.is_some();
-    let bug = draft.kind == ReportKind::Bug;
-    let toggle = on_click.clone();
-    let header = div()
-        .id("report-toggle")
+    let bug = kind == ReportKind::Bug;
+    let send = on_click.clone();
+    let enabled = !draft.sending;
+    let can_send = enabled && ((run && bug) || !draft.description.trim().is_empty());
+    let note = match (run, bug) {
+        (true, true) => format!("Goes to {} with this run's log and game state.", audience(draft.target)),
+        (true, false) => format!("Goes to {}.", audience(draft.target)),
+        (false, true) => "For the loader, injector or agent when no run is involved, such as an injection that failed.\nGoes to testers and moderators with the loader's log.".to_owned(),
+        (false, false) => "For the loader, injector or agent.\nGoes to testers and moderators.".to_owned(),
+    };
+    div()
+        .id(SharedString::from(id.to_owned()))
         .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.0))
-        .h(theme::INTERACT_HEIGHT)
-        .cursor_pointer()
-        .hover(|style| style.text_color(theme::FG))
-        .on_click(move |_, window, cx| toggle(Click::Toggle, window, cx))
-        .child(
-            div()
-                .w(px(10.0))
-                .font_family(theme::MONO)
-                .text_color(theme::FG_DARK)
-                .child(if draft.open { "\u{f0d7}" } else { "\u{f0da}" }),
-        )
-        .child(if run {
-            "Report a bug or request a feature"
-        } else {
-            "Report a client problem or request a client feature"
-        });
-    let body = draft.open.then(|| {
-        let (include, send) = (on_click.clone(), on_click.clone());
-        let enabled = !draft.sending;
-        let can_send = enabled && ((run && bug) || !draft.description.trim().is_empty());
-        let note = match (run, bug) {
-            (true, true) => format!(
-                "Goes to {} with this run's log and game state. Account names are removed from both; don't put them in the description either.",
-                audience(draft.target)
-            ),
-            (true, false) => format!("Goes to {}, without the log or game state.", audience(draft.target)),
-            (false, true) => "For the loader, injector or agent when no run is involved, such as an injection that failed. Goes to testers and moderators with the loader's log. Account names are removed from it; don't put them in the description either.".to_owned(),
-            (false, false) => "For the loader, injector or agent. Goes to testers and moderators.".to_owned(),
-        };
-        div()
-            .pl(REPORT_INDENT)
-            .flex()
-            .flex_col()
-            .gap(theme::LINE_GAP)
-            .child(choices(
-                "report-kind",
-                &[(ReportKind::Bug, "Bug"), (ReportKind::Feature, "Feature request")],
-                draft.kind,
-                enabled,
-                on_click,
-                Click::Kind,
-            ))
-            .when(run, |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(theme::ITEM_GAP)
-                        .gap_y(theme::LINE_GAP)
-                        .child("About:")
-                        .child(choices(
-                            "report-target",
-                            &[
-                                (ReportTarget::Script, "This script"),
-                                (ReportTarget::Sdk, "SDK"),
-                                (ReportTarget::Client, "Client"),
-                            ],
-                            draft.target,
-                            enabled,
-                            on_click,
-                            Click::Target,
-                        )),
-                )
-            })
-            .when(run_sent == Some(true), |this| {
-                this.child(widgets::warning(if bug {
-                    "You already sent a bug report from this run. Sending again replaces it: describe the whole problem, not only what's new."
-                } else {
-                    "You already requested a feature from this run. Sending again replaces that request."
-                }))
-            })
-            .child(widgets::weak(note))
-            .child(Textarea::new(description).small().w_full().disabled(draft.sending))
-            .child(
+        .flex_col()
+        .gap(theme::LINE_GAP)
+        .when(run, |this| {
+            this.child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap_x(theme::ITEM_GAP)
                     .gap_y(theme::LINE_GAP)
-                    .when(bug, |this| {
-                        this.child(
-                            Checkbox::new("include-system")
-                                .label("Include system info")
-                                .checked(include_system)
-                                .tooltip("OS, Wine, CPU, memory and GPU. The loader, lib and agent versions always go with a report.")
-                                .on_click(move |on, window, cx| include(Click::IncludeSystem(*on), window, cx)),
-                        )
-                    })
-                    .child(widgets::button(
-                        "send-report",
-                        match (draft.sending, bug) {
-                            (true, _) => "Sending…",
-                            (false, true) => "Send report",
-                            (false, false) => "Send request",
-                        },
-                        can_send,
-                        move |_, window, cx| send(Click::Send, window, cx),
+                    .child("About:")
+                    .child(choices(
+                        "report-target",
+                        &[(ReportTarget::Script, "This script"), (ReportTarget::Sdk, "SDK")],
+                        draft.target,
+                        enabled,
+                        on_click,
+                        Click::Target,
                     )),
             )
-    });
-    (header, body)
+        })
+        .when(run_sent == Some(true), |this| {
+            this.child(widgets::warning(if bug {
+                "You already sent a bug report from this run. Sending again replaces it: describe the whole problem, not only what's new."
+            } else {
+                "You already requested a feature from this run. Sending again replaces that request."
+            }))
+        })
+        .child(widgets::weak(note))
+        .when(bug && !run, |this| {
+            this.child(widgets::error(
+                "If you make a client report that is really about a script it will be rejected as it won't include any of the needed logs.",
+            ))
+        })
+        .child(Textarea::new(description).small().w_full().disabled(draft.sending))
+        .child(
+            widgets::button(
+                "send-report",
+                match (draft.sending, bug) {
+                    (true, _) => "Sending…",
+                    (false, true) => "Send report",
+                    (false, false) => "Send request",
+                },
+                can_send,
+                move |_, window, cx| send(Click::Send, window, cx),
+            )
+            .self_start(),
+        )
+        .children(message(&draft.message))
+}
+
+pub fn include_system_box(
+    checked: bool,
+    on_click: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Checkbox {
+    Checkbox::new("include-system")
+        .label("Include system info")
+        .checked(checked)
+        .tooltip("OS, Wine, CPU, memory and GPU. The loader, lib and agent versions always go with a bug report.")
+        .on_click(on_click)
 }
 
 pub fn scrubbed_settings(values: Option<&Value>, names: &[String]) -> Option<Value> {
@@ -923,7 +892,7 @@ pub fn report(
     names: &[String],
     snapshot: Option<Value>,
     settings: Option<&Value>,
-    diagnostics: Value,
+    diagnostics: Option<Value>,
 ) -> Report {
     Report {
         kind: ReportKind::Bug,
@@ -1048,19 +1017,11 @@ mod tests {
         let log = vec!["hello zezima".to_owned()];
         let names = vec!["zezima".to_owned()];
         let settings = json!({ "mule": "Zezima" });
-        let report = report(
-            None,
-            "d".into(),
-            &log,
-            &names,
-            None,
-            Some(&settings),
-            json!({}),
-        );
+        let report = report(None, "d".into(), &log, &names, None, Some(&settings), None);
         assert_eq!(report.log.as_deref(), Some("hello [account]"));
         assert_eq!(report.settings, Some(json!({ "mule": "[account]" })));
         assert_eq!(
-            super::report(None, "d".into(), &[], &names, None, None, json!({})).log,
+            super::report(None, "d".into(), &[], &names, None, None, None).log,
             None
         );
     }
@@ -1090,7 +1051,7 @@ mod tests {
     }
 
     #[test]
-    fn a_score_shows_on_every_session_of_the_script() {
+    fn a_rating_shows_on_every_session_of_the_script() {
         let mut page = Page::default();
         page.finish(
             Ok(vec![
@@ -1100,97 +1061,92 @@ mod tests {
             ]),
             Instant::now(),
         );
-        page.draft("a").pending_score = Some(7);
+        page.rating("a").pending = Some(7);
         page.scored("a", Ok(7));
         assert_eq!(
             page.sessions.iter().map(|s| s.score).collect::<Vec<_>>(),
             [Some(7), Some(7), None]
         );
-        assert!(page.draft("a").pending_score.is_none());
-        page.draft("c").pending_score = Some(3);
+        assert!(page.rating("a").pending.is_none());
+        page.rating("c").pending = Some(3);
         page.scored("c", Err("nope".into()));
         assert_eq!(page.sessions[2].score, None);
-        assert!(matches!(page.draft("c").message, Some(Err(_))));
+        assert!(matches!(page.rating("c").message, Some(Err(_))));
     }
 
     #[test]
     fn a_sent_report_clears_the_draft_and_marks_the_run() {
         let mut page = Page::default();
         page.finish(Ok(vec![session("a", "x", None)]), Instant::now());
-        let draft = page.draft("a");
+        let draft = page.draft(ReportKind::Bug, "a");
         draft.description = "bug".into();
         draft.sending = true;
         page.reported("a", ReportKind::Bug, Ok(()));
         assert!(page.sessions[0].bug_reported);
         assert!(!page.sessions[0].feature_requested);
-        assert_eq!(page.draft("a").description, "");
-        assert!(!page.draft("a").sending);
-        assert_eq!(
-            page.draft("a").message,
-            Some(Ok("Report sent. Thank you!".into()))
-        );
-        page.draft("a").sending = true;
+        let draft = page.draft(ReportKind::Bug, "a");
+        assert_eq!(draft.description, "");
+        assert!(!draft.sending);
+        assert_eq!(draft.message, Some(Ok("Report sent. Thank you!".into())));
+        draft.sending = true;
         page.reported("a", ReportKind::Bug, Ok(()));
         assert_eq!(
-            page.draft("a").message,
+            page.draft(ReportKind::Bug, "a").message,
             Some(Ok("Report updated. Thank you!".into()))
         );
     }
 
     #[test]
-    fn a_run_under_an_hour_cannot_score() {
+    fn a_run_under_an_hour_cannot_be_rated() {
         let mut page = Page::default();
         let mut short = session("a", "x", None);
         short.scorable = false;
         page.finish(Ok(vec![short]), Instant::now());
-        let mut include = false;
-        assert!(page.click("a", Click::Score(10), &mut include).is_none());
-        assert!(page.draft("a").pending_score.is_none());
+        assert!(page.rate("a", 10).is_none());
+        assert!(page.rating("a").pending.is_none());
     }
 
     #[test]
-    fn a_score_and_a_report_go_out_once() {
+    fn a_rating_and_a_report_go_out_once() {
         let mut page = Page::default();
         page.finish(Ok(vec![session("a", "x", Some(5))]), Instant::now());
-        let mut include = false;
-        assert!(page.click("a", Click::Score(5), &mut include).is_none());
+        assert!(page.rate("a", 5).is_none());
         assert!(matches!(
-            page.click("a", Click::Score(7), &mut include),
+            page.rate("a", 7),
             Some(Action::Score { score: 7, .. })
         ));
-        assert!(page.click("a", Click::Score(8), &mut include).is_none());
-        page.draft("a").description = "  bug \n".into();
+        assert!(page.rate("a", 8).is_none());
+        page.draft(ReportKind::Bug, "a").description = "  bug \n".into();
         assert!(matches!(
-            page.click("a", Click::Send, &mut include),
+            page.click(ReportKind::Bug, "a", Click::Send),
             Some(Action::Report { description, kind: ReportKind::Bug, target: ReportTarget::Script, .. }) if description == "bug"
         ));
-        assert!(page.click("a", Click::Send, &mut include).is_none());
-        page.click("a", Click::IncludeSystem(true), &mut include);
-        assert!(include);
-        page.click("a", Click::Toggle, &mut include);
-        assert!(page.draft("a").open);
+        assert!(page.click(ReportKind::Bug, "a", Click::Send).is_none());
     }
 
     #[test]
-    fn a_report_goes_out_with_its_kind_and_target() {
+    fn bug_and_feature_drafts_of_a_run_stay_apart() {
         let mut page = Page::default();
         page.finish(Ok(vec![session("a", "x", None)]), Instant::now());
-        let mut include = false;
-        page.click("a", Click::Kind(ReportKind::Feature), &mut include);
-        page.click("a", Click::Target(ReportTarget::Sdk), &mut include);
+        page.click(ReportKind::Feature, "a", Click::Target(ReportTarget::Sdk));
         assert!(
-            page.click("a", Click::Send, &mut include).is_none(),
+            page.click(ReportKind::Feature, "a", Click::Send).is_none(),
             "a feature request needs a description"
         );
-        page.draft("a").description = "a pathing helper".into();
+        page.draft(ReportKind::Feature, "a").description = "a pathing helper".into();
         assert!(matches!(
-            page.click("a", Click::Send, &mut include),
+            page.click(ReportKind::Feature, "a", Click::Send),
             Some(Action::Report {
                 kind: ReportKind::Feature,
                 target: ReportTarget::Sdk,
                 ..
             })
         ));
+        assert_eq!(
+            page.draft(ReportKind::Bug, "a").target,
+            ReportTarget::Script
+        );
+        assert!(!page.draft(ReportKind::Bug, "a").sending);
         page.reported("a", ReportKind::Feature, Ok(()));
         assert!(page.sessions[0].feature_requested);
         assert!(!page.sessions[0].bug_reported);
@@ -1199,19 +1155,20 @@ mod tests {
     #[test]
     fn a_client_report_needs_a_description_and_no_run() {
         let mut page = Page::default();
-        let mut include = false;
-        assert!(page.click(CLIENT, Click::Send, &mut include).is_none());
-        page.draft(CLIENT).description = "injection fails".into();
+        assert!(page.click(ReportKind::Bug, CLIENT, Click::Send).is_none());
+        page.draft(ReportKind::Bug, CLIENT).description = "injection fails".into();
         assert!(matches!(
-            page.click(CLIENT, Click::Send, &mut include),
+            page.click(ReportKind::Bug, CLIENT, Click::Send),
             Some(Action::ReportClient { kind: ReportKind::Bug, description }) if description == "injection fails"
         ));
         page.reported(CLIENT, ReportKind::Bug, Ok(()));
-        assert_eq!(page.draft(CLIENT).description, "");
+        assert_eq!(page.draft(ReportKind::Bug, CLIENT).description, "");
+        page.draft(ReportKind::Feature, CLIENT).description = "reload button".into();
         page.finish(Ok(vec![session("a", "x", None)]), Instant::now());
         assert!(
-            page.drafts.contains_key(CLIENT),
-            "a refresh keeps the client draft"
+            page.drafts
+                .contains_key(&(ReportKind::Feature, CLIENT.to_owned())),
+            "a refresh keeps the client drafts"
         );
     }
 

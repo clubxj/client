@@ -138,7 +138,7 @@ impl LoaderApp {
             | Page::Editor
             | Page::Terminal
             | Page::Accounts
-            | Page::Feedback
+            | Page::Feedback(_)
             | Page::Antiban
             | Page::Settings(_) => true,
         }

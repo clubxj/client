@@ -306,7 +306,7 @@ pub struct RecentSessions {
     pub sessions: Vec<RecentSession>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum ReportKind {
     #[default]
@@ -320,7 +320,6 @@ pub enum ReportTarget {
     #[default]
     Script,
     Sdk,
-    Client,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -333,7 +332,8 @@ pub struct Report {
     pub log: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<serde_json::Value>,
-    pub diagnostics: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<serde_json::Value>,
 }
