@@ -334,7 +334,10 @@ mod tests {
     fn rows_name_the_script_and_show_its_other_arguments() {
         let (names, none) = (names(), Names::default());
         assert_eq!(row(script(0, 6697)).line(&none), "7\tScript 6697\t\t");
-        assert_eq!(row(script(0, 6697)).line(&names), "7\tnpc_name_timer (6697)\t\t");
+        assert_eq!(
+            row(script(0, 6697)).line(&names),
+            "7\tnpc_name_timer (6697)\t\t"
+        );
         assert_eq!(row(script(0, 4730)).line(&names), "7\tScript 4730\t\t");
         assert_eq!(
             row(run(0, 76, 0, &["4730", "-1", "\"…\""], 3)).line(&names),
@@ -436,7 +439,10 @@ mod tests {
         let start = run(0, 76, 0, &["12"], 1);
         inspector.finish(32, now, poll(vec![start.clone()], 0));
         assert_eq!(inspector.visible()[0].duration_us, None);
-        assert_eq!(inspector.visible()[0].line(&Names::default()), "7\tScript 12\t\t");
+        assert_eq!(
+            inspector.visible()[0].line(&Names::default()),
+            "7\tScript 12\t\t"
+        );
         inspector.start(32);
         inspector.finish(32, now, poll(vec![ended(start, 1, 1250)], 0));
         assert_eq!(inspector.visible()[0].duration_us, Some(1250));

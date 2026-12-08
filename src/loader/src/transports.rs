@@ -148,22 +148,27 @@ const GUARDS: &[Guard] = &[Guard {
 fn add_guards(rows: &mut Vec<Transport>) {
     for guard in GUARDS {
         rows.retain(|row| row.menu != guard.menu);
-        rows.extend(guard.steps_in.iter().map(|&(origin, destination)| Transport {
-            kind: "transports".into(),
-            origin: Some(origin),
-            destination: Some(destination),
-            name: String::new(),
-            duration: 0,
-            wilderness: None,
-            skills: Vec::new(),
-            quests: vec![guard.quest.into()],
-            varbits: Vec::new(),
-            varps: Vec::new(),
-            items: String::new(),
-            consumable: false,
-            menu: guard.menu.into(),
-            note: String::new(),
-        }));
+        rows.extend(
+            guard
+                .steps_in
+                .iter()
+                .map(|&(origin, destination)| Transport {
+                    kind: "transports".into(),
+                    origin: Some(origin),
+                    destination: Some(destination),
+                    name: String::new(),
+                    duration: 0,
+                    wilderness: None,
+                    skills: Vec::new(),
+                    quests: vec![guard.quest.into()],
+                    varbits: Vec::new(),
+                    varps: Vec::new(),
+                    items: String::new(),
+                    consumable: false,
+                    menu: guard.menu.into(),
+                    note: String::new(),
+                }),
+        );
     }
 }
 
