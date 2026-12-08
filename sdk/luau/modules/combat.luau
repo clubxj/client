@@ -8,6 +8,7 @@ local Interact = require("@volcren/interact")
 local Log = require("@volcren/log")
 local Magic = require("@volcren/magic")
 local Mouse = require("@volcren/mouse")
+local SailingSidepanel = require("@volcren/sailing_sidepanel")
 local SidePanels = require("@volcren/side_panels")
 local Varbits = require("@volcren/varbits")
 local Varps = require("@volcren/varps")
@@ -46,11 +47,14 @@ local PICKER_TIMEOUT_MS = 2000
 local SET_TIMEOUT_MS = 2500
 
 function Combat.is_open(): boolean
-	return SidePanels.is_open(SidePanels.COMBAT_INTERFACE)
+	return SidePanels.is_open(SidePanels.COMBAT_INTERFACE) and not SailingSidepanel.is_shown()
 end
 
 function Combat.open(timeout_ms: number?): boolean
-	return SidePanels.open(SidePanels.COMBAT_INTERFACE, nil, timeout_ms)
+	if not SidePanels.open(SidePanels.COMBAT_INTERFACE, nil, timeout_ms) then
+		return false
+	end
+	return not SailingSidepanel.is_shown() or SailingSidepanel.open_combat()
 end
 
 function Combat.weapon_category(): number?

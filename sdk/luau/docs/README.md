@@ -78,6 +78,7 @@
 - [Logout](logout.md)
 - [Magic](magic.md)
 - [Prayer](prayer.md)
+- [SailingSidepanel](sailing_sidepanel.md)
 - [SettingsSide](settings_side.md)
 - [SidePanels](side_panels.md)
 - [Stats](stats.md)

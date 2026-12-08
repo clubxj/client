@@ -57,7 +57,7 @@ Definition:
 ```luau
 function Combat.is_open(): boolean
 ```
-Whether the combat tab is showing.
+Whether the combat tab is showing its combat options, not the sailing panel the same tab can show (see [SailingSidepanel](sailing_sidepanel.md)).
 
 Example:
 ```luau
@@ -72,7 +72,7 @@ Definition:
 ```luau
 function Combat.open(timeout_ms: number?): boolean
 ```
-Opens the combat tab via `SidePanels.open`. True once it shows.
+Opens the combat tab via `SidePanels.open`, switching it from the sailing panel to the combat options when that's showing. True once the combat options show.
 
 Example:
 ```luau
