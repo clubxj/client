@@ -27,17 +27,17 @@ use crate::act as act_on;
 use crate::bank_pin::enter as bank_pin_enter;
 #[cfg(windows)]
 use crate::{
-    ItemWatcher, PacketWatcher, ScriptWatcher, cache_files, cache_locs, chat_messages,
+    ItemWatcher, PacketWatcher, ScriptWatcher, boat, cache_files, cache_locs, chat_messages,
     client_cycle, connection, draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path,
     game_state, game_val_names, ground_items, in_instance, item_container, item_names, item_params,
     item_placeholder, item_stackable, item_two_handed, last_script_run, loc_model, loc_shown, locs,
     map_regions, menu, menu_click, menu_layout, menu_open, movement, nav_plan, npc_actions,
     npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats,
     player_model, player_overhead_text, player_plane, players, project_from, projectiles,
-    raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, selected_widget,
-    send_input, send_input_with, server_tile, spot_anims, sub_interfaces, varbit, varc, varp_value,
-    varps, wait_watchers, widget, widget_children, widget_model, world_reach, world_route,
-    world_select,
+    raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, sea_route,
+    selected_widget, send_input, send_input_with, server_tile, spot_anims, sub_interfaces, varbit,
+    varc, varp_value, varps, wait_watchers, widget, widget_children, widget_model, world_reach,
+    world_route, world_select,
 };
 #[cfg(not(windows))]
 use offline::*;
@@ -156,7 +156,7 @@ mod offline {
         fn item_params(u32, &[i32]) -> Vec<Option<BTreeMap<u32, crate::config::Value>>>;
         fn npcs(u32) -> Vec<Npc>;
         fn npc_model(u32, i32) -> Option<EntityModel>;
-        fn loc_model(u32, u8, i32, i32, i32) -> Option<EntityModel>;
+        fn loc_model(u32, Option<i32>, u8, i32, i32, i32) -> Option<EntityModel>;
         fn ground_items(u32) -> Vec<GroundItem>;
         fn projectiles(u32) -> Vec<Projectile>;
         fn spot_anims(u32) -> Vec<SpotAnim>;
@@ -165,6 +165,8 @@ mod offline {
         fn loc_shown(u32, &[u32]) -> Vec<crate::LocView>;
         fn cache_locs(u32, [i32; 4], &crate::CacheLocFilter) -> Vec<crate::CacheLoc>;
         fn find_path(u32, i32, [i32; 2], [i32; 2], Option<usize>) -> Vec<[i32; 2]>;
+        fn sea_route(u32, [i32; 2], [i32; 2], &decode::world::Hull) -> Vec<[i32; 2]>;
+        fn boat(u32) -> Option<decode::world::Boat>;
         fn server_tile(u32) -> Option<crate::ServerTile>;
         fn movement(u32) -> Option<crate::Movement>;
         fn player_plane(u32) -> i32;
@@ -446,6 +448,7 @@ fn fine_point(p: &mlua::Table) -> mlua::Result<crate::projection::Point> {
     };
     Ok(crate::projection::Point {
         tile,
+        world_view: p.get("world_view")?,
         ..crate::projection::Point::new(
             p.get("x")?,
             p.get("y")?,
@@ -1053,6 +1056,9 @@ fn act_spec(spec: &mlua::Table) -> mlua::Result<crate::Act> {
             loc_x: model.get("scene_x")?,
             loc_y: model.get("scene_y")?,
             loc_id: model.get("id")?,
+            loc_view: model
+                .get::<Option<i32>>("view")?
+                .unwrap_or(ipc::state::OWN_VIEW),
             ..Default::default()
         },
         "npc" => ModelRequest {
@@ -2057,6 +2063,22 @@ pub fn run_with_modules(
             )
         },
     )?;
+    s.query(
+        "sea_route",
+        |pid, (from, to, hull): (mlua::Table, mlua::Table, mlua::Table)| {
+            let hull = decode::world::Hull {
+                x: get(&hull, "x")?,
+                y: get(&hull, "y")?,
+                width: get(&hull, "width")?,
+                length: get(&hull, "length")?,
+            };
+            Ok(sea_route(pid, tile_arg(&from)?, tile_arg(&to)?, &hull)?
+                .into_iter()
+                .map(|[x, y]| PathTile { x, y })
+                .collect::<Vec<_>>())
+        },
+    )?;
+    s.read("boat", boat)?;
     s.query("loc_shown", |pid, ids: Vec<u32>| loc_shown(pid, &ids))?;
     s.query(
         "cache_locs",
@@ -2133,6 +2155,7 @@ pub fn run_with_modules(
         let field = |name: &str| get::<i32>(&loc, name);
         Ok(loc_model(
             pid,
+            get::<Option<i32>>(&loc, "view")?,
             field("kind")? as u8,
             field("scene_x")?,
             field("scene_y")?,

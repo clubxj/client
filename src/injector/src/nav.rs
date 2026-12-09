@@ -842,6 +842,7 @@ mod tests {
             plane: 0,
             scene_x: x,
             scene_y: y,
+            view: None,
             size_x: 1,
             size_y: 1,
             shape,

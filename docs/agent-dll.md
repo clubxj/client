@@ -28,6 +28,7 @@ The client already poses and places every model it draws, so the agent keeps wha
 - Posed models are copied when recorded, because the client poses every animated model into one reused scratch model. Cached models are kept by taking one more `shared_ptr` use, so the worker can read their vertices off the game thread.
 - Every use the agent adds is released on the game thread: after the draw step the new frame is published, the previous one retired, and a retired frame released once no worker read holds it. If no frame comes within a second of unload, the uses are leaked rather than released off the game thread.
 - The camera is read when the frame is published, so a projection never mixes two frames.
+- Boats and everything on them are drawn through the placed draw, which passes a matrix from the boat's map to view space. The agent hooks it too, keeps the matrix with the drawn model, and projects those models through it; without it there are no models aboard.
 - Identical static locs share one cached model, so a loc lookup matches the renderable and the draw's tag (which encodes the tile) together; otherwise every copy would get the first copy's model.
 
 ## Act (`client/act.rs`)

@@ -291,7 +291,16 @@ Facts about the client's internals that the code does not state, and the steps f
 - Posed models (NPCs, players, animated locs) have the transient flag `model+0x21c` set, which the draw tests right after its GPU submit. They are all posed into one reused scratch model, so its vertices belong to whichever renderable was posed last. Cached models (static locs) are pushed onto the vector at `renderer+0x643d98` the first time they are drawn, with `model+0x218` set to that frame's id.
 - Models come from `make_shared`: the control block is always `model - 0x20`, with the use count at `+8` and the weak count at `+0xc`.
 - The model's vertices stay in model space; the rotated boxes are cached per orientation at `model+0x238`.
-- `find_render` finds `pass` by its returns, then `draw` as the caller of `pass` whose entry stores `r8d` (the orientation) at `[rsp+0x18]`, then the transient flag as the first byte compare after a register call in `draw`. A second caller, `0x14065daf0` (a `(renderer, renderable, r8, r9d)` draw), wasn't hit while standing among NPCs and locs and isn't hooked; it is probably for projectiles or spot animations.
+- `find_render` finds `pass` by its returns, then `draw` as the caller of `pass` whose entry stores `r8d` (the orientation) at `[rsp+0x18]`, then the transient flag as the first byte compare after a register call in `draw`.
+- The other caller of `pass` is the placed draw (`0x666b20` from the 243.1 image base), `(renderer, renderable, matrix*, orientation, x, height, z, tag, cycle, extra, target, flag)`. The client draws every renderable of a world entity's view (a boat, with its crew, its objects and the player aboard) through it. x, height and z are in the boat's own map, and the 4x4 float matrix maps them to view space (across, up, distance; the last row is the translation). `find_placed_draw` picks it as the caller of `pass` other than `draw` whose head is `mov rax,rsp` followed by stores of `r9d`, `r8` and `rdx` into the home slots.
+
+## World entities (`decode/src/world.rs`)
+
+- A world entity is a boat: a map of its own (a world view with its own scene, base and players) placed in the main view. The client's world-view table holds every view; the main view's table at `+0xe0` maps a view id to its entity. A player aboard has the boat's view id as their own, so their tile is in the boat's map.
+- Entity: `+0x2c` view id, `+0x80` its view, `+0x88` heading (2048 units a turn), `+0x8c`/`+0x90` position in the main view's fine units, `+0x98` its type.
+- A boat point p (fine units in its map) is at `R(heading) (p - centre) + position` in the main view, with `R` turning `(x, y)` into `(x cos + y sin, y cos - x sin)`. The centre is `size * 64` plus the type's offsets at `+0xc8`/`+0xcc` (config opcodes 4 and 5; -64 and 0 for the boat tested). The view's size in tiles sits 8 bytes before its base.
+- The type holds the config id at `+0x20` (the cache's config index 2, archive 72) and the hull at `+0xd0`: x and y offsets, then width and length (opcodes 6 to 9), in fine units before turning by the heading. The y offset is the stern's distance behind the position (negative), so a sloop (config 3: 0, -256, 384, 1280) reaches 7 tiles ahead of its position and 3 behind; verified by the bow stopping against rocks 7 tiles ahead.
+- These offsets are constants from 243.1, not rules; check them first when boat projection or `Host.boat` breaks on a new build.
 
 ## Render switches (`offsets/hider.rs`)
 

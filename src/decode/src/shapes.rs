@@ -33,6 +33,7 @@ impl Point {
                 .tile
                 .map(|[x, y]| [x.wrapping_sub(base_x), y.wrapping_sub(base_y)]),
             heightmap: self.heightmap,
+            world_view: Some(crate::world::TOP_LEVEL_VIEW),
         }
     }
 }
@@ -165,6 +166,7 @@ mod tests {
     fn world_points_move_with_the_scene_base() {
         let local = projection::Point {
             tile: Some([3, 4]),
+            world_view: Some(crate::world::TOP_LEVEL_VIEW),
             ..projection::Point::new(3 * TILE + 64, 4 * TILE, -10)
         };
         let world = Point::from_local(local, [3200, 3136]);

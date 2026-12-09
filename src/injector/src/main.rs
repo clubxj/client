@@ -241,9 +241,17 @@ fn dispatch(args: &[&str]) -> String {
         ["world-entities", pid] => checked(args, "world-entities command", || {
             Some(injector::world_entities(num(pid)?))
         }),
-        ["world-debug", pid] => checked(args, "world-debug command", || {
-            Some(injector::world_debug(num(pid)?))
-        }),
+        ["boat", pid] => with_pid(pid, injector::boat),
+        ["sea-route", pid, x1, y1, x2, y2] => {
+            checked(args, "sea-route command (x1 y1 x2 y2)", || {
+                let pid = num(pid)?;
+                let (from, to) = ([num(x1)?, num(y1)?], [num(x2)?, num(y2)?]);
+                Some(injector::boat(pid).and_then(|boat| {
+                    let hull = boat.ok_or("not aboard a boat")?.hull;
+                    injector::sea_route(pid, from, to, &hull)
+                }))
+            })
+        }
         ["player-words", pid, index, count] => {
             checked(args, "player-words command (pid index count)", || {
                 Some(injector::player_words(num(pid)?, num(index)?, num(count)?))
@@ -332,6 +340,7 @@ fn dispatch(args: &[&str]) -> String {
             checked(args, "loc-model command (kind scene_x scene_y id)", || {
                 Some(injector::loc_model(
                     num(pid)?,
+                    None,
                     num(kind)?,
                     num(x)?,
                     num(y)?,

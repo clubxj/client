@@ -38,7 +38,7 @@ export type Clickbox = {
 
 export type Aim = (lead_ms: number?) -> Clickbox?
 
-export type Anchor = { x: number, y: number, size: number?, height: number? }
+export type Anchor = { x: number, y: number, size: number?, height: number?, world_view: number? }
 
 export type ActTarget = {
 	model: Host.ActModel,
@@ -264,8 +264,13 @@ Clickbox.ANCHOR_HEIGHT = 200
 
 local function shifted(box: Clickbox, anchor: Anchor, shift: Host.FinePoint): Clickbox?
 	local ref: { Host.FinePoint } = {
-		{ x = anchor.x, y = anchor.y, z = 0 },
-		{ x = anchor.x, y = anchor.y, z = -(anchor.height or Clickbox.ANCHOR_HEIGHT) },
+		{ x = anchor.x, y = anchor.y, z = 0, world_view = anchor.world_view },
+		{
+			x = anchor.x,
+			y = anchor.y,
+			z = -(anchor.height or Clickbox.ANCHOR_HEIGHT),
+			world_view = anchor.world_view,
+		},
 	}
 	local now, later = Projection.points(ref), Projection.shifted(ref, shift)
 	if now == nil or later == nil or #now < 2 or #later < 2 then
@@ -318,7 +323,7 @@ local function shifted(box: Clickbox, anchor: Anchor, shift: Host.FinePoint): Cl
 end
 
 local function anchor_point(at: Anchor, shift: Host.FinePoint?): Point?
-	local ref: { Host.FinePoint } = { { x = at.x, y = at.y, z = 0 } }
+	local ref: { Host.FinePoint } = { { x = at.x, y = at.y, z = 0, world_view = at.world_view } }
 	local projected = if shift then Projection.shifted(ref, shift) else Projection.points(ref)
 	local p = projected and projected[1]
 	return if p then Point.new(math.round(p.x), math.round(p.y)) else nil
@@ -340,7 +345,7 @@ function Clickbox.walking(model: () -> Clickbox?, anchor: () -> Anchor?, what: s
 			moved.anchor = anchor_point(at, shift)
 			return moved
 		end
-		local cuboid = Projection.cuboid(at.x, at.y, at.size, at.height, nil, shift)
+		local cuboid = Projection.cuboid(at.x, at.y, at.size, at.height, nil, shift, nil, at.world_view)
 		if cuboid == nil then
 			return nil
 		end

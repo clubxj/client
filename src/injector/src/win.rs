@@ -1265,6 +1265,7 @@ pub fn player_model(pid: u32, player_index: i32) -> Result<Option<crate::EntityM
 
 pub fn loc_model(
     pid: u32,
+    view: Option<i32>,
     kind: u8,
     scene_x: i32,
     scene_y: i32,
@@ -1278,6 +1279,7 @@ pub fn loc_model(
             loc_x: scene_x,
             loc_y: scene_y,
             loc_id: id,
+            loc_view: view.unwrap_or(ipc::state::OWN_VIEW),
             ..Default::default()
         },
     )
@@ -1332,20 +1334,30 @@ fn cached_locs(pid: u32) -> Result<Arc<decode::locs::Locs>, String> {
 }
 
 pub fn locs(pid: u32, plane: Option<i32>) -> Result<Vec<crate::Loc>, String> {
+    use decode::locs::request::{MAIN_VIEW, PLAYER_PLANE};
     let request = match plane {
         Some(plane @ 0..=3) => plane,
         Some(plane) => return Err(format!("there is no plane {plane}")),
-        None => decode::locs::request::PLAYER_PLANE,
+        None => PLAYER_PLANE,
     };
-    Ok(loc_list(&locs_state(pid, request)?))
+    let own = locs_state(pid, request)?;
+    let mut list = loc_list(&own, None);
+    if own.view != decode::world::TOP_LEVEL_VIEW {
+        let main = locs_state(pid, PLAYER_PLANE | MAIN_VIEW)?;
+        list.extend(loc_list(&main, Some(main.view)));
+    }
+    Ok(list)
 }
 
 fn clickable_locs(pid: u32) -> Result<Vec<crate::Loc>, String> {
     use decode::locs::request::*;
-    Ok(loc_list(&locs_state(pid, ALL_PLANES | CLICKABLE_ONLY)?))
+    Ok(loc_list(
+        &locs_state(pid, ALL_PLANES | CLICKABLE_ONLY)?,
+        None,
+    ))
 }
 
-fn loc_list(reply: &decode::locs::Locs) -> Vec<crate::Loc> {
+fn loc_list(reply: &decode::locs::Locs, view: Option<i32>) -> Vec<crate::Loc> {
     let names: Vec<String> = reply
         .names
         .iter()
@@ -1363,6 +1375,7 @@ fn loc_list(reply: &decode::locs::Locs) -> Vec<crate::Loc> {
             plane: l.plane as i32,
             scene_x: l.x as i32,
             scene_y: l.y as i32,
+            view,
             size_x: l.size_x,
             size_y: l.size_y,
             shape: l.shape,
@@ -2110,6 +2123,7 @@ fn cache_climbables(
                 plane: p.plane as i32,
                 scene_x: 0,
                 scene_y: 0,
+                view: None,
                 size_x,
                 size_y,
                 shape: Some(p.shape),
@@ -2408,6 +2422,19 @@ pub fn find_path(
 
 const PATH_MAX_TILES: usize = 4_000_000;
 
+pub fn sea_route(
+    pid: u32,
+    from: [i32; 2],
+    to: [i32; 2],
+    hull: &world::Hull,
+) -> Result<Vec<[i32; 2]>, String> {
+    let world = world_movement(pid)?;
+    let open = |x, y| world.flags(0, x, y).is_some_and(|m| m.0 == 0);
+    crate::sea::sea_route(open, (from[0], from[1]), (to[0], to[1]), hull)
+        .map(|legs| legs.into_iter().map(|(x, y)| [x, y]).collect())
+        .map_err(|e| e.to_string())
+}
+
 static SEEN_SCENES: Mutex<Vec<Arc<crate::scene_collision::SceneCollision>>> =
     Mutex::new(Vec::new());
 const SEEN_SCENES_KEPT: usize = 4;
@@ -2461,7 +2488,7 @@ fn block_hollow_locs(
     scenes: &mut [&mut crate::scene_collision::SceneCollision],
 ) -> Result<(), String> {
     use decode::definitions::LocDef;
-    let locs = loc_list(&locs_state(pid, decode::locs::request::ALL_PLANES)?);
+    let locs = loc_list(&locs_state(pid, decode::locs::request::ALL_PLANES)?, None);
     let ids: Vec<u32> = locs.iter().map(|l| l.id as u32).collect();
     read_loc_texts(pid, &ids)?;
     let hollow: Vec<(&crate::Loc, LocDef)> = {
@@ -3688,6 +3715,11 @@ pub fn watch_client(pid: u32, seconds: u64, bytes: usize) -> Result<Vec<String>,
 pub fn world_entities(pid: u32) -> Result<Vec<world::WorldEntity>, String> {
     let (layout, memory) = world_reader(pid)?;
     world::world_entities(&memory, &layout.world).ok_or_else(|| "no world views".to_string())
+}
+
+pub fn boat(pid: u32) -> Result<Option<world::Boat>, String> {
+    let (layout, memory) = world_reader(pid)?;
+    Ok(world::boat(&memory, &layout.world))
 }
 
 pub fn world_debug(pid: u32) -> Result<Vec<String>, String> {

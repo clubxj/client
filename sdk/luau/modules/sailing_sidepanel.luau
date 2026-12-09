@@ -18,6 +18,7 @@ SailingSidepanel.GROUP = 937
 SailingSidepanel.HEADER = 1
 SailingSidepanel.COMBAT_INDEX = 11
 SailingSidepanel.NAME = 2
+SailingSidepanel.CONTROLS = 25
 SailingSidepanel.COMBAT_GROUP = 593
 SailingSidepanel.SAILING_CHILD = 48
 SailingSidepanel.VIEW_OPTION = "View"

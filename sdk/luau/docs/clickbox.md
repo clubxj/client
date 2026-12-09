@@ -203,7 +203,7 @@ Definition:
 function Clickbox.walking(model: () -> Clickbox?, anchor: () -> Anchor?, what: string): Aim
 
 export type Aim = (lead_ms: number?) -> Clickbox?
-export type Anchor = { x: number, y: number, size: number?, height: number? }
+export type Anchor = { x: number, y: number, size: number?, height: number?, world_view: number? }
 ```
 Builds an `Aim`. Without `lead_ms` it returns `model()`; with it, the box moved and scaled as the camera shift from `Walker.ahead` moves `anchor` (fine units like `Npc.local_x`, `height` defaulting to `ANCHOR_HEIGHT`). With nothing drawn it uses a box of `size` tiles around the anchor. The result's `anchor` is the anchor's screen point. While the player has a destination, `hover`, `click`, `interact` and `approach` aim `Mouse.travel_ms + WALK_REACTION_MS` ahead and pick a spot still inside `WALK_HOLD_MS` later; with nothing drawn, `WALK_LEAD_MS` is the guess.
 

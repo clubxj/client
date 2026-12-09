@@ -18,6 +18,7 @@ SailingSidepanel.GROUP = 937
 SailingSidepanel.HEADER = 1
 SailingSidepanel.COMBAT_INDEX = 11
 SailingSidepanel.NAME = 2
+SailingSidepanel.CONTROLS = 25
 SailingSidepanel.COMBAT_GROUP = 593
 SailingSidepanel.SAILING_CHILD = 48
 SailingSidepanel.VIEW_OPTION = "View"
@@ -32,7 +33,7 @@ SailingSidepanel.HP_MAX_VARBIT = 19177
 SailingSidepanel.SWITCH_TIMEOUT_MS = 2400
 SailingSidepanel.POLL_MS = 100
 ```
-The interface piece numbers: the panel's header with its "View Combat Options" button at `COMBAT_INDEX`, the boat's name, and the combat options' "View Sailing Options" button. Then the section buttons and their options, the section varbit's values, the varbits described above, and the waits for a switch and between looks.
+The interface piece numbers: the panel's header with its "View Combat Options" button at `COMBAT_INDEX`, the boat's name, the Facilities section's sail controls (used by [Sailing](sailing.md)), and the combat options' "View Sailing Options" button. Then the section buttons and their options, the section varbit's values, the varbits described above, and the waits for a switch and between looks.
 
 ## SailingSidepanel.is_available
 

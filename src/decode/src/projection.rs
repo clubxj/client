@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::camera::{Camera, NEAR_PLANE, Window, truncate};
+use crate::world::{self, Placement};
 use ipc::{
     read::{self, Memory},
     state::{Layout, game_state, part},
@@ -387,6 +388,7 @@ pub struct Point {
     pub z: i32,
     pub tile: Option<[i32; 2]>,
     pub heightmap: bool,
+    pub world_view: Option<i32>,
 }
 
 impl Point {
@@ -397,6 +399,50 @@ impl Point {
             z,
             tile: None,
             heightmap: false,
+            world_view: None,
+        }
+    }
+}
+
+struct Placements {
+    own: Option<i32>,
+    known: Vec<(i32, Option<Placement>)>,
+}
+
+impl Placements {
+    fn new(memory: &impl Memory, layout: &Layout) -> Self {
+        Self {
+            own: world::own_view_id(memory, &layout.world),
+            known: Vec::new(),
+        }
+    }
+
+    fn of(
+        &mut self,
+        memory: &impl Memory,
+        layout: &Layout,
+        view: Option<i32>,
+    ) -> Option<Placement> {
+        let id = view.or(self.own)?;
+        if let Some(&(_, known)) = self.known.iter().find(|(known, _)| *known == id) {
+            return known;
+        }
+        let found = world::placement(memory, &layout.world, id);
+        self.known.push((id, found));
+        found
+    }
+
+    fn placed(&mut self, memory: &impl Memory, layout: &Layout, p: &Point) -> Point {
+        let Some(boat) = self.of(memory, layout, p.world_view) else {
+            return *p;
+        };
+        let [x, y] = boat.to_main([p.x as f32, p.y as f32]);
+        Point {
+            x: x.round() as i32,
+            y: y.round() as i32,
+            tile: None,
+            heightmap: false,
+            ..*p
         }
     }
 }
@@ -540,7 +586,12 @@ pub fn project(
     if let Some(scale) = viewpoint.zoom_scale {
         camera = camera.zoomed(scale);
     }
+    let mut placements = Placements::new(memory, layout);
     if let Some([dx, dy, plane]) = viewpoint.shift {
+        let [dx, dy] = match placements.of(memory, layout, None) {
+            Some(boat) => boat.turn([dx as f32, dy as f32]).map(|v| v.round() as i32),
+            None => [dx, dy],
+        };
         let [fx, fy] = focal;
         let from = terrain.ground_on(memory, layout, fx, fy, key.plane, None);
         let to = terrain.ground_on(
@@ -560,7 +611,10 @@ pub fn project(
     }
     Ok(points
         .iter()
-        .map(|p| on_screen(memory, layout, terrain, key.plane, &camera, p, clip))
+        .map(|p| {
+            let p = placements.placed(memory, layout, p);
+            on_screen(memory, layout, terrain, key.plane, &camera, &p, clip)
+        })
         .collect())
 }
 

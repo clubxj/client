@@ -210,6 +210,7 @@ export type FinePoint = {
 	y: number,
 	z: number?,
 	tile: { x: number, y: number }?,
+	world_view: number?,
 }
 
 export type CameraView = { yaw: number?, zoom: number? }
@@ -589,6 +590,7 @@ export type Loc = {
 	plane: number,
 	scene_x: number,
 	scene_y: number,
+	view: number?,
 	size_x: number,
 	size_y: number,
 	shape: number?,
@@ -723,6 +725,7 @@ export type ActModel = {
 	kind: number?,
 	scene_x: number?,
 	scene_y: number?,
+	view: number?,
 	id: number?,
 	index: number?,
 }
@@ -762,6 +765,22 @@ export type ActResult = { status: ActStatus, x: number, y: number, entry: MenuEn
 export type Tile = {
 	x: number,
 	y: number,
+}
+
+export type Hull = {
+	x: number,
+	y: number,
+	width: number,
+	length: number,
+}
+
+export type Boat = {
+	x: number,
+	y: number,
+	local_x: number,
+	local_y: number,
+	heading: number,
+	hull: Hull,
 }
 
 export type SceneRoute = {
@@ -1035,6 +1054,8 @@ return {
 	reach_tiles = g.reach_tiles :: (to: ReachTarget) -> ({ Tile }?, string?),
 	world_route = g.world_route :: (from: NavTile, to: NavTile, allow_climbs: { string }?) -> WorldRoute?,
 	world_reach = g.world_reach :: (points: { NavTile }, allow_climbs: { string }?) -> (WorldReach?, string?),
+	sea_route = g.sea_route :: (from: Tile, to: Tile, hull: Hull) -> ({ Tile }?, string?),
+	boat = g.boat :: () -> (Boat?, string?),
 	nav_plan = g.nav_plan :: (from: Tile | NavTile, to: Tile | NavTile, options: NavOptions?) -> (NavPlan?, string?),
 	loc_model = g.loc_model :: (loc: Loc) -> NpcModel?,
 	players = g.players :: () -> { PlayerInfo }?,

@@ -114,7 +114,7 @@ end
 
 function Objects.projected(loc: Loc, at: Tile): Clickbox?
 	local centre_x, centre_y = centre(loc)
-	local cuboid = Projection.cuboid(centre_x, centre_y, math.max(loc.size_x, loc.size_y), nil, at)
+	local cuboid = Projection.cuboid(centre_x, centre_y, math.max(loc.size_x, loc.size_y), nil, at, nil, nil, loc.view)
 	if cuboid == nil then
 		return nil
 	end
@@ -123,7 +123,7 @@ end
 
 local function clickbox_of(loc: Loc): Clickbox.Aim
 	local x, y = centre(loc)
-	local anchor: Clickbox.Anchor = { x = x, y = y, size = math.max(loc.size_x, loc.size_y) }
+	local anchor: Clickbox.Anchor = { x = x, y = y, size = math.max(loc.size_x, loc.size_y), world_view = loc.view }
 	return Clickbox.walking(function()
 		return Objects.clickbox(loc)
 	end, function()
@@ -170,7 +170,14 @@ end
 
 local function act_of(loc: Loc): Clickbox.ActTarget
 	return {
-		model = { target = "loc", kind = loc.kind, scene_x = loc.scene_x, scene_y = loc.scene_y, id = loc.id },
+		model = {
+			target = "loc",
+			kind = loc.kind,
+			scene_x = loc.scene_x,
+			scene_y = loc.scene_y,
+			view = loc.view,
+			id = loc.id,
+		},
 		entry = { kind = MENU_LOC, id = loc.id, x = loc.x, y = loc.y },
 	}
 end

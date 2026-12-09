@@ -4,7 +4,7 @@ use decode::model::{project, summary, Geometry, Model, Projected};
 
 use ipc::{
     read::{self, Memory},
-    state::{game_state, model_status, model_target, ModelRequest},
+    state::{game_state, model_status, model_target, ModelRequest, OWN_VIEW},
 };
 
 use super::{
@@ -133,9 +133,17 @@ pub fn geometry(model: u64) -> Option<Geometry> {
     })
 }
 
-fn on_camera(camera: &decode::camera::Camera, at: [i32; 3], offset: [i32; 3]) -> Option<[f32; 2]> {
-    let (screen, distance) =
-        camera.project_relative([0, 1, 2].map(|axis| at[axis].wrapping_add(offset[axis])));
+fn on_camera(camera: &decode::camera::Camera, d: &Drawn, offset: [i32; 3]) -> Option<[f32; 2]> {
+    let point = [0, 1, 2].map(|axis| d.at[axis].wrapping_add(offset[axis]));
+    let (screen, distance) = match &d.matrix {
+        None => camera.project_relative(point),
+        Some(m) => camera.project_view(std::array::from_fn(|axis| {
+            point[0] as f32 * m[0][axis]
+                + point[1] as f32 * m[1][axis]
+                + point[2] as f32 * m[2][axis]
+                + m[3][axis]
+        })),
+    };
     (distance >= decode::camera::NEAR_PLANE && screen.iter().all(|v| v.is_finite()))
         .then_some(screen)
 }
@@ -157,6 +165,7 @@ fn actor(target: u32, index: i32) -> Result<u64, i32> {
 fn renderables(request: &ModelRequest) -> Result<(Vec<u64>, Option<u64>), i32> {
     match request.target {
         model_target::LOC => super::scene::loc_renderables(
+            (request.loc_view != OWN_VIEW).then_some(request.loc_view),
             request.loc_kind as u8,
             request.loc_x,
             request.loc_y,
@@ -187,7 +196,7 @@ fn drawn_models(frame: &Frame, request: &ModelRequest) -> Result<Models, i32> {
                 }
             };
             Some(project(geometry, d.orientation, |offset| {
-                on_camera(&camera, d.at, offset)
+                on_camera(&camera, d, offset)
             }))
         })
         .collect();

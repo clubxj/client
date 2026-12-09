@@ -40,6 +40,7 @@ All are plain tables; see `host.luau` for every field.
 | `SubInterface` | An interface opened inside another. |
 | `World` / `WorldSelect` / `WorldPanel` / `PanelRect` | World list and switcher state. |
 | `Tile` / `NavTile` / `Area` / `Corners` / `ScreenPoint` / `FinePoint` | Coordinate shapes. |
+| `Boat` / `Hull` | The player's boat: world tile `x`, `y`, fine position `local_x`, `local_y` in the sea's scene, `heading` (0 to 2047, 0 south, 512 west), and its type's `hull`: offsets `x`, `y` and `width`, `length` in fine units, before turning by the heading. |
 | `CameraView` | A camera yaw and zoom to project with (`project`). |
 | `SceneRoute` / `WorldRoute` / `NavPlan` / `NavOptions` / `SceneRouteOptions` | Pathing results and options. |
 | `ReachTarget` | What `Host.reach_route` walks to: `kind` `"npc"` (south-west tile, `size`), `"loc"` (`size_x`, `size_y`, `shape`, `rotation` as on `Loc`) or `"tile"` (a ground item). |
@@ -317,6 +318,8 @@ Host.project: (
 ) -> { ScreenPoint }?
 ```
 Projects fine world points to the screen. `shift` (fine units, optional landing `plane`) projects as the camera will be once the player has moved that far. `view` (`{ yaw: number?, zoom: number? }`, in `Camera.yaw` and `Camera.zoom` units) projects as if the camera had turned to `yaw` around its focal point and zoomed to `zoom`, keeping its pitch, so a script can work out a camera move before making it.
+
+A point's `world_view` names the map its fine coordinates are in: nil is the player's own (the boat's while aboard), and a loc's `view` for objects of another map. Boat points are turned and moved to where the boat is in the sea before projecting.
 
 Example:
 ```luau
@@ -603,7 +606,7 @@ Definition:
 ```luau
 Host.varp: (id: number) -> number?
 ```
-A player variable (varp). See [Varps](varps.md).
+A player variable (varp), read while the map loads too, so it is `nil` only when logged out. See [Varps](varps.md).
 
 Example:
 ```luau
@@ -685,6 +688,38 @@ local Transports = require("@volcren/transports")
 
 local way = Host.world_route({ x = 3222, y = 3218, plane = 0 }, { x = 2884, y = 9798, plane = 0 }, Transports.allowed_climbs())
 print(way and way.reachable)
+```
+
+## Host.boat
+
+Definition:
+```luau
+Host.boat: () -> (Boat?, string?)
+```
+The boat the player is aboard, placed on the sea's map; `nil` when not aboard. It reads straight from the client, so it stays valid while the map reloads under a moving boat.
+
+Example:
+```luau
+local boat = Host.boat()
+if boat then
+	print(boat.x, boat.y, boat.heading, boat.hull.length)
+end
+```
+
+## Host.sea_route
+
+Definition:
+```luau
+Host.sea_route: (from: Tile, to: Tile, hull: Hull) -> ({ Tile }?, string?)
+```
+A route for a boat with `hull` from `from` to `to` across the sea: the tiles where it changes course, without `from`. Sea is the cache's open water joined to `from`, and every point of the route keeps the whole hull, at its heading and through each turn, a tile clear of land and rocks. Near an end the hull fits at no heading (a berth), only the boat's own tile must be water. A `to` without room ends at the nearest water within 16 tiles where the hull fits. The ends must lie within 1950 tiles of each other on each axis; the error says when `from` isn't at sea or no route joins them.
+
+Example:
+```luau
+local boat = Host.boat()
+if boat then
+	print(Host.sea_route({ x = boat.x, y = boat.y }, { x = 1995, y = 2790 }, boat.hull))
+end
 ```
 
 ## Host.cache_file
@@ -928,6 +963,8 @@ Definition:
 Host.locs: (plane: number?) -> { Loc }?
 ```
 Scene objects on a plane (default yours). `clickable` is the client's flag, which also makes the minimap draw a wall red: a clickable wall is a door, gate or curtain.
+
+Aboard a boat, the list also holds the objects of the sea and docks around it, on the player's plane of that map, with `view` set to that map (0). Their `x`, `y` and `scene_x`, `scene_y` are in that map, not the boat's, so distances to the player's tile mean nothing. `view` is nil for objects of the player's own map.
 
 Example:
 ```luau

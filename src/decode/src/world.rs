@@ -770,9 +770,10 @@ pub struct WorldEntity {
     pub config_id: i32,
     pub local_x: i32,
     pub local_y: i32,
+    pub heading: i32,
 }
 
-const TOP_LEVEL_VIEW: i32 = 0;
+pub const TOP_LEVEL_VIEW: i32 = 0;
 const SCENE_LIMIT: i32 = SCENE_TILES << 7;
 const VIEW_WORLD_ENTITIES: u64 = 0xe0;
 const ENTITY_VIEW_ID: u64 = 0x2c;
@@ -806,10 +807,114 @@ pub fn world_entities(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<
                     config_id,
                     local_x,
                     local_y,
+                    heading: memory.i32(entity + ENTITY_HEADING)? & (HEADING_UNITS as i32 - 1),
                 })
             })
             .collect(),
     )
+}
+
+const ENTITY_HEADING: u64 = 0x88;
+const ENTITY_TYPE: u64 = 0x98;
+const TYPE_CENTRE_OFFSET: u64 = 0xc8;
+const VIEW_SIZE_BEFORE_BASE: u64 = 8;
+const HEADING_UNITS: f32 = 2048.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Placement {
+    pub view_id: i32,
+    pub position: [i32; 2],
+    pub heading: i32,
+    pub centre: [i32; 2],
+}
+
+impl Placement {
+    pub fn turn(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let angle = self.heading as f32 / HEADING_UNITS * std::f32::consts::TAU;
+        let (sin, cos) = angle.sin_cos();
+        [x * cos + y * sin, y * cos - x * sin]
+    }
+
+    pub fn to_main(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let [dx, dy] = self.turn([x - self.centre[0] as f32, y - self.centre[1] as f32]);
+        [self.position[0] as f32 + dx, self.position[1] as f32 + dy]
+    }
+}
+
+pub fn own_view_id(memory: &impl Memory, layout: &WorldLayout) -> Option<i32> {
+    let client = client(memory, layout)?;
+    memory.i32(client + layout.world_view_id as u64)
+}
+
+pub fn placement(memory: &impl Memory, layout: &WorldLayout, view_id: i32) -> Option<Placement> {
+    if view_id == TOP_LEVEL_VIEW {
+        return None;
+    }
+    let client = client(memory, layout)?;
+    let views = client + layout.world_views as u64;
+    let top = table_get(memory, views, TOP_LEVEL_VIEW)?;
+    let entity = table_get(memory, top + VIEW_WORLD_ENTITIES, view_id)?;
+    let view = table_get(memory, views, view_id)?;
+    if memory.i32(entity + ENTITY_VIEW_ID)? != view_id || memory.ptr(entity + ENTITY_VIEW)? != view
+    {
+        return None;
+    }
+    let (x, y) = i32_pair(memory, entity + ENTITY_LOCAL_X)?;
+    let (size_x, size_y) = i32_pair(memory, view + layout.base_x as u64 - VIEW_SIZE_BEFORE_BASE)?;
+    let entity_type = memory.ptr(entity + ENTITY_TYPE)?;
+    let (offset_x, offset_y) = i32_pair(memory, entity_type + TYPE_CENTRE_OFFSET)?;
+    Some(Placement {
+        view_id,
+        position: [x, y],
+        heading: memory.i32(entity + ENTITY_HEADING)? & (HEADING_UNITS as i32 - 1),
+        centre: [size_x * 64 + offset_x, size_y * 64 + offset_y],
+    })
+}
+
+const TYPE_HULL: u64 = 0xd0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hull {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub length: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Boat {
+    pub x: i32,
+    pub y: i32,
+    pub local_x: i32,
+    pub local_y: i32,
+    pub heading: i32,
+    pub hull: Hull,
+}
+
+pub fn boat(memory: &impl Memory, layout: &WorldLayout) -> Option<Boat> {
+    let view_id = own_view_id(memory, layout)?;
+    let boat = placement(memory, layout, view_id)?;
+    let client = client(memory, layout)?;
+    let top = table_get(memory, client + layout.world_views as u64, TOP_LEVEL_VIEW)?;
+    let (base_x, base_y) = i32_pair(memory, top + layout.base_x as u64)?;
+    let entity = table_get(memory, top + VIEW_WORLD_ENTITIES, view_id)?;
+    let kind = memory.ptr(entity + ENTITY_TYPE)?;
+    let (x, y) = i32_pair(memory, kind + TYPE_HULL)?;
+    let (width, length) = i32_pair(memory, kind + TYPE_HULL + 8)?;
+    let [local_x, local_y] = boat.position;
+    Some(Boat {
+        x: base_x + (local_x >> 7),
+        y: base_y + (local_y >> 7),
+        local_x,
+        local_y,
+        heading: boat.heading,
+        hull: Hull {
+            x,
+            y,
+            width,
+            length,
+        },
+    })
 }
 
 pub fn world_debug(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<String>> {
@@ -1159,6 +1264,20 @@ fn spot_anims_in(
 mod tests {
     use super::*;
     use crate::memory::Fake;
+
+    #[test]
+    fn placement_maps_the_boat_tile_under_the_camera_focus() {
+        let boat = Placement {
+            view_id: 321,
+            position: [4928, 6336],
+            heading: 1536,
+            centre: [448, 1024],
+        };
+        let [x, y] = boat.to_main([448.0, 960.0]);
+        assert_eq!([x.round() as i32, y.round() as i32], [4992, 6336]);
+        let [x, y] = boat.to_main([448.0, 1024.0]);
+        assert_eq!([x.round() as i32, y.round() as i32], [4928, 6336]);
+    }
 
     const LAYOUT: WorldLayout = WorldLayout {
         module_base: 0x1_4000_0000,

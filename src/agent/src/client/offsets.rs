@@ -2287,7 +2287,8 @@ mod tests {
     #[test]
     fn finds_render_in_archived_builds() {
         for_each_archived_build(|build, pe| {
-            found("render", build, find_render(pe));
+            let render = found("render", build, find_render(pe));
+            assert!(render.placed_draw.is_some(), "{}: no placed draw", build.display());
         });
     }
 

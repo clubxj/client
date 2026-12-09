@@ -38,6 +38,20 @@ type Draw = unsafe extern "system" fn(
     u64,
     u8,
 ) -> u64;
+type PlacedDraw = unsafe extern "system" fn(
+    u64,
+    u64,
+    u64,
+    i32,
+    i32,
+    i32,
+    i32,
+    u64,
+    i32,
+    u64,
+    u64,
+    u8,
+) -> u64;
 type Pass = unsafe extern "system" fn(u64, u64, u64, u64) -> u8;
 type AnimationHeight = unsafe extern "system" fn(u64) -> i32;
 
@@ -48,6 +62,7 @@ pub const MAX_AGE: Duration = Duration::from_secs(1);
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 
 static DRAW: OnceLock<GenericDetour<Draw>> = OnceLock::new();
+static PLACED_DRAW: OnceLock<GenericDetour<PlacedDraw>> = OnceLock::new();
 static PASS: OnceLock<GenericDetour<Pass>> = OnceLock::new();
 static ANIMATION_SLOT: OnceLock<u32> = OnceLock::new();
 static TRANSIENT: OnceLock<u32> = OnceLock::new();
@@ -58,12 +73,15 @@ static RETIRED: Mutex<Vec<Arc<Frame>>> = Mutex::new(Vec::new());
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
+pub type Matrix = [[f32; 4]; 4];
+
 #[derive(Clone, Copy)]
 struct Pending {
     renderable: u64,
     tag: u64,
     orientation: i32,
     at: [i32; 3],
+    matrix: Option<Matrix>,
 }
 
 pub enum Shape {
@@ -77,6 +95,7 @@ pub struct Drawn {
     pub shape: Shape,
     pub orientation: i32,
     pub at: [i32; 3],
+    pub matrix: Option<Matrix>,
 }
 
 pub struct Frame {
@@ -171,6 +190,7 @@ unsafe fn record(renderable: u64, model: u64) {
         shape,
         orientation: pending.orientation,
         at: [x, height - lift(renderable), y],
+        matrix: pending.matrix,
     });
 }
 
@@ -200,6 +220,7 @@ unsafe extern "system" fn draw(
             tag,
             orientation,
             at: [x, height, y],
+            matrix: None,
         }));
     }
     let result = DRAW.get().unwrap().call(
@@ -210,6 +231,64 @@ unsafe extern "system" fn draw(
         pitch_cos,
         yaw_sin,
         yaw_cos,
+        x,
+        height,
+        y,
+        tag,
+        cycle,
+        extra,
+        target,
+        flag,
+    );
+    if recording {
+        set_pending(None);
+    }
+    result
+}
+
+fn matrix_at(address: u64) -> Option<Matrix> {
+    let mut bytes = [0u8; 64];
+    OwnMemory.read(address, &mut bytes).then(|| {
+        std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                let at = (row * 4 + column) * 4;
+                f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+            })
+        })
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn placed_draw(
+    renderer: u64,
+    renderable: u64,
+    matrix: u64,
+    orientation: i32,
+    x: i32,
+    height: i32,
+    y: i32,
+    tag: u64,
+    cycle: i32,
+    extra: u64,
+    target: u64,
+    flag: u8,
+) -> u64 {
+    let _call = HookCall::enter();
+    let recording = !STOPPING.load(Ordering::Acquire);
+    if recording {
+        set_pending(matrix_at(matrix).map(|matrix| Pending {
+            renderable,
+            tag,
+            orientation,
+            at: [x, height, y],
+            matrix: Some(matrix),
+        }));
+    }
+    let result = PLACED_DRAW.get().unwrap().call(
+        renderer,
+        renderable,
+        matrix,
+        orientation,
         x,
         height,
         y,
@@ -282,6 +361,16 @@ pub unsafe fn hook(module_base: u64, rule: Render, animation_slot: u32) {
     };
     let (draw, pass) = (DRAW.get_or_init(|| draw), PASS.get_or_init(|| pass));
     detour::enable_both(pass, draw, "model draw", "Model draws hooked");
+    let Some(placed) = rule.placed_draw.and_then(|placed| {
+        detour::create::<PlacedDraw>(module_base + placed as u64, placed_draw, "placed model draw")
+    }) else {
+        return;
+    };
+    detour::enable(
+        PLACED_DRAW.get_or_init(|| placed),
+        "placed model draw hook",
+        "Placed model draws hooked",
+    );
 }
 
 pub fn stop() {
@@ -300,6 +389,7 @@ pub fn stop() {
 }
 
 pub unsafe fn unhook() {
+    detour::disable(PLACED_DRAW.get(), "placed model draw hook", None);
     detour::disable(DRAW.get(), "model draw hook", None);
     detour::disable(PASS.get(), "model pass hook", Some("Model draws unhooked"));
 }

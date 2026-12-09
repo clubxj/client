@@ -31,7 +31,7 @@ pub fn args(request: &ModelRequest) -> Option<[i32; 4]> {
                 model_target::LOC as i32,
                 (request.loc_kind as i32) << 16 | request.loc_x << 8 | request.loc_y,
                 request.loc_id,
-                0,
+                request.loc_view,
             ])
         }
         _ => None,
@@ -51,6 +51,7 @@ pub fn request(args: [i32; 4]) -> Option<ModelRequest> {
             loc_x: args[1] >> 8 & 0xff,
             loc_y: args[1] & 0xff,
             loc_id: args[2],
+            loc_view: args[3],
             ..ModelRequest::default()
         }),
         _ => None,
@@ -226,6 +227,7 @@ mod tests {
             loc_x: 52,
             loc_y: 103,
             loc_id: 5296,
+            loc_view: 321,
             ..ModelRequest::default()
         };
         let npc = ModelRequest {

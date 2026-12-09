@@ -298,7 +298,12 @@ pub fn game_state(memory: &impl Memory, layout: &Layout) -> GameState {
 }
 
 fn varp_array(memory: &impl Memory, layout: &Layout) -> Option<(u64, usize)> {
-    if !layout.has(part::VARPS) || current(memory, layout) != Some(states::LOGGED_IN) {
+    if !layout.has(part::VARPS)
+        || !matches!(
+            current(memory, layout),
+            Some(states::LOGGED_IN | states::LOADING)
+        )
+    {
         return None;
     }
     let object = layout.module_base + layout.varps as u64;
@@ -681,6 +686,15 @@ mod tests {
         assert_eq!(loading.game_state, Some(states::LOADING));
         assert!(in_game.is_some());
         assert_eq!(loading.skills, in_game);
+    }
+
+    #[test]
+    fn keeps_varps_while_the_map_loads() {
+        let (mut m, l) = (logged_in(), layout());
+        let in_game = varps(&m, &l);
+        m.put_i32(CLIENT + l.game_state as u64, states::LOADING);
+        assert!(in_game.is_some());
+        assert_eq!(varps(&m, &l), in_game);
     }
 
     #[test]

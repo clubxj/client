@@ -3,6 +3,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Render {
     pub draw: u32,
+    pub placed_draw: Option<u32>,
     pub pass: u32,
     pub transient: u32,
 }
@@ -45,6 +46,35 @@ fn stores_orientation(pe: &Pe, root: u32) -> bool {
         && head[1].op1_register() == Register::R8D
 }
 
+fn stores_matrix(pe: &Pe, root: u32) -> bool {
+    let Some(&(begin, end)) = pe.functions.iter().find(|&&(b, _)| b == root) else {
+        return false;
+    };
+    let head = function_head(pe, begin, end, 4);
+    let stores = |i: &Instruction, at: u64, from: Register| {
+        i.mnemonic() == Mnemonic::Mov
+            && i.op0_kind() == OpKind::Memory
+            && i.memory_base() == Register::RAX
+            && i.memory_displacement64() == at
+            && i.op1_kind() == OpKind::Register
+            && i.op1_register() == from
+    };
+    head.len() == 4
+        && head[0].mnemonic() == Mnemonic::Mov
+        && head[0].op0_register() == Register::RAX
+        && head[0].op1_register() == Register::RSP
+        && stores(&head[1], 0x20, Register::R9D)
+        && stores(&head[2], 0x18, Register::R8)
+        && stores(&head[3], 0x10, Register::RDX)
+}
+
+fn find_placed_draw(pe: &Pe, pass: u32, draw: u32) -> Result<u32, ScanError> {
+    one(caller_functions(pe, pass)
+        .filter_map(|(begin, _)| chunk_root(pe, begin))
+        .filter(|&root| root != draw && stores_matrix(pe, root))
+        .collect())
+}
+
 fn transient_flag(pe: &Pe, draw: u32) -> Option<u32> {
     whole_function(pe, draw, 0x1000).windows(2).find_map(|w| {
         (w[0].mnemonic() == Mnemonic::Call
@@ -72,7 +102,10 @@ pub fn find_render(pe: &Pe) -> Result<Render, ScanError> {
     let transient = transient_flag(pe, draw).ok_or(ScanError::NotFound)?;
     Ok(Render {
         draw,
+        placed_draw: find_placed_draw(pe, pass, draw).ok(),
         pass,
         transient,
     })
 }
+
+

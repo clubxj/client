@@ -190,6 +190,10 @@ impl Camera {
         let across = cos_yaw * dx + sin_yaw * dy;
         let up = cos_pitch * dz - sin_pitch * depth;
         let distance = sin_pitch * dz + cos_pitch * depth;
+        self.project_view([across, up, distance])
+    }
+
+    pub fn project_view(&self, [across, up, distance]: [f32; 3]) -> ([f32; 2], f32) {
         let zoom = self.zoom as f32;
         let sx = truncate(zoom * across / distance)
             .wrapping_add(self.offset[0])

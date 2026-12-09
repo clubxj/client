@@ -71,6 +71,7 @@ mod tests {
             plane: 0,
             scene_x: 0,
             scene_y: 0,
+            view: None,
             size_x: 1,
             size_y: 1,
             shape: None,

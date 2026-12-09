@@ -44,17 +44,24 @@ pub fn set_scene(rules: Rules) {
 }
 
 struct View {
+    id: i32,
     scene: u64,
     plane: i32,
     base_x: i32,
     base_y: i32,
 }
 
-fn view(memory: &OwnMemory, rules: &Rules) -> Option<View> {
+fn view(memory: &OwnMemory, rules: &Rules, id: Option<i32>) -> Option<View> {
     let layout = LAYOUT.get()?;
-    let (world_view, _) = read::local_player(memory, layout)?;
+    let client = read::client(memory, layout)?;
+    let id = match id {
+        Some(id) => id,
+        None => memory.i32(client + layout.player.world_view_id as u64)?,
+    };
+    let world_view = read::table_get(memory, client + layout.player.world_views as u64, id)?;
     let base = layout.player.base_x as u64;
     Some(View {
+        id,
         scene: memory.ptr(world_view + rules.scene.scene as u64)?,
         plane: memory.i32(world_view + rules.plane as u64)?,
         base_x: memory.i32(world_view + base)?,
@@ -300,7 +307,9 @@ pub fn locs(request: i32) -> Result<Locs, Unavailable> {
     if read::current_game_state(&memory, layout) != Some(game_state::LOGGED_IN) {
         return Err(Unavailable::NotInGame);
     }
-    let view = view(&memory, rules).ok_or(Unavailable::NotInGame)?;
+    let main = request & locs_request::MAIN_VIEW != 0;
+    let view = view(&memory, rules, main.then_some(decode::world::TOP_LEVEL_VIEW))
+        .ok_or(Unavailable::NotInGame)?;
     let definitions = super::definitions::get()?;
     let s = &rules.scene;
     let planes = match request & locs_request::PLANES {
@@ -420,6 +429,7 @@ pub fn locs(request: i32) -> Result<Locs, Unavailable> {
         });
     }
     Ok(Locs {
+        view: view.id,
         plane: view.plane,
         base_x: view.base_x,
         base_y: view.base_y,
@@ -471,7 +481,7 @@ fn object_renderables(
 pub fn visit_renderables(mut visit: impl FnMut(u8, u64)) -> Option<()> {
     let memory = OwnMemory;
     let rules = RULES.get()?;
-    let view = view(&memory, rules)?;
+    let view = view(&memory, rules, None)?;
     let mut blocks = Blocks::new(rules);
     let mut cache = SLOTS.lock().ok()?;
     let cache = cache.get_or_insert_with(HashMap::new);
@@ -506,10 +516,16 @@ pub fn visit_renderables(mut visit: impl FnMut(u8, u64)) -> Option<()> {
     Some(())
 }
 
-pub fn loc_renderables(kind: u8, x: i32, y: i32, id: i32) -> Option<(Vec<u64>, Option<u64>)> {
+pub fn loc_renderables(
+    view_id: Option<i32>,
+    kind: u8,
+    x: i32,
+    y: i32,
+    id: i32,
+) -> Option<(Vec<u64>, Option<u64>)> {
     let memory = OwnMemory;
     let rules = RULES.get()?;
-    let view = view(&memory, rules)?;
+    let view = view(&memory, rules, view_id)?;
     let tile = Tiles::new(&memory, rules, view.scene, view.plane)?.at(&memory, x, y)?;
     let mut blocks = Blocks::new(rules);
     let tile = read_fields(&memory, tile, &mut blocks.tile)?;

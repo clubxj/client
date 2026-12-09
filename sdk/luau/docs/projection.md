@@ -87,10 +87,11 @@ function Projection.cuboid(
 	height: number?,
 	at: Tile?,
 	shift: FinePoint?,
-	view: Host.CameraView?
+	view: Host.CameraView?,
+	world_view: number?
 ): Cuboid?
 ```
-A ground-standing box centred on the fine point, as `bottom` and `top` quads. `size` in tiles (default 1), `height` in fine units (default 200). `shift`, when given, wins over `at`; `view` projects it with the camera turned or zoomed.
+A ground-standing box centred on the fine point, as `bottom` and `top` quads. `size` in tiles (default 1), `height` in fine units (default 200). `shift`, when given, wins over `at`; `view` projects it with the camera turned or zoomed. `world_view` is the map the point is in, as a loc's `view` (see [Host.project](host.md#hostproject)).
 
 Example:
 ```luau

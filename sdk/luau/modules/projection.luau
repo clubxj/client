@@ -139,7 +139,8 @@ function Projection.cuboid(
 	height: number?,
 	at: Tile?,
 	shift: FinePoint?,
-	view: Host.CameraView?
+	view: Host.CameraView?,
+	world_view: number?
 ): Cuboid?
 	local half = (size or 1) * Projection.TILE / 2
 	local up = -(height or 200)
@@ -152,10 +153,13 @@ function Projection.cuboid(
 	local points: { FinePoint } = {}
 	for _, z in ipairs({ 0, up }) do
 		for _, c in ipairs(corners) do
-			table.insert(
-				points,
-				{ x = c.x, y = c.y, z = z, tile = { x = tile_of(c.x, c.low_x), y = tile_of(c.y, c.low_y) } }
-			)
+			table.insert(points, {
+				x = c.x,
+				y = c.y,
+				z = z,
+				tile = { x = tile_of(c.x, c.low_x), y = tile_of(c.y, c.low_y) },
+				world_view = world_view,
+			})
 		end
 	end
 	local screen = if shift then Projection.shifted(points, shift, nil, view) else Projection.points(points, at, view)

@@ -621,6 +621,8 @@ pub mod model_target {
     pub const PLAYER: u32 = 2;
 }
 
+pub const OWN_VIEW: i32 = -1;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ModelRequest {
@@ -630,6 +632,8 @@ pub struct ModelRequest {
     pub loc_x: i32,
     pub loc_y: i32,
     pub loc_id: i32,
+    pub loc_view: i32,
+    pub reserved: u32,
 }
 
 pub mod worker_kind {
