@@ -48,12 +48,12 @@ use super::offsets::{
     find_ground_item_ownership, find_ground_items, find_hider, find_instance_flag, find_interfaces,
     find_item_containers, find_item_icon, find_item_pile, find_item_setter, find_loc_configs,
     find_local_player, find_local_projection, find_login_panel, find_login_provider, find_menu,
-    find_menu_click, find_menu_layout, find_menu_open, find_menu_order, find_menu_settings,
-    find_minimap, find_model_faces, find_model_vertices, find_npc_head_icons, find_npc_model,
-    find_packet_layouts, find_packet_names, find_packets, find_projectiles, find_projection,
-    find_render, find_run_energy, find_scene, find_script_runs, find_selection, find_skills,
-    find_spot_anims, find_tick_count, find_varc_setters, find_varcs, find_varps, find_world_select,
-    guarded, NamedPacket, PacketAnchors, Pe, ScanError, World,
+    find_menu_click, find_menu_editor, find_menu_layout, find_menu_open, find_menu_order,
+    find_menu_settings, find_minimap, find_model_faces, find_model_vertices, find_npc_head_icons,
+    find_npc_model, find_packet_layouts, find_packet_names, find_packets, find_projectiles,
+    find_projection, find_render, find_run_energy, find_scene, find_script_runs, find_selection,
+    find_skills, find_spot_anims, find_tick_count, find_varc_setters, find_varcs, find_varps,
+    find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError, World,
 };
 use super::state::{LayoutMap, LAYOUT_MAP};
 use super::unload::HookCall;
@@ -927,6 +927,12 @@ unsafe fn find_offsets() {
                 found("Menu layout", guarded(|| find_menu_layout(pe, &click)))
             {
                 super::menu::set_menu_layout(menu_layout);
+                if let Some(editor) = found(
+                    "Menu editor",
+                    guarded(|| find_menu_editor(pe, &menu_layout)),
+                ) {
+                    super::menu::set_menu_editor(editor);
+                }
             }
         }
         if let Some(selection) = found("Selection", guarded(|| find_selection(pe, &rule))) {

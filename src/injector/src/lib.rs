@@ -71,6 +71,9 @@ pub struct MenuLayout {
     pub scroll: i32,
     pub margin: i32,
     pub submenus: Vec<MenuSubmenu>,
+    pub icon: Option<MenuRect>,
+    pub alt: Option<bool>,
+    pub edit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +89,16 @@ pub struct MenuSubmenu {
     pub row_height: i32,
     pub scroll: i32,
     pub margin: i32,
+    pub controls: Vec<MenuControls>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuControls {
+    pub kind: i32,
+    pub top: Option<MenuRect>,
+    pub down: Option<MenuRect>,
+    pub hide: Option<MenuRect>,
+    pub star: Option<MenuRect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

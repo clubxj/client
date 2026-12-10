@@ -6,12 +6,12 @@ use std::{
     time::Instant,
 };
 
-use decode::menu::{Entry, Geometry, MenuObject, Opened, Submenu, MAX_ENTRIES};
+use decode::menu::{Controls, Entry, Geometry, MenuObject, Opened, Rect, Submenu, MAX_ENTRIES};
 use ipc::{read::Memory, state::MenuEntryInfo};
 
 use super::{
     detour::function,
-    offsets::MenuLayout,
+    offsets::{MenuEditor, MenuLayout},
     own::{on_other_thread, OwnMemory, LAYOUT},
 };
 
@@ -19,13 +19,20 @@ const ROW_SIZE: u64 = 24;
 const ROW_INDEX: u64 = 8;
 const SUBMENUS: usize = 4;
 const SUBMENU_ENTRIES: u64 = 64;
+const VIEW_SPAN: u64 = 0x1000;
+const PATH_LIMIT: u64 = 8;
 
 static LIST_ENTRIES: AtomicU32 = AtomicU32::new(u32::MAX);
 static CAPTURED: Mutex<Option<(Instant, decode::menu::Menu)>> = Mutex::new(None);
 static LAYOUT_RULE: OnceLock<MenuLayout> = OnceLock::new();
+static EDITOR_RULE: OnceLock<MenuEditor> = OnceLock::new();
 
 pub fn set_menu_layout(rule: MenuLayout) {
     let _ = LAYOUT_RULE.set(rule);
+}
+
+pub fn set_menu_editor(rule: MenuEditor) {
+    let _ = EDITOR_RULE.set(rule);
 }
 
 fn current(memory: &OwnMemory) -> Option<MenuObject> {
@@ -33,7 +40,7 @@ fn current(memory: &OwnMemory) -> Option<MenuObject> {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct LayoutOut {
     menu: [i32; 4],
     header: [i32; 4],
@@ -42,15 +49,62 @@ struct LayoutOut {
     row_height: i32,
     rows_total: i32,
     scroll: i32,
-    rest: [i32; 10],
+    rest: [i32; 8],
+    icon_inset: i32,
+    tail: i32,
 }
 
 const _: () = assert!(std::mem::size_of::<LayoutOut>() == 0x68);
 
-fn read_geometry(menu: MenuObject, minimenu: u64, path: &[u64]) -> Option<Geometry> {
+impl LayoutOut {
+    fn geometry(&self, margin: i32) -> Geometry {
+        let [x, y, width, height] = self.menu;
+        let [rows_x, rows_y, rows_width, rows_height] = self.rows;
+        Geometry {
+            x,
+            y,
+            width,
+            height,
+            rows_x,
+            rows_y,
+            rows_width,
+            rows_height,
+            header_height: self.header_height,
+            row_height: self.row_height,
+            scroll: self.scroll,
+            margin,
+        }
+    }
+
+    fn icon(&self) -> Rect {
+        let [x, y, width, height] = self.header;
+        let side = (height - 2 * self.icon_inset).max(0);
+        Rect {
+            x: x + width - self.icon_inset - side,
+            y: y + self.icon_inset,
+            width: side,
+            height: side,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Lists {
+    menu: MenuObject,
+    owner: u64,
+    editor: Option<&'static MenuEditor>,
+}
+
+impl Lists {
+    fn view(&self, layout: &MenuLayout) -> u64 {
+        self.owner + layout.view as u64
+    }
+}
+
+fn read_layout(lists: Lists, path: &[u64]) -> Option<LayoutOut> {
     let layout = LAYOUT_RULE.get()?;
     let function: unsafe extern "C" fn(u64, *mut LayoutOut, *const [u64; 3]) -> *mut LayoutOut =
-        unsafe { function(menu.module_base + layout.function as u64) };
+        unsafe { function(lists.menu.module_base + layout.function as u64) };
     let empty = 0u64;
     let begin = if path.is_empty() {
         &empty as *const u64 as u64
@@ -60,23 +114,8 @@ fn read_geometry(menu: MenuObject, minimenu: u64, path: &[u64]) -> Option<Geomet
     let end = begin + 8 * path.len() as u64;
     let vector = [begin, end, end];
     let mut out = LayoutOut::default();
-    unsafe { function(minimenu + layout.view as u64, &mut out, &vector) };
-    let [x, y, width, height] = out.menu;
-    let [rows_x, rows_y, rows_width, rows_height] = out.rows;
-    Some(Geometry {
-        x,
-        y,
-        width,
-        height,
-        rows_x,
-        rows_y,
-        rows_width,
-        rows_height,
-        header_height: out.header_height,
-        row_height: out.row_height,
-        scroll: out.scroll,
-        margin: layout.margin,
-    })
+    unsafe { function(lists.view(layout), &mut out, &vector) };
+    Some(out)
 }
 
 fn vector(memory: &impl Memory, at: u64, size: u64, max: u64) -> Option<(u64, u64)> {
@@ -85,48 +124,70 @@ fn vector(memory: &impl Memory, at: u64, size: u64, max: u64) -> Option<(u64, u6
         .then_some((begin, (end - begin) / size))
 }
 
-fn read_rows(
-    memory: &impl Memory,
-    menu: MenuObject,
-    rows: u64,
-    max: u64,
-) -> Option<Vec<MenuEntryInfo>> {
+struct Row {
+    info: MenuEntryInfo,
+    entry: u64,
+    kind: i32,
+}
+
+fn list_entries(memory: &impl Memory, menu: MenuObject, list: u64) -> Option<u64> {
+    let known = LIST_ENTRIES.load(Ordering::Relaxed);
+    if known != u32::MAX {
+        return Some(known as u64);
+    }
+    let vector = menu.entries_offset(memory)?;
+    let offset = list.checked_sub(menu.object).filter(|&o| o <= vector)?;
+    LIST_ENTRIES.store((vector - offset) as u32, Ordering::Relaxed);
+    Some(vector - offset)
+}
+
+fn editor_entry(memory: &impl Memory, editor: &MenuEditor, entry: u64) -> MenuEntryInfo {
+    let mut info = MenuEntryInfo::default();
+    decode::menu::string(memory, entry + editor.option as u64, &mut info.option);
+    decode::menu::string(memory, entry + editor.target as u64, &mut info.target);
+    info
+}
+
+fn read_rows(memory: &impl Memory, lists: Lists, rows: u64, max: u64) -> Option<Vec<Row>> {
     let layout = LAYOUT_RULE.get()?;
-    let size = menu.rules.entry_size as u64;
     let (begin, count) = vector(memory, rows, ROW_SIZE, max)?;
     (0..count)
         .map(|k| {
             let row = begin + k * ROW_SIZE;
             let list = memory.u64(row)?;
-            let known = LIST_ENTRIES.load(Ordering::Relaxed);
-            let entries = if known != u32::MAX {
-                known as u64
-            } else {
-                let vector = menu.entries_offset(memory)?;
-                let offset = list.checked_sub(menu.object).filter(|&o| o <= vector)?;
-                LIST_ENTRIES.store((vector - offset) as u32, Ordering::Relaxed);
-                vector - offset
+            let index = memory.u64(row + ROW_INDEX)?;
+            let (entries, size) = match lists.editor {
+                Some(editor) => (editor.entries as u64, editor.entry_size as u64),
+                None => (
+                    list_entries(memory, lists.menu, list)?,
+                    lists.menu.rules.entry_size as u64,
+                ),
             };
             let (first, n) = vector(memory, list + entries, size, MAX_ENTRIES)?;
-            let index = memory.u64(row + ROW_INDEX)?;
-            let entry = first + index * size;
             if index >= n {
                 return None;
             }
-            let mut info = menu.entry(memory, entry)?;
+            let entry = first + index * size;
+            let (mut info, kind) = match lists.editor {
+                Some(editor) => (
+                    editor_entry(memory, editor, entry),
+                    memory.i32(entry + editor.kind as u64)?,
+                ),
+                None => (lists.menu.entry(memory, entry)?, 0),
+            };
             info.submenu = (memory.u64(row + layout.submenu as u64)? != 0) as u8;
-            Some(info)
+            Some(Row { info, entry, kind })
         })
         .collect()
 }
 
-fn open_path(memory: &impl Memory, minimenu: u64) -> Option<Vec<u64>> {
+fn open_path(memory: &impl Memory, owner: u64) -> Option<Vec<u64>> {
     let layout = LAYOUT_RULE.get()?;
-    let (begin, count) = vector(memory, minimenu + layout.path as u64, 8, SUBMENUS as u64)?;
+    let (begin, count) = vector(memory, owner + layout.path as u64, 8, SUBMENUS as u64)?;
     let mut path = (0..count)
         .map(|k| memory.u64(begin + 8 * k))
         .collect::<Option<Vec<_>>>()?;
-    let open = memory.u64(minimenu + layout.open_row as u64)?;
+    let open = memory.u64(owner + layout.open_row as u64)?;
     if open != u64::MAX {
         path.push(open);
     }
@@ -134,16 +195,78 @@ fn open_path(memory: &impl Memory, minimenu: u64) -> Option<Vec<u64>> {
     Some(path)
 }
 
-fn entries(rows: &[MenuEntryInfo]) -> Vec<Entry> {
-    rows.iter().map(Entry::from).collect()
+fn entries(rows: &[Row]) -> Vec<Entry> {
+    rows.iter().map(|row| Entry::from(&row.info)).collect()
 }
 
-fn read_submenus(memory: &OwnMemory, menu: MenuObject, minimenu: u64) -> Vec<Submenu> {
+fn entry_path(memory: &impl Memory, editor: &MenuEditor, entry: u64) -> Option<Vec<u64>> {
+    let (begin, count) = vector(memory, entry + editor.path as u64, 8, PATH_LIMIT)?;
+    (0..count).map(|k| memory.u64(begin + 8 * k)).collect()
+}
+
+fn control_boxes(
+    lists: Lists,
+    editor: &MenuEditor,
+    out: &LayoutOut,
+    row: u64,
+    arrows: bool,
+) -> Option<[Rect; 3]> {
+    let layout = LAYOUT_RULE.get()?;
+    let function: unsafe extern "C" fn(u64, *mut [Rect; 3], *const LayoutOut, u64, u8) -> u64 =
+        unsafe { function(lists.menu.module_base + editor.controls as u64) };
+    let mut boxes = [Rect::default(); 3];
+    unsafe { function(lists.view(layout), &mut boxes, out, row, arrows as u8) };
+    Some(boxes)
+}
+
+fn read_controls(
+    memory: &impl Memory,
+    lists: Lists,
+    rows: &[Row],
+    path: &[u64],
+    out: &LayoutOut,
+) -> Vec<Controls> {
+    let Some(editor) = lists.editor else {
+        return Vec::new();
+    };
+    let arrows = rows.iter().any(|row| row.info.submenu != 0);
+    let count = rows.len();
+    rows.iter()
+        .enumerate()
+        .map(|(n, row)| {
+            let mut controls = Controls {
+                kind: row.kind,
+                ..Controls::default()
+            };
+            if n + 1 >= count {
+                return controls;
+            }
+            let Some([top, down, right]) = control_boxes(lists, editor, out, n as u64, arrows)
+            else {
+                return controls;
+            };
+            controls.top = (n > 0).then_some(top);
+            controls.down = (n + 2 < count).then_some(down);
+            if row.kind >= 0 && row.kind != editor.walk_kind {
+                let promoted = path.len() >= 2
+                    || entry_path(memory, editor, row.entry).as_deref() != Some(path);
+                if promoted {
+                    controls.star = Some(right);
+                } else {
+                    controls.hide = Some(right);
+                }
+            }
+            controls
+        })
+        .collect()
+}
+
+fn read_submenus(memory: &OwnMemory, lists: Lists) -> Vec<Submenu> {
     let Some(layout) = LAYOUT_RULE.get() else {
         return Vec::new();
     };
-    let path = open_path(memory, minimenu).unwrap_or_default();
-    let mut rows = minimenu + layout.rows as u64;
+    let path = open_path(memory, lists.owner).unwrap_or_default();
+    let mut rows = lists.owner + layout.rows as u64;
     let mut submenus = Vec::new();
     for (depth, &row) in path.iter().enumerate() {
         let Some((begin, count)) = vector(memory, rows, ROW_SIZE, MAX_ENTRIES) else {
@@ -156,44 +279,92 @@ fn read_submenus(memory: &OwnMemory, menu: MenuObject, minimenu: u64) -> Vec<Sub
         else {
             break;
         };
-        let (Some(entries), Some(geometry)) = (
-            read_rows(memory, menu, sub, SUBMENU_ENTRIES),
-            read_geometry(menu, minimenu, &path[..=depth]),
+        let prefix = &path[..=depth];
+        let (Some(entries), Some(out)) = (
+            read_rows(memory, lists, sub, SUBMENU_ENTRIES),
+            read_layout(lists, prefix),
         ) else {
             break;
         };
         submenus.push(Submenu {
             row: row as u32,
+            controls: read_controls(memory, lists, &entries, prefix, &out),
             entries: self::entries(&entries),
-            geometry,
+            geometry: out.geometry(layout.margin),
         });
         rows = sub;
     }
     submenus
 }
 
+fn alt(memory: &impl Memory, lists: Lists, layout: &MenuLayout) -> Option<bool> {
+    let editor = EDITOR_RULE.get()?;
+    let style = memory.u64(lists.view(layout) + editor.style as u64)?;
+    let mut flag = [0u8];
+    memory
+        .read(style + editor.alt as u64, &mut flag)
+        .then_some(flag[0] != 0)
+}
+
+fn editor_of(memory: &impl Memory, menu: MenuObject, minimenu: u64) -> Option<u64> {
+    let active = memory.u64(menu.object + menu.rules.open as u64)?;
+    (active != minimenu && active > menu.object && active - menu.object < VIEW_SPAN)
+        .then_some(active)
+}
+
 fn opened(memory: &OwnMemory) -> Option<Opened> {
     let menu = current(memory)?;
     let state = LAYOUT.get()?;
-    let rows = LAYOUT_RULE.get().zip(menu.minimenu(memory));
-    let Some((layout, minimenu)) = rows else {
+    let Some((layout, minimenu)) = LAYOUT_RULE.get().zip(menu.minimenu(memory)) else {
         return Some(Opened {
-            entries: entries(&menu.sorted_entries(memory, state)?),
+            entries: menu
+                .sorted_entries(memory, state)?
+                .iter()
+                .map(Entry::from)
+                .collect(),
             geometry: None,
             submenus: Vec::new(),
+            icon: None,
+            alt: None,
+            editing: false,
         });
     };
-    let rows = match read_rows(memory, menu, minimenu + layout.rows as u64, MAX_ENTRIES) {
-        Some(rows) => rows,
-        None => menu.sorted_entries(memory, state)?,
+    let editing = editor_of(memory, menu, minimenu);
+    let editor = editing.and_then(|_| EDITOR_RULE.get());
+    if editing.is_some() && editor.is_none() {
+        return Some(Opened {
+            entries: Vec::new(),
+            geometry: None,
+            submenus: Vec::new(),
+            icon: None,
+            alt: None,
+            editing: true,
+        });
+    }
+    let lists = Lists {
+        menu,
+        owner: editing.unwrap_or(minimenu),
+        editor,
     };
-    let geometry = read_geometry(menu, minimenu, &[]);
+    let entries = match read_rows(memory, lists, lists.owner + layout.rows as u64, MAX_ENTRIES) {
+        Some(rows) => self::entries(&rows),
+        None if editor.is_none() => menu
+            .sorted_entries(memory, state)?
+            .iter()
+            .map(Entry::from)
+            .collect(),
+        None => Vec::new(),
+    };
+    let out = read_layout(lists, &[]);
     Some(Opened {
-        entries: entries(&rows),
-        geometry,
-        submenus: geometry
-            .map(|_| read_submenus(memory, menu, minimenu))
+        entries,
+        geometry: out.map(|out| out.geometry(layout.margin)),
+        submenus: out
+            .map(|_| read_submenus(memory, lists))
             .unwrap_or_default(),
+        icon: out.map(|out| out.icon()),
+        alt: alt(memory, lists, layout),
+        editing: editing.is_some(),
     })
 }
 

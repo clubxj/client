@@ -717,16 +717,6 @@ Clickbox.LOAD_WAIT_MS = 5000
 Clickbox.ACT_NEAR_SHARE = 0.4
 Clickbox.ACT_NEAR_MIN = 3
 
-local function swapped(what: string): boolean
-	local name = string.lower(what)
-	for _, swap in ipairs(Minimenu.swaps()) do
-		if string.lower(swap.target) == name then
-			return true
-		end
-	end
-	return false
-end
-
 local function act_near(box: Clickbox): number
 	local b = bounds(box.polygon)
 	return math.max(Clickbox.ACT_NEAR_MIN, Clickbox.ACT_NEAR_SHARE * math.min(b.x2 - b.x1, b.y2 - b.y1))
@@ -833,7 +823,7 @@ local function interact(
 		left = not menu and left_click_is(options, target)
 		return left or hovered()
 	end
-	local acting = act ~= nil and not menu and not swapped(what)
+	local acting = act ~= nil and not menu and Minimenu.swap(what) == nil
 	for _ = 1, Clickbox.MISCLICK_ATTEMPTS do
 		if act and acting then
 			local outcome, done = act_once(act, clickbox, what, options, target, tile, walk_timeout_ms, spam)

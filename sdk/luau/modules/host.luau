@@ -363,9 +363,17 @@ export type MenuEntry = {
 	submenu: boolean,
 }
 
+export type EntrySwapOption = {
+	option: string,
+	parents: { string },
+	below_walk: boolean,
+	hidden: boolean,
+}
+
 export type EntrySwap = {
 	target: string,
-	options: { string },
+	id: number?,
+	options: { EntrySwapOption },
 }
 
 export type EntrySwaps = {
@@ -398,6 +406,17 @@ export type MenuLayout = {
 	scroll: number,
 	margin: number,
 	submenus: { MenuSubmenu },
+	icon: MenuRect?,
+	alt: boolean?,
+	edit: boolean,
+}
+
+export type MenuControls = {
+	kind: number,
+	top: MenuRect?,
+	down: MenuRect?,
+	hide: MenuRect?,
+	star: MenuRect?,
 }
 
 export type MenuSubmenu = {
@@ -412,6 +431,7 @@ export type MenuSubmenu = {
 	row_height: number,
 	scroll: number,
 	margin: number,
+	controls: { MenuControls },
 }
 
 export type SelectedWidget = {

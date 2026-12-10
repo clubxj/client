@@ -17,6 +17,7 @@ mod items;
 mod local_projection;
 mod login_provider;
 mod menu;
+mod menu_editor;
 mod minimap;
 mod model;
 mod packet_layouts;
@@ -47,6 +48,7 @@ pub use menu::{
     find_menu, find_menu_click, find_menu_layout, find_menu_open, find_menu_order,
     find_menu_settings, find_selection, MenuLayout,
 };
+pub use menu_editor::{find_menu_editor, MenuEditor};
 pub use minimap::{find_destination, find_minimap};
 pub use model::{
     find_animation_height, find_model_faces, find_model_vertices, find_npc_model, render_slots,
@@ -2536,7 +2538,14 @@ mod no_panics {
                 put("menu click", r(&click));
                 if let Ok(c) = &click {
                     put("menu open", r(&guard(|| find_menu_open(pe, c))));
-                    put("menu layout", r(&guard(|| find_menu_layout(pe, c))));
+                    let layout = guard(|| find_menu_layout(pe, c));
+                    put("menu layout", r(&layout));
+                    put(
+                        "menu editor",
+                        layout
+                            .as_ref()
+                            .map_or_else(|_| skip(), |l| r(&guard(|| find_menu_editor(pe, l)))),
+                    );
                 }
             }
             put("npc head icons", r(&guard(|| find_npc_head_icons(pe))));

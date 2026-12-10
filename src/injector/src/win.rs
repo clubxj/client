@@ -3193,6 +3193,25 @@ fn menu_rows(g: &decode::menu::Geometry) -> crate::MenuRect {
     }
 }
 
+fn menu_rect(r: decode::menu::Rect) -> crate::MenuRect {
+    crate::MenuRect {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    }
+}
+
+fn menu_controls(c: &decode::menu::Controls) -> crate::MenuControls {
+    crate::MenuControls {
+        kind: c.kind,
+        top: c.top.map(menu_rect),
+        down: c.down.map(menu_rect),
+        hide: c.hide.map(menu_rect),
+        star: c.star.map(menu_rect),
+    }
+}
+
 fn is_open(menu: &decode::menu::Menu) -> Result<bool, String> {
     menu.open
         .ok_or_else(|| "agent doesn't know where the client keeps the menu's open flag".into())
@@ -3208,9 +3227,11 @@ pub fn menu_layout(pid: u32) -> Result<Option<crate::MenuLayout>, String> {
         return Ok(None);
     }
     let opened = menu.opened.ok_or(NO_MENU)?;
-    let g = opened
-        .geometry
-        .ok_or("agent doesn't know how the client lays out the menu")?;
+    let g = opened.geometry.ok_or(if opened.editing {
+        "agent doesn't know how the client lays out the menu's edit mode"
+    } else {
+        "agent doesn't know how the client lays out the menu"
+    })?;
     let submenus = opened
         .submenus
         .iter()
@@ -3228,6 +3249,7 @@ pub fn menu_layout(pid: u32) -> Result<Option<crate::MenuLayout>, String> {
                 row_height: s.row_height,
                 scroll: s.scroll,
                 margin: s.margin,
+                controls: sub.controls.iter().map(menu_controls).collect(),
             }
         })
         .collect();
@@ -3242,6 +3264,9 @@ pub fn menu_layout(pid: u32) -> Result<Option<crate::MenuLayout>, String> {
         scroll: g.scroll,
         margin: g.margin,
         submenus,
+        icon: opened.icon.map(menu_rect),
+        alt: opened.alt,
+        edit: opened.editing,
     }))
 }
 
@@ -3305,10 +3330,13 @@ fn swap_folder(pid: u32, account: Option<String>) -> Result<PathBuf, String> {
 pub fn entry_swaps(pid: u32) -> Result<crate::EntrySwaps, String> {
     let account = game_state(pid)?.account_name;
     let folder = swap_folder(pid, account)?;
-    let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap_or_default();
+    let read = |name: &str| {
+        let text = fs::read_to_string(folder.join(name)).unwrap_or_default();
+        crate::entry_swaps::parse(&text).map_err(|error| format!("{name}: {error}"))
+    };
     Ok(crate::EntrySwaps {
-        swaps: crate::entry_swaps::parse(&read("entryswaps.dat")),
-        alt: crate::entry_swaps::parse(&read("entryswapsalt.dat")),
+        swaps: read("entryswaps.dat")?,
+        alt: read("entryswapsalt.dat")?,
     })
 }
 

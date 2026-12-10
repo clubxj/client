@@ -258,7 +258,7 @@ impl MenuObject {
     }
 }
 
-fn string(memory: &impl Memory, address: u64, out: &mut [u8]) {
+pub fn string(memory: &impl Memory, address: u64, out: &mut [u8]) {
     let (Some(ptr), Some(len)) = (memory.u64(address), memory.u64(address + 8)) else {
         return;
     };
@@ -433,11 +433,29 @@ pub struct Geometry {
     pub margin: i32,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Controls {
+    pub kind: i32,
+    pub top: Option<Rect>,
+    pub down: Option<Rect>,
+    pub hide: Option<Rect>,
+    pub star: Option<Rect>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Submenu {
     pub row: u32,
     pub entries: Vec<Entry>,
     pub geometry: Geometry,
+    pub controls: Vec<Controls>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,6 +463,9 @@ pub struct Opened {
     pub entries: Vec<Entry>,
     pub geometry: Option<Geometry>,
     pub submenus: Vec<Submenu>,
+    pub icon: Option<Rect>,
+    pub alt: Option<bool>,
+    pub editing: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
