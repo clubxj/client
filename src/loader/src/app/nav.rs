@@ -24,6 +24,7 @@ impl LoaderApp {
             self.active_run = run;
         }
         self.sidebar_open = false;
+        self.queue_sidebar_open = false;
     }
 
     pub(super) fn page_client(&self) -> Option<u32> {

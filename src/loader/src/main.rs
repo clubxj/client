@@ -32,6 +32,7 @@ mod paths;
 mod pipe;
 mod proxies;
 mod queue;
+mod queue_share;
 mod script;
 mod script_log;
 mod script_names;

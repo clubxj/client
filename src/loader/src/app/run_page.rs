@@ -25,16 +25,12 @@ fn page_width(window: &Window) -> Pixels {
     width - side - margin * 2.0
 }
 
-fn layout_with<L: Layout>(
-    cx: &mut Context<LoaderApp>,
-    run_id: u64,
-    title: String,
-) -> crate::layouts::With<L> {
+fn layout_with<L: Layout>(cx: &mut Context<LoaderApp>, run_id: u64) -> crate::layouts::With<L> {
     let app = cx.entity().downgrade();
     Rc::new(move |cx, change| {
         app.update(cx, |app, cx| {
             if let Some(run) = run_in(&mut app.runs, Some(run_id)) {
-                let saved = L::saved_in(app.layouts.entry(title.clone()).or_default());
+                let saved = L::saved_in(&mut app.layouts);
                 change(L::editor_in(&mut run.editors), saved);
             }
             cx.notify();
@@ -96,7 +92,7 @@ impl LoaderApp {
         let form_sent = !waiting && run.form_sent.is_some();
         let can_start = waiting && !self.start_pending();
         let changed_form = form_sent && run.form.as_ref().is_some_and(|f| {
-            matches!(f.submitted(self.script_layouts(), &self.known_items), crate::form::Outcome::Submitted(v) if Some(&v) != run.form_sent.as_ref())
+            matches!(f.submitted(&self.layouts, &self.known_items), crate::form::Outcome::Submitted(v) if Some(&v) != run.form_sent.as_ref())
         });
         let submit_label = run
             .form
@@ -169,7 +165,7 @@ impl LoaderApp {
                 cx.listener(move |app, _: &ClickEvent, _, cx| {
                     let outcome = app.run().and_then(|r| r.form.as_ref()).map_or_else(
                         || crate::form::Outcome::Submitted(serde_json::json!({})),
-                        |form| form.submitted(app.script_layouts(), &app.known_items),
+                        |form| form.submitted(&app.layouts, &app.known_items),
                     );
                     app.answer_form(run_id, outcome);
                     cx.notify();
@@ -406,11 +402,6 @@ impl LoaderApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let can_read = self.layout_target().is_some();
-        let form_title = self
-            .run()
-            .and_then(|r| r.form.as_ref())
-            .map(|form| form.title.clone())
-            .unwrap_or_default();
         let unknown: Vec<i32> = self
             .run()
             .and_then(|r| r.form.as_ref())
@@ -425,9 +416,9 @@ impl LoaderApp {
         let content = match tools_tab {
             ToolsTab::Settings => self.render_run_settings(run_id, window, cx),
             ToolsTab::Equipment => {
-                let with = layout_with(cx, run_id, form_title.clone());
+                let with = layout_with(cx, run_id);
                 let on_read = layout_read(cx, Kind::Equipment);
-                let saved = self.layouts.entry(form_title).or_default();
+                let saved = &mut self.layouts;
                 match run_in(&mut self.runs, self.active_run) {
                     Some(Run { editors, form, .. }) => crate::layouts::equipment_ui(
                         Editing {
@@ -449,9 +440,9 @@ impl LoaderApp {
                 }
             }
             ToolsTab::Inventory => {
-                let with = layout_with(cx, run_id, form_title.clone());
+                let with = layout_with(cx, run_id);
                 let on_read = layout_read(cx, Kind::Inventory);
-                let saved = self.layouts.entry(form_title).or_default();
+                let saved = &mut self.layouts;
                 match run_in(&mut self.runs, self.active_run) {
                     Some(Run { editors, form, .. }) => crate::layouts::inventory_ui(
                         Editing {
@@ -477,9 +468,9 @@ impl LoaderApp {
                     .run()
                     .and_then(|r| r.xp.rows().into_iter().find(|row| row.name == "Prayer"))
                     .and_then(|row| u32::try_from(row.level).ok());
-                let with = layout_with(cx, run_id, form_title.clone());
+                let with = layout_with(cx, run_id);
                 let on_read = layout_read(cx, Kind::Prayer);
-                let saved = self.layouts.entry(form_title).or_default();
+                let saved = &mut self.layouts;
                 match run_in(&mut self.runs, self.active_run) {
                     Some(Run { editors, form, .. }) => crate::layouts::prayer_ui(
                         Editing {
@@ -520,7 +511,7 @@ impl LoaderApp {
         else {
             return widgets::weak("The script isn't asking for settings.").into_any_element();
         };
-        let layouts = self.layouts.get(&form.title).unwrap_or(&EMPTY_LAYOUTS);
+        let layouts = &self.layouts;
         let ui = self.run_ui.form.get_or_insert_with(|| {
             crate::form::FormUi::new(move |cx, change| {
                 app.update(cx, |app, cx| {
@@ -1096,8 +1087,8 @@ mod fakes {
         crate::layouts::Item::read(id, quantity, name, stackable)
     }
 
-    pub(super) fn layouts() -> crate::layouts::ScriptLayouts {
-        use crate::layouts::{Doses, Equipment, EquipmentSlot, Inventory, Prayer, ScriptLayouts};
+    pub(super) fn layouts() -> crate::layouts::Layouts {
+        use crate::layouts::{Doses, Equipment, EquipmentSlot, Inventory, Layouts, Prayer};
         let mut slots = vec![EquipmentSlot::Any; crate::layouts::EQUIPMENT_SIZE];
         slots[0] = EquipmentSlot::Item(item(1153, 1));
         slots[7] = EquipmentSlot::Item(item(1075, 1));
@@ -1113,7 +1104,7 @@ mod fakes {
         bag[1] = Some(item(12791, 1));
         bag[4] = Some(potion);
         bag[8..14].fill(Some(item(385, 1)));
-        ScriptLayouts {
+        Layouts {
             equipment: vec![Equipment {
                 name: "Fishing".into(),
                 slots,
@@ -1163,7 +1154,7 @@ mod fakes {
             &mut form,
             crate::form::Form::new(form_spec(), None),
         ));
-        app.layouts.insert("Snapshot script".into(), layouts());
+        app.layouts = layouts();
         app.known_items = known();
         app.feedback.fetched_at = Some(Instant::now());
         app.runs.push(run);

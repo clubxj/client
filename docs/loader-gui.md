@@ -140,6 +140,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Layouts
 
+- Layouts are shared by every script, stored under `global_layouts`. Loaders before that kept them per script title under `layouts`, which is left in place. When `global_layouts` doesn't exist yet, the per-script layouts are merged once: identical layouts of one kind and name become one, and every script's version of a name that differs anywhere becomes `<name> (<script title>)`, for every kind in that script, so a chosen name in its remembered values and queue tasks can be followed without knowing which field holds it.
 - Only items read from a client go into a layout. Item families from `injector item-families` give dose settings and `variants`, so degradable items still match after their id changes.
 - A form's `required` items and `locked` prayers are fitted into every layout and the value sent. An inventory layout with no room is unusable and sends null.
 - The secondary ammo slot is always shown, since a layout can't know about a bolt pouch or quiver; the SDK ignores it without one.
@@ -192,6 +193,9 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - **Ending an entry**: the maximum time, or the goal (and the minimum time) reached, or the minimum alone without a goal. The loader sends `FINISH`, and kills the script after the manifest's `finish_grace_minutes`, which counts as failed.
 - **Exits**: done and blocked move on; failed ends the queue with its when-finished step; stopped by the user ends it at once.
 - **Breaks**: an entry's last `BREAKS` plan is passed to the next as `RESUME`, minus the time since it was reported, so a long queue breaks like one long run.
+- **Routine tasks** are entries with an interval that run between queued tasks, never interrupting one. Whenever any task ends, the routines whose interval has passed since they last ended are due, and one is picked at random; this repeats until none is due, then the next queued task starts. Each routine runs at most once between two queued tasks, so short intervals can't starve the queue. The queue's options decide whether routines are first due at the start or after one interval, and whether due routines run once more after the last queued task. They end, fail and are billed like queued tasks.
+- The queue page's own sidebar docks only above `QUEUE_SIDEBAR_MIN_WINDOW`, wider than the explorer's breakpoint, so it collapses into a drawer first.
+- **Share codes** (`queue_share.rs`) are self-contained: `VQ1:` and the queued tasks, the routine tasks or both, with their options, as deflated JSON in URL-safe base64, so friends trade them without a server. Settings and the layouts they pick come along only in a "with settings" code; script ids, never prices or quotes, so Start still checks everything. A pasted code is untrusted: it is size-capped before and after inflating and validated against the queue's limits. Its scripts are then looked up and every task's settings are passed through the script's current form, so fields that no longer exist are dropped, values that don't fit fall back to defaults, and fields the code didn't set are named in the paste prompt. Pasted layouts merge like the migration: a different layout under a name already used becomes `<name> (shared)`.
 
 ## Platform gotchas
 

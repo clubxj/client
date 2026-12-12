@@ -338,15 +338,14 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "save_layout",
-            "Saves what a client wears, carries or prays now as a script's equipment, inventory or prayer layout in the loader, the same as reading it on the layout tab. A layout of that name is replaced. The loader window takes it within a few seconds, or when it next opens.",
+            "Saves what a client wears, carries or prays now as an equipment, inventory or prayer layout in the loader, the same as reading it on a layout tab. Layouts are shared by every script. A layout of that name is replaced. The loader window takes it within a few seconds, or when it next opens.",
             json!({
                 "pid": pid,
-                "script": { "type": "string", "description": "The script the layout is for, as the loader names it: a store script's title, or an editor script's file name such as frost_nagua.luau." },
                 "kind": { "type": "string", "enum": ["equipment", "inventory", "prayer"], "description": "Which layout: worn items, the inventory with its rune pouch, or the prayers on." },
                 "name": { "type": "string", "description": "The layout's name." },
                 "quick": { "type": "boolean", "default": false, "description": "For prayer: read the quick prayer selection instead of the prayers on." },
             }),
-            &["pid", "script", "kind", "name"],
+            &["pid", "kind", "name"],
         ),
         tool(
             "sdk_docs",
@@ -516,7 +515,6 @@ fn game_state(context: &Context, args: &Value) -> Result<String, String> {
 
 fn save_layout(context: &Context, args: &Value) -> Result<String, String> {
     use crate::layouts::{Delivery, Kind, Sent};
-    let script = required(args, "script")?;
     let name = required(args, "name")?;
     let kind = match required(args, "kind")? {
         "equipment" => Kind::Equipment,
@@ -539,10 +537,7 @@ fn save_layout(context: &Context, args: &Value) -> Result<String, String> {
     let read = crate::layouts::read_client(&target, &settings, kind, quick)?;
     let layout = Sent::from_read(kind, name.to_owned(), read);
     let contents = layout.contents();
-    crate::layouts::send(&Delivery {
-        script: script.to_owned(),
-        layout,
-    })?;
+    crate::layouts::send(&Delivery { layout })?;
     let label = kind.label().to_lowercase();
     let listed = if contents.is_empty() {
         "nothing".to_owned()
@@ -550,7 +545,7 @@ fn save_layout(context: &Context, args: &Value) -> Result<String, String> {
         contents.join(", ")
     };
     Ok(format!(
-        "Saved the {label} layout {name} for {script}: {listed}. The loader window takes it within a few seconds, or when it next opens."
+        "Saved the {label} layout {name}: {listed}. The loader window takes it within a few seconds, or when it next opens."
     ))
 }
 

@@ -6,7 +6,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
 
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(200);
-const SIDEBAR_FONT_SIZE: Pixels = px(15.0);
+pub(super) const SIDEBAR_FONT_SIZE: Pixels = px(15.0);
 const SIDEBAR_INSET: Pixels = px(8.0);
 const LOGO_SIZE: Pixels = px(32.0);
 
@@ -107,6 +107,7 @@ fn filter(nodes: Vec<Node>, query: &str) -> Vec<Node> {
 pub(super) struct Chrome {
     pub(super) focus: FocusHandle,
     drawer: widgets::Slide,
+    queue_drawer: widgets::Slide,
     logo: Arc<gpui_kit::Image>,
 }
 
@@ -115,6 +116,7 @@ impl Chrome {
         Self {
             focus: cx.focus_handle(),
             drawer: widgets::Slide::new(SIDEBAR_SLIDE),
+            queue_drawer: widgets::Slide::new(SIDEBAR_SLIDE),
             logo: Arc::new(gpui_kit::Image::from_bytes(
                 gpui_kit::ImageFormat::Svg,
                 include_bytes!("../../assets/volcren.svg").to_vec(),
@@ -147,7 +149,7 @@ pub(super) fn sidebar_pick(page: Page, active_run: Option<u64>) -> Pick {
     }
 }
 
-fn sidebar_frame() -> Div {
+pub(super) fn sidebar_frame() -> Div {
     div()
         .size_full()
         .bg(theme::BG_DARK)
@@ -155,17 +157,26 @@ fn sidebar_frame() -> Div {
         .py(px(6.0))
 }
 
-fn sidebar_heading() -> Div {
+pub(super) fn sidebar_heading(title: &'static str) -> Div {
     div()
         .pt(px(4.0))
         .pb(px(2.0))
         .text_size(theme::SMALL)
         .font_weight(FontWeight::BOLD)
         .text_color(theme::PURPLE)
-        .child("EXPLORER")
+        .child(title)
 }
 
-fn sidebar_row(
+pub(super) fn sidebar_root(id: impl Into<ElementId>, label: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .font_family(theme::MONO)
+        .text_size(SIDEBAR_FONT_SIZE)
+        .text_color(theme::YELLOW)
+        .child(label)
+}
+
+pub(super) fn sidebar_row(
     id: impl Into<ElementId>,
     selected: bool,
     dim: bool,
@@ -528,8 +539,8 @@ impl LoaderApp {
                     let row =
                         sidebar_row((id, i), selected, node.dim, guide, (node.label, node.color));
                     match (node.dim, node.script) {
-                        (false, Some(script)) => row.on_click(Self::show_script(script, cx)),
-                        (dim, _) => match if dim { dimmed } else { node.pick } {
+                        (_, Some(script)) => row.on_click(Self::show_script(script, cx)),
+                        (dim, None) => match if dim { dimmed } else { node.pick } {
                             Some(pick) => row.on_click(Self::pick_page(pick, cx)),
                             None => row.cursor_default(),
                         },
@@ -578,7 +589,7 @@ impl LoaderApp {
                 sidebar_frame()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar_heading())
+                    .child(sidebar_heading("EXPLORER"))
                     .child(self.render_sidebar_root())
                     .children(rows)
                     .overflow_y_scrollbar()
@@ -597,20 +608,20 @@ impl LoaderApp {
     fn render_sidebar_root(&self) -> Stateful<Div> {
         let site_url = self.api.config().site_url.clone();
         let link = !site_url.is_empty();
-        div()
-            .id("sidebar-root")
-            .font_family(theme::MONO)
-            .text_size(SIDEBAR_FONT_SIZE)
-            .text_color(theme::YELLOW)
-            .child("\u{f233} volcren/")
-            .when(link, |this| {
-                this.cursor_pointer()
-                    .hover(|style| style.text_color(theme::BLUE))
-                    .on_click(move |_, _, _| open_site(&site_url, ""))
-            })
+        sidebar_root("sidebar-root", "\u{f233} volcren/".into()).when(link, |this| {
+            this.cursor_pointer()
+                .hover(|style| style.text_color(theme::BLUE))
+                .on_click(move |_, _, _| open_site(&site_url, ""))
+        })
     }
 
-    fn render_sidebar_handle(&self, open: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_sidebar_handle(
+        id: &'static str,
+        open: f32,
+        mirrored: bool,
+        toggle: fn(&mut Self),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let hovered_color = theme::FG;
         let color = if open > 0.5 {
             theme::FG
@@ -618,16 +629,15 @@ impl LoaderApp {
             theme::FG_DARK
         };
         div()
-            .id("sidebar-handle")
-            .group("sidebar-handle")
+            .id(id)
             .w(SIDEBAR_HANDLE_WIDTH_PX)
             .h_full()
             .flex_none()
             .bg(theme::BG_DARK)
             .cursor_pointer()
             .hover(|style| style.bg(theme::BG_HL))
-            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                app.sidebar_open = !app.sidebar_open;
+            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                toggle(app);
                 cx.notify();
             }))
             .child(
@@ -635,7 +645,8 @@ impl LoaderApp {
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         let center = bounds.center();
-                        let (sin, cos) = (open * std::f32::consts::PI).sin_cos();
+                        let turn = if mirrored { 1.0 - open } else { open };
+                        let (sin, cos) = (turn * std::f32::consts::PI).sin_cos();
                         let mut path = PathBuilder::stroke(px(2.0));
                         for (i, (x, y)) in [(-3.0f32, -7.0f32), (3.0, 0.0), (-3.0, 7.0)]
                             .into_iter()
@@ -1166,56 +1177,101 @@ impl LoaderApp {
     }
 
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let narrow = window.viewport_size().width < px(SIDEBAR_MIN_WINDOW);
-        let body = div().flex().flex_1().min_h_0().relative();
+        let viewport = window.viewport_size().width;
+        let narrow = viewport < px(SIDEBAR_MIN_WINDOW);
+        let central = self.render_central(window, cx);
+        let queue = match self.page {
+            Page::Queue(pid) => Some(pid),
+            _ => None,
+        };
+        let queue_narrow = viewport < px(QUEUE_SIDEBAR_MIN_WINDOW);
         if !narrow {
             self.sidebar_open = false;
-            self.chrome.drawer.set(false);
-            let sidebar = self.render_left_sidebar(window, cx);
-            let central = self.render_central(window, cx);
-            return body
-                .child(
-                    div()
-                        .w(px(SIDEBAR_WIDTH))
-                        .flex_none()
-                        .h_full()
-                        .child(sidebar),
-                )
-                .child(central);
+        }
+        if queue.is_none() || !queue_narrow {
+            self.queue_sidebar_open = false;
         }
         self.chrome.drawer.set(self.sidebar_open);
-        let slide = self.chrome.drawer.value(window);
-        let width = px(SIDEBAR_WIDTH).min(window.viewport_size().width * 0.85);
-        let handle = self.render_sidebar_handle(slide, cx);
-        let central = self.render_central(window, cx);
-        let drawer = (slide > 0.0).then(|| {
-            let sidebar = self.render_left_sidebar(window, cx);
+        self.chrome.queue_drawer.set(self.queue_sidebar_open);
+        let width = px(SIDEBAR_WIDTH).min(viewport * 0.85);
+        let docked = |sidebar: Div| {
             div()
-                .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .id("sidebar-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(theme::alpha(gpui_kit::rgb(0x000000), 130.0 / 255.0 * slide))
-                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                            app.sidebar_open = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(-(width + SIDEBAR_HANDLE_WIDTH_PX) * (1.0 - slide))
-                        .flex()
-                        .child(div().w(width).h_full().occlude().child(sidebar))
-                        .child(self.render_sidebar_handle(slide, cx)),
-                )
-        });
-        body.child(handle).child(central).children(drawer)
+                .w(px(SIDEBAR_WIDTH))
+                .flex_none()
+                .h_full()
+                .child(sidebar)
+        };
+        let toggle_left: fn(&mut Self) = |app| app.sidebar_open = !app.sidebar_open;
+        let toggle_right: fn(&mut Self) = |app| app.queue_sidebar_open = !app.queue_sidebar_open;
+        let mut body = div().flex().flex_1().min_h_0().relative();
+        let mut drawers = Vec::new();
+        if narrow {
+            let slide = self.chrome.drawer.value(window);
+            body = body.child(Self::render_sidebar_handle(
+                "sidebar-handle",
+                slide,
+                false,
+                toggle_left,
+                cx,
+            ));
+            if slide > 0.0 {
+                let sidebar = self.render_left_sidebar(window, cx);
+                let handle =
+                    Self::render_sidebar_handle("sidebar-handle", slide, false, toggle_left, cx);
+                drawers.push(
+                    drawer("sidebar-backdrop", slide, toggle_left, cx).child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(-(width + SIDEBAR_HANDLE_WIDTH_PX) * (1.0 - slide))
+                            .flex()
+                            .child(div().w(width).h_full().occlude().child(sidebar))
+                            .child(handle),
+                    ),
+                );
+            }
+        } else {
+            body = body.child(docked(self.render_left_sidebar(window, cx)));
+        }
+        body = body.child(central);
+        if let Some(pid) = queue {
+            if queue_narrow {
+                let slide = self.chrome.queue_drawer.value(window);
+                body = body.child(Self::render_sidebar_handle(
+                    "queue-sidebar-handle",
+                    slide,
+                    true,
+                    toggle_right,
+                    cx,
+                ));
+                if slide > 0.0 {
+                    let sidebar = self.render_queue_sidebar(pid, cx);
+                    let handle = Self::render_sidebar_handle(
+                        "queue-sidebar-handle",
+                        slide,
+                        true,
+                        toggle_right,
+                        cx,
+                    );
+                    drawers.push(
+                        drawer("queue-sidebar-backdrop", slide, toggle_right, cx).child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right(-(width + SIDEBAR_HANDLE_WIDTH_PX) * (1.0 - slide))
+                                .flex()
+                                .child(handle)
+                                .child(div().w(width).h_full().occlude().child(sidebar)),
+                        ),
+                    );
+                }
+            } else {
+                body = body.child(docked(self.render_queue_sidebar(pid, cx)));
+            }
+        }
+        body.children(drawers)
     }
 
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1230,8 +1286,9 @@ impl LoaderApp {
             .font_family(theme::ui_family(self.ui_font))
             .track_focus(&self.chrome.focus)
             .on_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && app.sidebar_open {
+                if event.keystroke.key == "escape" && (app.sidebar_open || app.queue_sidebar_open) {
                     app.sidebar_open = false;
+                    app.queue_sidebar_open = false;
                     cx.notify();
                 }
             }));
@@ -1281,6 +1338,25 @@ impl LoaderApp {
 }
 
 const SIDEBAR_HANDLE_WIDTH_PX: Pixels = px(SIDEBAR_HANDLE_WIDTH);
+
+fn drawer(
+    backdrop: &'static str,
+    slide: f32,
+    toggle: fn(&mut LoaderApp),
+    cx: &mut Context<LoaderApp>,
+) -> Div {
+    div().absolute().inset_0().child(
+        div()
+            .id(backdrop)
+            .absolute()
+            .inset_0()
+            .bg(theme::alpha(gpui_kit::rgb(0x000000), 130.0 / 255.0 * slide))
+            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                toggle(app);
+                cx.notify();
+            })),
+    )
+}
 
 impl Render for LoaderApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

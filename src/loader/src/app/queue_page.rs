@@ -4,14 +4,18 @@ use std::time::Instant;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::{Entity, Subscription};
+use gpui_kit::{Entity, Point, Subscription};
+use injector::form as spec_form;
 use injector::manifest::Manifest;
 use serde_json::Value;
 
 use super::*;
 use crate::api::models::ScriptManifest;
 use crate::api::{Api, ApiError, Me, StoreScript};
-use crate::queue::{self, Entry, Goal, OnChange, Outcome, Phase, Runner, WhenFinished};
+use crate::queue::{
+    self, Entry, FirstDue, Goal, OnChange, Outcome, Phase, Routine, Runner, Slot, WhenFinished,
+};
+use crate::queue_share::{self, Code, Part};
 use crate::script::{Launch, Script};
 use crate::session;
 use crate::ui::fields::{self, NumberField, Range};
@@ -68,6 +72,120 @@ fn check(
         injectors,
         proxy_lost,
     }))
+}
+
+pub(super) struct Inspected {
+    scripts: Vec<StoreScript>,
+    manifests: HashMap<String, Result<ScriptManifest, String>>,
+}
+
+fn inspect(api: &Api, ids: &[String]) -> Result<Box<Inspected>, ApiError> {
+    let me = api.me()?;
+    let mut scripts = api.scripts(false)?;
+    if me.can_browse_community() && ids.iter().any(|id| scripts.iter().all(|s| &s.id != id)) {
+        scripts.extend(api.scripts(true)?);
+    }
+    let mut manifests = HashMap::new();
+    for id in ids {
+        if !manifests.contains_key(id) {
+            manifests.insert(id.clone(), api.manifest(id).map_err(|e| e.to_string()));
+        }
+    }
+    Ok(Box::new(Inspected { scripts, manifests }))
+}
+
+fn unset_fields(
+    spec: &Value,
+    given: &serde_json::Map<String, Value>,
+    fitted: &serde_json::Map<String, Value>,
+) -> Vec<String> {
+    spec_form::fields(spec)
+        .iter()
+        .filter_map(|field| {
+            let id = spec_form::id(field)?;
+            let fits = given
+                .get(id)
+                .is_some_and(|value| match spec_form::kind(field) {
+                    "check" | "choice" | "text" => fitted.get(id) == Some(value),
+                    "number" => fitted.get(id).and_then(Value::as_f64) == value.as_f64(),
+                    _ => true,
+                });
+            (!fits).then(|| {
+                field
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or(id)
+                    .to_owned()
+            })
+        })
+        .collect()
+}
+
+fn fit_entry(entry: &mut Entry, with_settings: bool, inspected: &Inspected) -> Vec<String> {
+    let mut warnings = Vec::new();
+    match inspected.scripts.iter().find(|s| s.id == entry.script_id) {
+        None => warnings.push(format!("{} isn't available to your account.", entry.title)),
+        Some(script) => {
+            entry.title.clone_from(&script.title);
+            if !script.can_access {
+                warnings.push(format!("You can't run {} right now.", script.title));
+            } else if !script.queueable {
+                warnings.push(format!("{} can't run in a queue.", script.title));
+            }
+        }
+    }
+    let title = entry.title.clone();
+    let manifest = match inspected.manifests.get(&entry.script_id) {
+        Some(Ok(fetched)) => Manifest::parse(fetched.manifest.clone()),
+        Some(Err(error)) => Err(error.clone()),
+        None => return warnings,
+    };
+    let manifest = match manifest {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            warnings.push(format!("Couldn't check {title}'s settings: {error}"));
+            return warnings;
+        }
+    };
+    let spec = manifest
+        .settings
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({ "fields": [] }));
+    let given = with_settings.then_some(&entry.settings);
+    let fitted = crate::form::Form::new(spec.clone(), given).remembered();
+    if with_settings {
+        let unset = unset_fields(&spec, &entry.settings, &fitted);
+        if !unset.is_empty() {
+            warnings.push(format!(
+                "{title}: check {} in its settings. The code didn't set them, or they no longer fit.",
+                unset.join(", ")
+            ));
+        }
+    }
+    entry.settings = fitted;
+    entry.spec_hash = spec_hash(&manifest);
+    if let Some(goal) = &entry.goal
+        && manifest.goals.iter().all(|g| g.id != goal.counter)
+    {
+        warnings.push(format!(
+            "{title}'s goal {} no longer exists, so it was dropped.",
+            goal.counter
+        ));
+        entry.goal = None;
+    }
+    warnings
+}
+
+fn append<T>(list: &mut Vec<T>, more: Vec<T>) -> bool {
+    let room = queue::MAX_ENTRIES.saturating_sub(list.len());
+    let cut = more.len() > room;
+    list.extend(more.into_iter().take(room));
+    cut
+}
+
+struct Paste {
+    code: Code,
+    warnings: Vec<String>,
 }
 
 pub fn spec_hash(manifest: &Manifest) -> Option<String> {
@@ -142,13 +260,39 @@ pub(super) struct Prompt {
     proxy_lost: Vec<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Kind {
+    #[default]
+    Queued,
+    Routine,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum View {
+    #[default]
+    Queued,
+    Routines,
+    Task(Slot),
+    NewTask(Kind),
+}
+
+impl View {
+    fn slot(self) -> Option<Slot> {
+        match self {
+            Self::Task(slot) => Some(slot),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Page {
-    selected: Option<usize>,
-    form: Option<(usize, String, crate::form::Form)>,
+    view: View,
+    form: Option<(Slot, String, crate::form::Form)>,
     save_name: String,
-    add: Option<String>,
     checking: Option<u32>,
+    pasting: bool,
+    paste: Option<Paste>,
     fetching: std::collections::HashSet<String>,
     prompt: Option<Prompt>,
     ui: Ui,
@@ -156,7 +300,7 @@ pub(super) struct Page {
 
 impl LoaderApp {
     pub(super) fn sync_queue_form(&mut self) {
-        let Some((index, script_id, form)) = &self.queue_page.form else {
+        let Some((slot, script_id, form)) = &self.queue_page.form else {
             return;
         };
         let hash = self
@@ -166,8 +310,7 @@ impl LoaderApp {
         if let Some(entry) = self
             .queues
             .current
-            .entries
-            .get_mut(*index)
+            .entry_mut(*slot)
             .filter(|e| &e.script_id == script_id)
         {
             entry.settings = form.remembered();
@@ -175,25 +318,41 @@ impl LoaderApp {
         }
     }
 
-    fn select_entry(&mut self, index: Option<usize>) {
+    fn show_queue_view(&mut self, view: View) {
         self.sync_queue_form();
         self.queue_page.form = None;
-        self.queue_page.selected = index;
+        self.queue_page.view = view;
+        self.queue_sidebar_open = false;
+    }
+
+    fn drop_entry(&mut self, from: usize, to: usize) {
+        let entries = &mut self.queues.current.entries;
+        if from == to || from >= entries.len() || to >= entries.len() {
+            return;
+        }
+        self.sync_queue_form();
+        self.queue_page.form = None;
+        let entries = &mut self.queues.current.entries;
+        let entry = entries.remove(from);
+        entries.insert(to, entry);
+        if let View::Task(Slot::Queued(index)) = self.queue_page.view {
+            self.queue_page.view = View::Task(Slot::Queued(moved(index, from, to)));
+        }
     }
 
     fn entry_form(&mut self) {
-        let Some(index) = self.queue_page.selected else {
+        let Some(slot) = self.queue_page.view.slot() else {
             return;
         };
-        let Some(entry) = self.queues.current.entries.get(index) else {
-            self.queue_page.selected = None;
+        let Some(entry) = self.queues.current.entry(slot) else {
+            self.queue_page.view = View::default();
             return;
         };
         if self
             .queue_page
             .form
             .as_ref()
-            .is_some_and(|(i, id, _)| *i == index && id == &entry.script_id)
+            .is_some_and(|(shown, id, _)| *shown == slot && id == &entry.script_id)
         {
             return;
         }
@@ -206,7 +365,7 @@ impl LoaderApp {
                     .unwrap_or_else(|| serde_json::json!({ "fields": [] }));
                 let mut form = crate::form::Form::new(spec, Some(&entry.settings));
                 form.title = entry.title.clone();
-                self.queue_page.form = Some((index, script_id, form));
+                self.queue_page.form = Some((slot, script_id, form));
                 self.sync_queue_form();
             }
             None if !self.queue_page.fetching.contains(&script_id) => {
@@ -256,8 +415,7 @@ impl LoaderApp {
         let ids: Vec<String> = self
             .queues
             .current
-            .entries
-            .iter()
+            .all_entries()
             .map(|e| e.script_id.clone())
             .collect();
         let helper = self.settings.helper.clone();
@@ -309,11 +467,19 @@ impl LoaderApp {
         let mut rows = Vec::new();
         let mut approved = HashMap::new();
         let mut problems = Vec::new();
-        for entry in &queue.entries {
+        let every = queue
+            .entries
+            .iter()
+            .map(|_| None)
+            .chain(queue.routines.iter().map(|r| Some(r.every_minutes)));
+        for (entry, every) in queue.all_entries().zip(every) {
             match check.ready(entry, &self.confirmed) {
                 Ok(ready) => {
                     rows.push((
-                        entry.title.clone(),
+                        every.map_or_else(
+                            || entry.title.clone(),
+                            |minutes| format!("{}, every {minutes} min", entry.title),
+                        ),
                         ready.price,
                         entry.most_cost(ready.price),
                     ));
@@ -326,7 +492,7 @@ impl LoaderApp {
             return self.script_error(format!("Couldn't start the queue: {}", problems.join(" ")));
         }
         let mut proxy_lost: Vec<String> = Vec::new();
-        for entry in &queue.entries {
+        for entry in queue.all_entries() {
             if check.proxy_lost.contains(&entry.script_id) && !proxy_lost.contains(&entry.title) {
                 proxy_lost.push(entry.title.clone());
             }
@@ -421,11 +587,7 @@ impl LoaderApp {
             .clone()
             .unwrap_or_else(|| serde_json::json!({ "fields": [] }));
         let form = crate::form::Form::new(spec, Some(&entry.settings));
-        let layouts = self
-            .layouts
-            .get(&entry.title)
-            .unwrap_or(&super::EMPTY_LAYOUTS);
-        let values = match form.submitted(layouts, &self.known_items) {
+        let values = match form.submitted(&self.layouts, &self.known_items) {
             crate::form::Outcome::Submitted(values) => values,
             _ => Value::Object(Default::default()),
         };
@@ -467,7 +629,7 @@ impl LoaderApp {
         let Some(runner) = self.queue_runners.iter_mut().find(|r| r.pid == pid) else {
             return;
         };
-        if !runner.finishing && runner.advance() {
+        if !runner.finishing && runner.advance(Instant::now(), |n| rand::random_range(0..n)) {
             self.start_queue_entry(pid);
         } else {
             self.finish_queue(pid, "Queue finished.".into());
@@ -688,6 +850,7 @@ fn limits_text(entry: &Entry) -> String {
 const SAVE_NAME_WIDTH: Pixels = px(160.0);
 const NUMBER_WIDTH: Pixels = px(110.0);
 const PROMPT_WIDTH: Pixels = px(480.0);
+const SECTION_GAP: Pixels = px(16.0);
 
 struct SaveName {
     input: Entity<InputState>,
@@ -696,7 +859,8 @@ struct SaveName {
 }
 
 struct Limits {
-    index: usize,
+    slot: Slot,
+    every: NumberField,
     goal: NumberField,
     min: NumberField,
     max: NumberField,
@@ -706,15 +870,72 @@ struct Limits {
 struct Ui {
     save_name: Option<SaveName>,
     limits: Option<Limits>,
-    form: Option<((usize, String), crate::form::FormUi)>,
+    form: Option<((Slot, String), crate::form::FormUi)>,
 }
 
 #[derive(Clone, Copy)]
-enum Move {
-    Up,
-    Down,
+enum EntryAction {
     Duplicate,
     Remove,
+}
+
+fn act_on<T: Clone>(list: &mut Vec<T>, i: usize, action: EntryAction) -> Option<usize> {
+    if i >= list.len() {
+        return None;
+    }
+    match action {
+        EntryAction::Remove => {
+            list.remove(i);
+            None
+        }
+        EntryAction::Duplicate if list.len() < queue::MAX_ENTRIES => {
+            list.insert(i + 1, list[i].clone());
+            Some(i + 1)
+        }
+        EntryAction::Duplicate => Some(i),
+    }
+}
+
+fn moved(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < index && index <= to {
+        index - 1
+    } else if to <= index && index < from {
+        index + 1
+    } else {
+        index
+    }
+}
+
+#[derive(Clone)]
+struct DraggedEntry {
+    index: usize,
+    label: String,
+}
+
+struct EntryGhost {
+    label: String,
+    offset: Point<Pixels>,
+}
+
+impl Render for EntryGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .left(self.offset.x)
+            .top(self.offset.y - px(12.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .bg(theme::BG_HL)
+            .border_1()
+            .border_color(theme::BORDER)
+            .rounded(px(2.0))
+            .font_family(theme::MONO)
+            .text_size(SIDEBAR_FONT_SIZE)
+            .text_color(theme::FG)
+            .child(self.label.clone())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -758,13 +979,13 @@ fn pick_goal(entry: &mut Entry, pick: Option<String>) {
 
 fn edit_entry(
     cx: &mut Context<LoaderApp>,
-    index: usize,
+    slot: Slot,
     change: impl Fn(&mut Entry) + 'static,
 ) -> impl Fn(&mut App) + 'static {
     let app = cx.entity().downgrade();
     move |cx| {
         app.update(cx, |app, cx| {
-            if let Some(entry) = app.queues.current.entries.get_mut(index) {
+            if let Some(entry) = app.queues.current.entry_mut(slot) {
                 change(entry);
             }
             cx.notify();
@@ -774,13 +995,13 @@ fn edit_entry(
 }
 
 impl Limits {
-    fn new(index: usize, window: &mut Window, cx: &mut Context<LoaderApp>) -> Self {
+    fn new(slot: Slot, window: &mut Window, cx: &mut Context<LoaderApp>) -> Self {
         let app = cx.entity().downgrade();
         let number = |change: fn(&mut Entry, f64)| {
             let app = app.clone();
             move |value: f64, _: bool, cx: &mut App| {
                 app.update(cx, |app, cx| {
-                    if let Some(entry) = app.queues.current.entries.get_mut(index) {
+                    if let Some(entry) = app.queues.current.entry_mut(slot) {
                         change(entry, value);
                     }
                     cx.notify();
@@ -789,8 +1010,23 @@ impl Limits {
             }
         };
         let minutes = Range::new(1.0..=f64::from(queue::MAX_MINUTES)).integer();
+        let every = {
+            let app = app.clone();
+            move |value: f64, _: bool, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    if let Slot::Routine(i) = slot
+                        && let Some(routine) = app.queues.current.routines.get_mut(i)
+                    {
+                        routine.every_minutes = value as u32;
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }
+        };
         Self {
-            index,
+            slot,
+            every: NumberField::new(minutes, every, window, cx),
             goal: NumberField::new(
                 Range::new(1.0..=1e9),
                 number(|entry, value| {
@@ -832,6 +1068,26 @@ fn row() -> Div {
         .items_center()
         .gap_x(theme::ITEM_GAP)
         .gap_y(theme::LINE_GAP)
+}
+
+fn slot_key(slot: Slot) -> usize {
+    match slot {
+        Slot::Queued(i) => i * 2,
+        Slot::Routine(i) => i * 2 + 1,
+    }
+}
+
+fn section_view(title: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(theme::LINE_GAP)
+        .child(widgets::strong(title).mb(px(8.0)))
+}
+
+fn section_separator() -> Div {
+    widgets::separator().mt(SECTION_GAP).mb(SECTION_GAP)
 }
 
 fn vertical_separator() -> Div {
@@ -885,7 +1141,7 @@ impl LoaderApp {
     }
 
     fn load_saved_queue(&mut self, name: String) {
-        self.select_entry(None);
+        self.show_queue_view(View::default());
         self.queues.load(&name);
         self.queue_page.save_name = name;
     }
@@ -909,39 +1165,192 @@ impl LoaderApp {
         self.info(format!("Deleted the saved queue {name}."));
     }
 
-    fn add_queue_entry(&mut self, script: &StoreScript) {
+    fn add_queue_entry(&mut self, kind: Kind, script: &StoreScript) {
         self.sync_queue_form();
-        self.queues
-            .current
-            .entries
-            .push(Entry::new(script.id.clone(), script.title.clone()));
-        let last = self.queues.current.entries.len() - 1;
-        self.select_entry(Some(last));
+        let entry = Entry::new(script.id.clone(), script.title.clone());
+        let queue = &mut self.queues.current;
+        let slot = match kind {
+            Kind::Queued => {
+                queue.entries.push(entry);
+                Slot::Queued(queue.entries.len() - 1)
+            }
+            Kind::Routine => {
+                queue.routines.push(Routine::new(entry));
+                Slot::Routine(queue.routines.len() - 1)
+            }
+        };
+        self.show_queue_view(View::Task(slot));
     }
 
-    fn move_entry(&mut self, i: usize, what: Move) {
+    fn copy_queue_code(&mut self, part: Part, settings: bool) {
+        self.sync_queue_form();
+        let code = Code::of(&self.queues.current, part, settings, &self.layouts);
+        match queue_share::encode(&code) {
+            Ok(text) => {
+                self.copy = Some(text);
+                self.info(format!("Copied a queue code with {}.", code.summary()));
+            }
+            Err(error) => self.error(format!("Couldn't make a queue code: {error}")),
+        }
+    }
+
+    fn paste_queue_code(&mut self, text: Option<String>) {
+        let code = match text
+            .ok_or_else(|| "The clipboard holds no text to paste.".to_owned())
+            .and_then(|text| queue_share::decode(&text))
+        {
+            Ok(code) => code,
+            Err(error) => return self.error(error),
+        };
+        let mut ids: Vec<String> = code.entries().map(|e| e.script_id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        self.queue_page.pasting = true;
+        self.api_job(move |api| Event::QueuePasted {
+            result: inspect(&api, &ids),
+            code: Box::new(code),
+        });
+    }
+
+    pub(super) fn queue_pasted(
+        &mut self,
+        mut code: Code,
+        result: Result<Box<Inspected>, ApiError>,
+    ) {
+        self.queue_page.pasting = false;
+        let inspected = match result {
+            Ok(inspected) => inspected,
+            Err(ApiError::SignedOut(why)) => return self.sign_out(Some(why)),
+            Err(error) => return self.error(format!("Couldn't check the queue code: {error}")),
+        };
+        let with_settings = code.settings;
+        let warnings = code
+            .entries_mut()
+            .flat_map(|entry| fit_entry(entry, with_settings, &inspected))
+            .collect();
+        for (id, fetched) in &inspected.manifests {
+            if let Ok(fetched) = fetched
+                && let Ok(manifest) = Manifest::parse(fetched.manifest.clone())
+            {
+                self.manifests
+                    .insert(id.clone(), (fetched.revision, manifest));
+            }
+        }
+        self.queue_page.paste = Some(Paste { code, warnings });
+    }
+
+    fn answer_paste(&mut self, replace: Option<bool>) {
+        let Some(Paste { mut code, .. }) = self.queue_page.paste.take() else {
+            return;
+        };
+        let Some(replace) = replace else {
+            return;
+        };
         self.sync_queue_form();
         self.queue_page.form = None;
-        let entries = &mut self.queues.current.entries;
-        match what {
-            Move::Remove => {
-                entries.remove(i);
-                self.queue_page.selected = None;
-            }
-            Move::Duplicate if entries.len() < queue::MAX_ENTRIES => {
-                entries.insert(i + 1, entries[i].clone());
-                self.queue_page.selected = Some(i + 1);
-            }
-            Move::Up if i > 0 => {
-                entries.swap(i, i - 1);
-                self.queue_page.selected = Some(i - 1);
-            }
-            Move::Down if i + 1 < entries.len() => {
-                entries.swap(i, i + 1);
-                self.queue_page.selected = Some(i + 1);
-            }
-            _ => {}
+        let renamed = crate::layouts::import(&mut self.layouts, &code.layouts);
+        for entry in code.entries_mut() {
+            crate::layouts::follow_renames(&mut entry.settings, &renamed);
         }
+        let summary = code.summary();
+        let queue = &mut self.queues.current;
+        let mut cut = false;
+        if let Some(queued) = code.queued {
+            if replace {
+                queue.entries = queued.entries;
+                queue.repeat = queued.repeat;
+            } else {
+                cut |= append(&mut queue.entries, queued.entries);
+            }
+        }
+        if let Some(routines) = code.routines {
+            if replace {
+                queue.routines = routines.routines;
+                queue.first_due = routines.first_due;
+                queue.routines_at_end = routines.at_end;
+            } else {
+                cut |= append(&mut queue.routines, routines.routines);
+            }
+        }
+        if replace && let Some(finish) = code.finish {
+            queue.when_finished = finish.when_finished;
+            queue.on_change = finish.on_change;
+        }
+        self.queue_page.view = View::default();
+        self.info(format!("Pasted {summary}."));
+        if cut {
+            self.error(format!(
+                "A queue holds at most {} tasks of each kind, so the rest were left out.",
+                queue::MAX_ENTRIES
+            ));
+        }
+    }
+
+    fn render_copy_buttons(&self, part: Part, cx: &mut Context<Self>) -> Div {
+        let (id, plain, with) = match part {
+            Part::Queued => ("queue-copy-queued", "Copy", "Copy with settings"),
+            Part::Routines => ("queue-copy-routines", "Copy", "Copy with settings"),
+            Part::All => ("queue-copy-all", "Copy queue", "Copy with settings"),
+        };
+        row()
+            .child(
+                widgets::button(
+                    id,
+                    plain,
+                    true,
+                    cx.listener(move |app, _: &ClickEvent, _, cx| {
+                        app.copy_queue_code(part, false);
+                        cx.notify();
+                    }),
+                )
+                .tooltip(widgets::tooltip(
+                    "Copies a code with the tasks, their goals, times and intervals, and the options, for someone to paste in their loader.",
+                )),
+            )
+            .child(
+                widgets::button(
+                    gpui_kit::SharedString::from(format!("{id}-settings")),
+                    with,
+                    true,
+                    cx.listener(move |app, _: &ClickEvent, _, cx| {
+                        app.copy_queue_code(part, true);
+                        cx.notify();
+                    }),
+                )
+                .tooltip(widgets::tooltip(
+                    "Also copies each task's settings, text fields included, and the layouts they pick.",
+                )),
+            )
+            .child(
+                widgets::button(
+                    gpui_kit::SharedString::from(format!("{id}-paste")),
+                    if self.queue_page.pasting {
+                        "Checking the code…"
+                    } else {
+                        "Paste code"
+                    },
+                    !self.queue_page.pasting,
+                    cx.listener(|app, _: &ClickEvent, _, cx| {
+                        let text = cx.read_from_clipboard().and_then(|item| item.text());
+                        app.paste_queue_code(text);
+                        cx.notify();
+                    }),
+                )
+                .tooltip(widgets::tooltip(
+                    "Loads a queue code someone copied: their queued tasks, routine tasks or both. You choose to add them to your queue or replace yours.",
+                )),
+            )
+    }
+
+    fn act_on_entry(&mut self, slot: Slot, action: EntryAction) {
+        self.sync_queue_form();
+        self.queue_page.form = None;
+        let queue = &mut self.queues.current;
+        let view = match slot {
+            Slot::Queued(i) => act_on(&mut queue.entries, i, action).map(Slot::Queued),
+            Slot::Routine(i) => act_on(&mut queue.routines, i, action).map(Slot::Routine),
+        };
+        self.queue_page.view = view.map_or(View::default(), View::Task);
     }
 
     fn answer_queue_prompt(&mut self, start: bool) {
@@ -985,24 +1394,23 @@ impl LoaderApp {
         }
         if let Some(running) = self.render_running_queue(pid, cx) {
             return page
-                .child(running)
-                .child(widgets::separator())
-                .child(
-                    div()
-                        .id("queue-running")
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.render_running_entries(pid))
-                        .overflow_y_scrollbar(),
-                )
+                .child(running.mt(px(8.0)))
+                .child(section_separator())
+                .children(self.render_running_entry(pid))
                 .into_any_element();
         }
-        let saved = self.render_saved_queues(window, cx);
+        let saved = self.render_saved_queues(pid, window, cx);
         let options = self.render_queue_options(cx);
-        let add = self.render_add_entry(pid, cx);
         self.entry_form();
-        let entries = self.render_entries(cx);
-        let editor = self.render_entry_editor(window, cx);
+        let body = match self.queue_page.view {
+            View::Queued => self.render_queued_view(cx),
+            View::Routines => self.render_routines_view(cx),
+            View::NewTask(kind) => self.render_new_task(kind, cx),
+            View::Task(_) => match self.render_entry_editor(window, cx) {
+                Some(editor) => editor,
+                None => self.render_queued_view(cx),
+            },
+        };
         let prompt = self
             .queue_page
             .prompt
@@ -1010,49 +1418,351 @@ impl LoaderApp {
             .is_some_and(|prompt| prompt.pid == pid)
             .then(|| self.render_queue_prompt(window, cx))
             .flatten();
+        let paste = self.render_paste_prompt(window, cx);
         page.child(saved.mt(px(8.0)))
             .child(options.mt(px(8.0)))
-            .child(add.mt(px(8.0)))
-            .child(widgets::separator())
+            .child(section_separator())
             .child(
                 div()
                     .id("queue")
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme::LINE_GAP)
-                            .child(entries)
-                            .child(widgets::separator())
-                            .children(editor),
-                    )
+                    .child(body)
                     .overflow_y_scrollbar(),
             )
             .children(prompt)
+            .children(paste)
             .into_any_element()
     }
 
-    fn render_running_entries(&self, pid: u32) -> Div {
-        let Some(runner) = self.queue_on(pid) else {
-            return div();
+    pub(super) fn render_queue_sidebar(&mut self, pid: u32, cx: &mut Context<Self>) -> Div {
+        let running = self.queue_on(pid).is_some();
+        let (routines, queued) = match self.queue_on(pid) {
+            Some(runner) => (
+                Self::running_rows(runner, Kind::Routine),
+                Self::running_rows(runner, Kind::Queued),
+            ),
+            None => (
+                self.task_rows(Kind::Routine, cx),
+                self.task_rows(Kind::Queued, cx),
+            ),
         };
-        div().flex().flex_col().gap(theme::LINE_GAP).children(
-            runner.queue.entries.iter().enumerate().map(|(i, entry)| {
-                let current = i == runner.index;
-                row()
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::BG_DARK)
+            .child(
+                sidebar_frame()
+                    .flex_1()
+                    .min_h_0()
+                    .child(sidebar_heading("QUEUE"))
+                    .child(self.section_row(
+                        "queue-routines",
+                        format!("{ICON_CLOCK} routine tasks/"),
+                        View::Routines,
+                        running,
+                        cx,
+                    ))
+                    .children(routines)
                     .child(
-                        div()
-                            .when(current, |this| {
-                                this.text_color(theme::GREEN).font_weight(FontWeight::BOLD)
-                            })
-                            .when(i < runner.index, |this| this.text_color(theme::COMMENT))
-                            .child(format!("{}. {}", i + 1, entry.title)),
+                        self.section_row(
+                            "queue-queued",
+                            format!("{ICON_QUEUE} queued tasks/"),
+                            View::Queued,
+                            running,
+                            cx,
+                        )
+                        .mt(px(8.0)),
                     )
-                    .child(widgets::weak(limits_text(entry)))
-            }),
+                    .children(queued)
+                    .overflow_y_scrollbar()
+                    .id("queue-sidebar"),
+            )
+    }
+
+    fn section_row(
+        &self,
+        id: &'static str,
+        label: String,
+        view: View,
+        running: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let row = sidebar_root(id, label)
+            .flex()
+            .items_center()
+            .h(theme::INTERACT_HEIGHT);
+        if running {
+            return row;
+        }
+        row.cursor_pointer()
+            .when(self.queue_page.view == view, |this| this.bg(theme::BG_HL))
+            .hover(|style| style.bg(theme::BG_HL))
+            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                app.show_queue_view(view);
+                cx.notify();
+            }))
+    }
+
+    fn running_rows(runner: &Runner, kind: Kind) -> Vec<Stateful<Div>> {
+        let current = runner.slot();
+        let titles: Vec<&str> = match kind {
+            Kind::Queued => runner
+                .queue
+                .entries
+                .iter()
+                .map(|e| e.title.as_str())
+                .collect(),
+            Kind::Routine => runner
+                .queue
+                .routines
+                .iter()
+                .map(|r| r.entry.title.as_str())
+                .collect(),
+        };
+        let last = titles.len().saturating_sub(1);
+        titles
+            .into_iter()
+            .enumerate()
+            .map(|(i, title)| {
+                let (slot, done, id) = match kind {
+                    Kind::Queued => (
+                        Slot::Queued(i),
+                        i < runner.index || runner.routine.is_some() && i == runner.index,
+                        "queue-running-entry",
+                    ),
+                    Kind::Routine => (Slot::Routine(i), false, "queue-running-routine"),
+                };
+                sidebar_row(
+                    (id, i),
+                    false,
+                    done,
+                    (if i == last { "└╴" } else { "├╴" }).into(),
+                    (title.to_owned(), (slot == current).then_some(theme::GREEN)),
+                )
+                .cursor_default()
+            })
+            .collect()
+    }
+
+    fn task_rows(&self, kind: Kind, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let queue = &self.queues.current;
+        let titles: Vec<String> = match kind {
+            Kind::Queued => queue.entries.iter().map(|e| e.title.clone()).collect(),
+            Kind::Routine => queue
+                .routines
+                .iter()
+                .map(|r| r.entry.title.clone())
+                .collect(),
+        };
+        let ids = match kind {
+            Kind::Queued => ["queue-entry", "queue-new-task"],
+            Kind::Routine => ["queue-routine", "queue-new-routine"],
+        };
+        let slot = move |i| match kind {
+            Kind::Queued => Slot::Queued(i),
+            Kind::Routine => Slot::Routine(i),
+        };
+        let last = titles.len().saturating_sub(1);
+        let full = titles.len() >= queue::MAX_ENTRIES;
+        let view = self.queue_page.view;
+        let draggable = kind == Kind::Queued;
+        let rows = titles.into_iter().enumerate().map(|(i, title)| {
+            let row = sidebar_row(
+                (ids[0], i),
+                view == View::Task(slot(i)),
+                false,
+                "├╴".into(),
+                (title.clone(), None),
+            )
+            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                app.show_queue_view(View::Task(slot(i)));
+                cx.notify();
+            }));
+            if !draggable {
+                return row;
+            }
+            row.on_drag(
+                DraggedEntry {
+                    index: i,
+                    label: title,
+                },
+                |dragged, offset, _, cx| {
+                    let label = dragged.label.clone();
+                    cx.new(|_| EntryGhost { label, offset })
+                },
+            )
+            .drag_over::<DraggedEntry>(|style, _, _, _| style.bg(theme::SEL))
+            .on_drop(cx.listener(move |app, dragged: &DraggedEntry, _, cx| {
+                app.drop_entry(dragged.index, i);
+                cx.notify();
+            }))
+        });
+        let new_task = sidebar_row(
+            ids[1],
+            view == View::NewTask(kind),
+            full,
+            "└╴".into(),
+            ("+ new task".into(), None),
         )
+        .when(draggable, |this| {
+            this.drag_over::<DraggedEntry>(|style, _, _, _| style.bg(theme::SEL))
+                .on_drop(cx.listener(move |app, dragged: &DraggedEntry, _, cx| {
+                    app.drop_entry(dragged.index, last);
+                    cx.notify();
+                }))
+        });
+        let new_task = if full {
+            new_task
+                .cursor_default()
+                .tooltip(widgets::tooltip("This list is full."))
+        } else {
+            new_task.on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                app.show_queue_view(View::NewTask(kind));
+                cx.notify();
+            }))
+        };
+        rows.chain(std::iter::once(new_task)).collect()
+    }
+
+    fn render_running_entry(&self, pid: u32) -> Option<Div> {
+        let runner = self.queue_on(pid)?;
+        let entry = runner.entry()?;
+        let every = runner
+            .routine
+            .and_then(|i| runner.queue.routines.get(i))
+            .map(|r| format!("Routine task, every {} min", r.every_minutes));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme::LINE_GAP)
+                .child(widgets::strong(entry.title.clone()))
+                .children(every.map(widgets::weak))
+                .child(widgets::weak(limits_text(entry))),
+        )
+    }
+
+    fn render_queued_view(&self, cx: &mut Context<Self>) -> Div {
+        let app = cx.entity().downgrade();
+        let repeat = fields::checkbox(
+            "queue-repeat",
+            "Repeat",
+            self.queues.current.repeat,
+            true,
+            move |on, cx| {
+                app.update(cx, |app, cx| {
+                    app.queues.current.repeat = on;
+                    cx.notify();
+                })
+                .ok();
+            },
+        )
+        .tooltip("Starts over from the first queued task after the last one.");
+        let hint = if self.queues.current.entries.is_empty() {
+            "Add tasks with + new task. Each task keeps its own settings."
+        } else {
+            "Pick a task to change its settings, or drag it to change the order."
+        };
+        section_view("Queued tasks")
+            .child(widgets::weak(
+                "Queued tasks run in order, one after another.",
+            ))
+            .child(row().child(repeat).mt(px(8.0)))
+            .child(widgets::weak(hint).mt(px(8.0)))
+            .child(self.render_copy_buttons(Part::Queued, cx).mt(SECTION_GAP))
+    }
+
+    fn render_routines_view(&self, cx: &mut Context<Self>) -> Div {
+        let queue = &self.queues.current;
+        let app = cx.entity().downgrade();
+        let first = |label: &'static str, due: FirstDue| {
+            let app = app.clone();
+            widgets::Choice::new(label, queue.first_due == due, move |_, cx| {
+                app.update(cx, |app, cx| {
+                    app.queues.current.first_due = due;
+                    cx.notify();
+                })
+                .ok();
+            })
+        };
+        let first_due = widgets::combo(
+            "queue_first_due",
+            match queue.first_due {
+                FirstDue::AfterInterval => "after one interval",
+                FirstDue::AtStart => "after the first queued task",
+            },
+            vec![
+                first("after one interval", FirstDue::AfterInterval),
+                first("after the first queued task", FirstDue::AtStart),
+            ],
+        );
+        let at_end = {
+            let app = app.clone();
+            fields::checkbox(
+                "queue-routines-at-end",
+                "Run due routines before the queue ends",
+                queue.routines_at_end,
+                true,
+                move |on, cx| {
+                    app.update(cx, |app, cx| {
+                        app.queues.current.routines_at_end = on;
+                        cx.notify();
+                    })
+                    .ok();
+                },
+            )
+            .tooltip("When the last queued task ends, each routine that is due runs once before the queue finishes.")
+        };
+        section_view("Routine tasks")
+            .child(widgets::weak(
+                "Routine tasks run between queued tasks. Whenever a task ends, each routine whose interval has passed since it last ended runs, in random order, before the next queued task.",
+            ))
+            .child(row().child("First run:").child(first_due).mt(px(8.0)))
+            .child(row().child(at_end))
+            .child(self.render_copy_buttons(Part::Routines, cx).mt(SECTION_GAP))
+    }
+
+    fn render_new_task(&self, kind: Kind, cx: &mut Context<Self>) -> Div {
+        let scripts = self.queueable_scripts();
+        let none = scripts.is_empty() && self.store.loaded;
+        let loading = scripts.is_empty() && self.store.loading;
+        let (title, hint) = match kind {
+            Kind::Queued => ("New queued task", "Pick a script to add to the queue."),
+            Kind::Routine => (
+                "New routine task",
+                "Pick a script to run routinely between queued tasks.",
+            ),
+        };
+        section_view(title)
+            .child(widgets::weak(hint))
+            .children(scripts.into_iter().enumerate().map(|(i, script)| {
+                selectable(
+                    ("queue-new-script", i),
+                    script.title.clone(),
+                    false,
+                    cx.listener(move |app, _: &ClickEvent, _, cx| {
+                        app.add_queue_entry(kind, &script);
+                        cx.notify();
+                    }),
+                )
+            }))
+            .when(none, |this| {
+                this.child(widgets::weak(
+                    "None of your scripts can run in a queue yet.",
+                ))
+            })
+            .when(loading, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme::ITEM_GAP)
+                        .child(Spinner::new())
+                        .child("Loading your scripts…"),
+                )
+            })
     }
 
     fn render_running_queue(&self, pid: u32, cx: &mut Context<Self>) -> Option<Div> {
@@ -1128,7 +1838,12 @@ impl LoaderApp {
         save.input.clone()
     }
 
-    fn render_saved_queues(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn render_saved_queues(
+        &mut self,
+        pid: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let input = self.save_name_input(window, cx);
         let app = cx.entity().downgrade();
         let choices = self
@@ -1153,6 +1868,8 @@ impl LoaderApp {
             .iter()
             .any(|q| q.name == self.queues.current.name);
         row()
+            .child(self.render_queue_start(pid, cx))
+            .child(vertical_separator())
             .child(widgets::combo(
                 "saved_queues",
                 "Load a saved queue",
@@ -1194,23 +1911,6 @@ impl LoaderApp {
                 .ok();
             })
         };
-        let repeat = {
-            let app = app.clone();
-            fields::checkbox(
-                "queue-repeat",
-                "Repeat",
-                queue.repeat,
-                true,
-                move |on, cx| {
-                    app.update(cx, |app, cx| {
-                        app.queues.current.repeat = on;
-                        cx.notify();
-                    })
-                    .ok();
-                },
-            )
-            .tooltip("Starts over from the first entry after the last one.")
-        };
         let when_finished = widgets::combo(
             "queue_when_finished",
             match queue.when_finished {
@@ -1245,8 +1945,7 @@ impl LoaderApp {
                 }),
             ],
         );
-        row()
-            .child(repeat)
+        let options = row()
             .child("When finished:")
             .child(when_finished)
             .child(
@@ -1257,47 +1956,17 @@ impl LoaderApp {
                         "Its price, its settings or a new community revision since the queue started.",
                     )),
             )
-            .child(on_change)
+            .child(on_change);
+        let share = self.render_copy_buttons(Part::All, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme::LINE_GAP)
+            .child(options)
+            .child(share)
     }
 
-    fn render_add_entry(&mut self, pid: u32, cx: &mut Context<Self>) -> Div {
-        let scripts = self.queueable_scripts();
-        let chosen = self
-            .queue_page
-            .add
-            .as_ref()
-            .and_then(|id| scripts.iter().find(|s| &s.id == id))
-            .cloned();
-        let app = cx.entity().downgrade();
-        let choices = scripts
-            .iter()
-            .map(|script| {
-                let (app, id) = (app.clone(), script.id.clone());
-                widgets::Choice::new(script.title.clone(), false, move |_, cx| {
-                    let id = id.clone();
-                    app.update(cx, |app, cx| {
-                        app.queue_page.add = Some(id);
-                        cx.notify();
-                    })
-                    .ok();
-                })
-            })
-            .collect();
-        let can_add = chosen.is_some() && self.queues.current.entries.len() < queue::MAX_ENTRIES;
-        let picked = chosen
-            .as_ref()
-            .map_or("Pick a queueable script".to_owned(), |s| s.title.clone());
-        let add = widgets::button(
-            "queue-add-entry",
-            "Add",
-            can_add,
-            cx.listener(move |app, _: &ClickEvent, _, cx| {
-                if let Some(script) = &chosen {
-                    app.add_queue_entry(script);
-                }
-                cx.notify();
-            }),
-        );
+    fn render_queue_start(&self, pid: u32, cx: &mut Context<Self>) -> Stateful<Div> {
         let target = self.free_client(pid).cloned();
         let problem = self
             .queues
@@ -1309,7 +1978,7 @@ impl LoaderApp {
                     .checking
                     .map(|_| "Checking the queue…".into())
             });
-        let start = widgets::button(
+        widgets::button(
             "queue-start",
             "Start queue",
             problem.is_none(),
@@ -1318,83 +1987,22 @@ impl LoaderApp {
                 cx.notify();
             }),
         )
-        .when_some(problem, |this, why| this.tooltip(widgets::tooltip(why)));
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme::LINE_GAP)
-            .child(
-                row()
-                    .child(widgets::combo("queue_add", picked, choices))
-                    .child(add)
-                    .child(vertical_separator())
-                    .child(start),
-            )
-            .when(scripts.is_empty() && self.store.loaded, |this| {
-                this.child(widgets::weak(
-                    "None of your scripts can run in a queue yet.",
-                ))
-            })
-    }
-
-    fn render_entries(&self, cx: &mut Context<Self>) -> Div {
-        let entries = &self.queues.current.entries;
-        let rows = entries.iter().enumerate().map(|(i, entry)| {
-            let picked = self.queue_page.selected == Some(i);
-            let action = |what: Move, label: &'static str| {
-                fields::small_button(
-                    (label, i),
-                    label,
-                    true,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.move_entry(i, what);
-                        cx.notify();
-                    }),
-                )
-            };
-            row()
-                .child(selectable(
-                    ("queue-entry", i),
-                    format!("{}. {}", i + 1, entry.title),
-                    picked,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.select_entry(Some(i));
-                        cx.notify();
-                    }),
-                ))
-                .child(widgets::weak(limits_text(entry)))
-                .when(picked, |this| {
-                    this.child(action(Move::Up, "Up"))
-                        .child(action(Move::Down, "Down"))
-                        .child(action(Move::Duplicate, "Duplicate"))
-                        .child(action(Move::Remove, "Remove"))
-                })
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme::LINE_GAP)
-            .children(rows)
-            .when(entries.is_empty(), |this| {
-                this.child(widgets::weak(
-                    "Add scripts to build a queue. Each entry keeps its own settings.",
-                ))
-            })
+        .when_some(problem, |this, why| this.tooltip(widgets::tooltip(why)))
     }
 
     fn render_minutes(
         &mut self,
-        index: usize,
+        slot: Slot,
         bound: Bound,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let Some(entry) = self.queues.current.entries.get_mut(index) else {
+        let Some(entry) = self.queues.current.entry_mut(slot) else {
             return div();
         };
         let value = *bound.of(entry);
         let label = bound.label();
-        let toggle = edit_entry(cx, index, move |entry| {
+        let toggle = edit_entry(cx, slot, move |entry| {
             let value = bound.of(entry);
             *value = if value.is_some() { None } else { Some(60) };
         });
@@ -1413,7 +2021,7 @@ impl LoaderApp {
             .items_center()
             .gap(theme::ITEM_GAP)
             .child(fields::checkbox(
-                (label, index),
+                (label, slot_key(slot)),
                 label,
                 value.is_some(),
                 true,
@@ -1423,8 +2031,8 @@ impl LoaderApp {
     }
 
     fn render_entry_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
-        let index = self.queue_page.selected?;
-        let entry = self.queues.current.entries.get(index)?;
+        let slot = self.queue_page.view.slot()?;
+        let entry = self.queues.current.entry(slot)?;
         let goals = self
             .manifests
             .get(&entry.script_id)
@@ -1435,12 +2043,20 @@ impl LoaderApp {
             .ui
             .limits
             .as_ref()
-            .is_none_or(|limits| limits.index != index)
+            .is_none_or(|limits| limits.slot != slot)
         {
-            self.queue_page.ui.limits = Some(Limits::new(index, window, cx));
+            self.queue_page.ui.limits = Some(Limits::new(slot, window, cx));
         }
-        let entry = &self.queues.current.entries[index];
+        let queue = &self.queues.current;
+        let entry = queue.entry(slot)?;
         let title = entry.title.clone();
+        let (room, every) = match slot {
+            Slot::Queued(_) => (queue.entries.len() < queue::MAX_ENTRIES, None),
+            Slot::Routine(i) => (
+                queue.routines.len() < queue::MAX_ENTRIES,
+                queue.routines.get(i).map(|r| r.every_minutes),
+            ),
+        };
         let current = entry
             .goal
             .as_ref()
@@ -1448,7 +2064,7 @@ impl LoaderApp {
             .map_or("none".to_owned(), |g| g.label.clone());
         let target = entry.goal.as_ref().map(|g| g.target);
         let mut pick = |label: String, selected: bool, counter: Option<String>| {
-            let change = edit_entry(cx, index, move |entry| pick_goal(entry, counter.clone()));
+            let change = edit_entry(cx, slot, move |entry| pick_goal(entry, counter.clone()));
             widgets::Choice::new(label, selected, move |_, cx| change(cx))
         };
         let choices = std::iter::once(pick("none".into(), target.is_none(), None))
@@ -1465,38 +2081,76 @@ impl LoaderApp {
         });
         let goal = row()
             .child("Goal:")
-            .child(widgets::combo(("queue_goal", index), current, choices))
+            .child(widgets::combo(
+                ("queue_goal", slot_key(slot)),
+                current,
+                choices,
+            ))
             .children(goal_input)
             .when(goals.is_empty(), |this| {
                 this.child(widgets::weak("(this script names no goals)"))
             });
-        let at_least = self.render_minutes(index, Bound::AtLeast, window, cx);
-        let at_most = self.render_minutes(index, Bound::AtMost, window, cx);
-        let settings = self.render_entry_form(index, &title, window, cx);
+        let every = every.and_then(|every| {
+            let field = &self.queue_page.ui.limits.as_ref()?.every;
+            field.sync(f64::from(every), window, cx);
+            Some(
+                row()
+                    .child(
+                        div()
+                            .id("queue-every-label")
+                            .child("Every")
+                            .tooltip(widgets::tooltip(
+                                "Runs again once this long has passed since it last ended, the next time a task ends.",
+                            )),
+                    )
+                    .child(field.input(true).w(NUMBER_WIDTH).suffix(minutes_suffix())),
+            )
+        });
+        let at_least = self.render_minutes(slot, Bound::AtLeast, window, cx);
+        let at_most = self.render_minutes(slot, Bound::AtMost, window, cx);
+        let settings = self.render_entry_form(slot, window, cx);
+        let action = |what: EntryAction, label: &'static str, enabled: bool| {
+            fields::small_button(
+                (label, slot_key(slot)),
+                label,
+                enabled,
+                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    app.act_on_entry(slot, what);
+                    cx.notify();
+                }),
+            )
+        };
         Some(
             div()
                 .flex()
                 .flex_col()
                 .items_start()
                 .gap(theme::LINE_GAP)
-                .child(widgets::strong(title))
+                .child(
+                    row()
+                        .child(widgets::strong(title))
+                        .child(action(EntryAction::Duplicate, "Duplicate", room))
+                        .child(action(EntryAction::Remove, "Remove", true))
+                        .mb(px(8.0)),
+                )
+                .children(every)
                 .child(goal)
                 .child(at_least)
                 .child(at_most)
-                .child(div().mt(px(8.0)).child(settings)),
+                .child(div().mt(SECTION_GAP).child(settings)),
         )
     }
 
     fn render_entry_form(
         &mut self,
-        index: usize,
-        title: &str,
+        slot: Slot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let app = cx.entity().downgrade();
         let Page { form, ui, .. } = &mut self.queue_page;
-        let Some((_, script_id, form)) = form.as_mut().filter(|(i, _, _)| *i == index) else {
+        let Some((_, script_id, form)) = form.as_mut().filter(|(shown, _, _)| *shown == slot)
+        else {
             return div()
                 .flex()
                 .items_center()
@@ -1505,13 +2159,13 @@ impl LoaderApp {
                 .child("Loading the script's settings…")
                 .into_any_element();
         };
-        let key = (index, script_id.clone());
+        let key = (slot, script_id.clone());
         if ui.form.as_ref().is_none_or(|(shown, _)| shown != &key) {
             let wanted = key.clone();
             let form_ui = crate::form::FormUi::new(move |cx, change| {
                 app.update(cx, |app, cx| {
-                    if let Some((i, id, form)) = app.queue_page.form.as_mut()
-                        && (*i, id.as_str()) == (wanted.0, wanted.1.as_str())
+                    if let Some((shown, id, form)) = app.queue_page.form.as_mut()
+                        && (*shown, id.as_str()) == (wanted.0, wanted.1.as_str())
                     {
                         change(form);
                     }
@@ -1524,8 +2178,7 @@ impl LoaderApp {
         let Some((_, form_ui)) = ui.form.as_mut() else {
             return div().into_any_element();
         };
-        let layouts = self.layouts.get(title).unwrap_or(&EMPTY_LAYOUTS);
-        form.render(form_ui, layouts, window, cx)
+        form.render(form_ui, &self.layouts, window, cx)
     }
 
     fn render_queue_prompt(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1606,46 +2259,108 @@ impl LoaderApp {
             })
             .when(unlimited, |this| {
                 this.child(widgets::weak(
-                    "Entries without a maximum time are billed for as long as they run.",
+                    "Tasks without a maximum time are billed for as long as they run.",
+                ))
+            })
+            .when(!prompt.queue.routines.is_empty(), |this| {
+                this.child(widgets::weak(
+                    "A routine's At most is for one run, and it runs each time it is due.",
                 ))
             })
             .child(widgets::weak("If a script's price or settings change, or a community script gets a new revision, the queue follows the option you picked."))
             .child(div().w_full().child(widgets::separator()))
             .child(buttons);
-        let width = PROMPT_WIDTH
-            .min(window.viewport_size().width - px(32.0))
-            .max(px(0.0));
-        Some(
+        Some(overlay("queue-prompt", "Start the queue?", body, window))
+    }
+
+    fn render_paste_prompt(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let paste = self.queue_page.paste.as_ref()?;
+        let code = &paste.code;
+        let mut parts = Vec::new();
+        if code.queued.is_some() {
+            parts.push("queued tasks");
+        }
+        if code.routines.is_some() {
+            parts.push("routine tasks");
+        }
+        let answer = |id: &'static str, label: &'static str, replace: Option<bool>| {
+            widgets::button(
+                id,
+                label,
+                true,
+                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    app.answer_paste(replace);
+                    cx.notify();
+                }),
+            )
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(theme::LINE_GAP)
+            .p(px(8.0))
+            .child(format!("The code holds {}.", code.summary()))
+            .children(paste.warnings.iter().map(|w| widgets::warning(w.clone())))
+            .child(widgets::weak(format!(
+                "Add puts its tasks after yours and keeps your options. Replace swaps your {} and their options for the code's.",
+                parts.join(" and ")
+            )))
+            .when(!code.layouts.equipment.is_empty() || !code.layouts.inventory.is_empty() || !code.layouts.prayer.is_empty(), |this| {
+                this.child(widgets::weak(
+                    "Its layouts are added to yours; one whose name you already use for something else is added as <name> (shared).",
+                ))
+            })
+            .child(div().w_full().child(widgets::separator()))
+            .child(
+                div()
+                    .flex()
+                    .gap(theme::ITEM_GAP)
+                    .child(answer("queue-paste-add", "Add to the queue", Some(false)))
+                    .child(answer("queue-paste-replace", "Replace", Some(true)))
+                    .child(answer("queue-paste-cancel", "Cancel", None)),
+            );
+        Some(overlay(
+            "queue-paste-prompt",
+            "Paste the queue code?",
+            body,
+            window,
+        ))
+    }
+}
+
+fn overlay(id: &'static str, title: &'static str, body: Div, window: &Window) -> AnyElement {
+    let width = PROMPT_WIDTH
+        .min(window.viewport_size().width - px(32.0))
+        .max(px(0.0));
+    div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme::alpha(gpui_kit::rgb(0x000000), 130.0 / 255.0))
+        .occlude()
+        .child(
             div()
-                .id("queue-prompt")
-                .absolute()
-                .inset_0()
                 .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme::alpha(gpui_kit::rgb(0x000000), 130.0 / 255.0))
-                .occlude()
+                .flex_col()
+                .max_w(width)
+                .bg(theme::BG_FLOAT)
+                .border_1()
+                .border_color(theme::BORDER)
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .max_w(width)
-                        .bg(theme::BG_FLOAT)
-                        .border_1()
-                        .border_color(theme::BORDER)
-                        .child(
-                            div()
-                                .px(px(8.0))
-                                .py(theme::LINE_GAP)
-                                .text_size(theme::HEADING)
-                                .child("Start the queue?"),
-                        )
-                        .child(divider())
-                        .child(body),
+                        .px(px(8.0))
+                        .py(theme::LINE_GAP)
+                        .text_size(theme::HEADING)
+                        .child(title),
                 )
-                .into_any_element(),
+                .child(divider())
+                .child(body),
         )
-    }
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -1658,7 +2373,12 @@ fn queueable(title: &str, price: i64) -> StoreScript {
 
 #[cfg(test)]
 fn fake_manifest() -> Manifest {
-    Manifest::parse(serde_json::json!({
+    Manifest::parse(fake_manifest_value()).expect("a manifest")
+}
+
+#[cfg(test)]
+fn fake_manifest_value() -> Value {
+    serde_json::json!({
         "queueable": true,
         "goals": [
             { "id": "kills", "label": "Kills" },
@@ -1674,8 +2394,7 @@ fn fake_manifest() -> Manifest {
                 { "kind": "text", "id": "note", "label": "Note", "default": "bank at the castle" }
             ]
         }
-    }))
-    .expect("a manifest")
+    })
 }
 
 #[cfg(test)]
@@ -1703,6 +2422,15 @@ fn fake_queue() -> queue::Queue {
             },
             entry("tempoross", "Tempoross"),
         ],
+        routines: vec![Routine {
+            entry: Entry {
+                max_minutes: Some(10),
+                ..entry("birdhouses", "Birdhouses")
+            },
+            every_minutes: 50,
+        }],
+        first_due: FirstDue::AfterInterval,
+        routines_at_end: false,
         repeat: true,
         when_finished: WhenFinished::StayLoggedIn,
         on_change: OnChange::Skip,
@@ -1717,10 +2445,11 @@ fn queue_page(app: &mut LoaderApp) {
         queueable("Bosses", 400_000),
         queueable("Miner", 180_000),
         queueable("Tempoross", 0),
+        queueable("Birdhouses", 60_000),
         super::store_page::fake_script("Not queueable", 0),
     ];
     app.targets = vec![super::store_page::fake_target(4242)];
-    for id in ["bosses", "miner", "tempoross"] {
+    for id in ["bosses", "miner", "tempoross", "birdhouses"] {
         app.manifests.insert(id.into(), (4, fake_manifest()));
     }
 }
@@ -1736,8 +2465,32 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             queue_page(app);
             app.queues.current = fake_queue();
             app.queues.saved = vec![fake_queue()];
-            app.queue_page.add = Some("miner".into());
-            app.queue_page.selected = Some(0);
+            app.queue_page.view = View::Task(Slot::Queued(0));
+        }),
+        ("queue-queued", |app| {
+            queue_page(app);
+            app.queues.current = fake_queue();
+        }),
+        ("queue-routines", |app| {
+            queue_page(app);
+            app.queues.current = fake_queue();
+            app.queue_page.view = View::Routines;
+        }),
+        ("queue-routine", |app| {
+            queue_page(app);
+            app.queues.current = fake_queue();
+            app.queue_page.view = View::Task(Slot::Routine(0));
+        }),
+        ("queue-new-task", |app| {
+            queue_page(app);
+            app.queues.current = fake_queue();
+            app.queue_page.view = View::NewTask(Kind::Routine);
+        }),
+        ("queue-drawer", |app| {
+            queue_page(app);
+            app.queues.current = fake_queue();
+            app.queue_page.view = View::Task(Slot::Queued(1));
+            app.queue_sidebar_open = true;
         }),
         ("queue-running", |app| {
             queue_page(app);
@@ -1747,6 +2500,26 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             runner.pass = 2;
             runner.started = Instant::now() - std::time::Duration::from_secs(47 * 60);
             app.queue_runners.push(runner);
+        }),
+        ("queue-running-routine", |app| {
+            queue_page(app);
+            app.queues.current = fake_queue();
+            let mut runner = Runner::new(fake_queue(), 4242, HashMap::new());
+            runner.index = 1;
+            runner.routine = Some(0);
+            app.queue_runners.push(runner);
+        }),
+        ("queue-paste", |app| {
+            queue_page(app);
+            app.queues.current = fake_queue();
+            let code = Code::of(&fake_queue(), Part::All, true, &Default::default());
+            app.queue_page.paste = Some(Paste {
+                code,
+                warnings: vec![
+                    "Bosses: check Note in its settings. The code didn't set them, or they no longer fit.".into(),
+                    "You can't run Miner right now.".into(),
+                ],
+            });
         }),
         ("queue-prompt", |app| {
             queue_page(app);
@@ -1763,6 +2536,11 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
                     ),
                     ("Miner".into(), 180_000, queue.entries[1].most_cost(180_000)),
                     ("Tempoross".into(), 0, None),
+                    (
+                        "Birdhouses, every 50 min".into(),
+                        60_000,
+                        queue.routines[0].entry.most_cost(60_000),
+                    ),
                 ],
                 approved: HashMap::new(),
                 queue,
@@ -1856,6 +2634,65 @@ mod tests {
         );
         confirmed.confirm("s1", 4);
         assert!(check.ready(&entry(&manifest), &confirmed).is_ok());
+    }
+
+    #[test]
+    fn a_dragged_entry_keeps_the_selection_on_the_same_entry() {
+        assert_eq!(moved(0, 0, 2), 2);
+        assert_eq!(moved(1, 0, 2), 0);
+        assert_eq!(moved(2, 0, 2), 1);
+        assert_eq!(moved(3, 0, 2), 3);
+        assert_eq!(moved(0, 2, 0), 1);
+        assert_eq!(moved(2, 2, 0), 0);
+    }
+
+    fn inspected() -> Inspected {
+        Inspected {
+            scripts: vec![script(true, false)],
+            manifests: HashMap::from([(
+                "s1".to_owned(),
+                Ok(ScriptManifest {
+                    revision: 4,
+                    manifest: fake_manifest_value(),
+                }),
+            )]),
+        }
+    }
+
+    #[test]
+    fn pasted_settings_fit_the_current_script_and_say_what_to_check() {
+        let mut entry = Entry::new("s1".into(), "Old title".into());
+        entry
+            .settings
+            .insert("boss".into(), serde_json::json!("Zulrah"));
+        entry
+            .settings
+            .insert("eat_at".into(), serde_json::json!(50));
+        entry.settings.insert("gone".into(), serde_json::json!(1));
+        entry.goal = Some(Goal {
+            counter: "deaths".into(),
+            target: 3.0,
+        });
+        let warnings = fit_entry(&mut entry, true, &inspected());
+        assert_eq!(entry.title, "Bosses");
+        assert_eq!(entry.settings["boss"], "Giant mole");
+        assert_eq!(entry.settings["eat_at"], 50);
+        assert!(!entry.settings.contains_key("gone"));
+        assert_eq!(entry.spec_hash, spec_hash(&fake_manifest()));
+        assert!(entry.goal.is_none());
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("Boss, Hop worlds when a player is near, Note"));
+        assert!(warnings[1].contains("deaths"));
+    }
+
+    #[test]
+    fn a_pasted_structure_takes_the_defaults_without_warnings() {
+        let mut entry = Entry::new("s1".into(), "Bosses".into());
+        assert!(fit_entry(&mut entry, false, &inspected()).is_empty());
+        assert_eq!(entry.settings["eat_at"], 45);
+        let mut missing = Entry::new("s2".into(), "Gone".into());
+        let warnings = fit_entry(&mut missing, false, &inspected());
+        assert!(warnings[0].contains("isn't available"));
     }
 
     #[test]

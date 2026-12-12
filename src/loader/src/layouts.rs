@@ -744,14 +744,166 @@ impl Prayer {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScriptLayouts {
+pub struct Layouts {
     pub equipment: Vec<Equipment>,
     pub inventory: Vec<Inventory>,
     #[serde(default)]
     pub prayer: Vec<Prayer>,
 }
 
-pub type AllLayouts = HashMap<String, ScriptLayouts>;
+pub const STORAGE_KEY: &str = "global_layouts";
+const PER_SCRIPT_KEY: &str = "layouts";
+
+type ByScript = HashMap<String, Layouts>;
+
+pub type Renamed = HashMap<String, HashMap<String, String>>;
+
+pub fn load_saved(
+    storage: &crate::storage::Storage,
+    backup_dir: Option<&std::path::Path>,
+) -> (Layouts, Renamed, Option<String>) {
+    if storage.get_string(STORAGE_KEY).is_some() {
+        let (layouts, unreadable) = load(storage, STORAGE_KEY, backup_dir);
+        return (layouts, Renamed::new(), unreadable);
+    }
+    let (by_script, unreadable) = load::<ByScript>(storage, PER_SCRIPT_KEY, backup_dir);
+    let (layouts, renamed) = merge(&by_script);
+    (layouts, renamed, unreadable)
+}
+
+fn merge(by_script: &ByScript) -> (Layouts, Renamed) {
+    let mut scripts: Vec<(&str, &Layouts)> = by_script
+        .iter()
+        .map(|(title, layouts)| (title.as_str(), layouts))
+        .collect();
+    scripts.sort_by_key(|(title, _)| *title);
+    let mut collided = std::collections::BTreeSet::new();
+    collisions(&scripts, |l| &l.equipment, &mut collided);
+    collisions(&scripts, |l| &l.inventory, &mut collided);
+    collisions(&scripts, |l| &l.prayer, &mut collided);
+    let mut taken: std::collections::HashSet<String> = scripts
+        .iter()
+        .flat_map(|(_, layouts)| all_names(layouts))
+        .map(str::to_owned)
+        .collect();
+    let mut renamed = Renamed::new();
+    for (title, name) in collided {
+        let fresh = fresh_name(&format!("{name} ({title})"), &mut taken);
+        renamed
+            .entry(title.to_owned())
+            .or_default()
+            .insert(name.to_owned(), fresh);
+    }
+    let mut merged = Layouts::default();
+    for (title, layouts) in &scripts {
+        let names = renamed.get(*title);
+        gather(&mut merged.equipment, &layouts.equipment, names);
+        gather(&mut merged.inventory, &layouts.inventory, names);
+        gather(&mut merged.prayer, &layouts.prayer, names);
+    }
+    (merged, renamed)
+}
+
+fn fresh_name(base: &str, taken: &mut std::collections::HashSet<String>) -> String {
+    let fresh = (1..)
+        .map(|n| {
+            if n == 1 {
+                base.to_owned()
+            } else {
+                format!("{base} {n}")
+            }
+        })
+        .find(|candidate| !taken.contains(candidate))
+        .unwrap_or_else(|| base.to_owned());
+    taken.insert(fresh.clone());
+    fresh
+}
+
+fn all_names(layouts: &Layouts) -> impl Iterator<Item = &str> {
+    let names = layouts.equipment.iter().map(|l| l.name());
+    let names = names.chain(layouts.inventory.iter().map(|l| l.name()));
+    names.chain(layouts.prayer.iter().map(|l| l.name()))
+}
+
+pub fn import(saved: &mut Layouts, incoming: &Layouts) -> HashMap<String, String> {
+    fn differs<L: Layout>(saved: &[L], incoming: &[L]) -> Vec<String> {
+        incoming
+            .iter()
+            .filter(|l| saved.iter().any(|s| s.name() == l.name() && s != *l))
+            .map(|l| l.name().to_owned())
+            .collect()
+    }
+    let mut clashing = differs(&saved.equipment, &incoming.equipment);
+    clashing.extend(differs(&saved.inventory, &incoming.inventory));
+    clashing.extend(differs(&saved.prayer, &incoming.prayer));
+    clashing.sort();
+    clashing.dedup();
+    let mut taken: std::collections::HashSet<String> = all_names(saved)
+        .chain(all_names(incoming))
+        .map(str::to_owned)
+        .collect();
+    let renamed: HashMap<String, String> = clashing
+        .into_iter()
+        .map(|name| {
+            let fresh = fresh_name(&format!("{name} (shared)"), &mut taken);
+            (name, fresh)
+        })
+        .collect();
+    gather(&mut saved.equipment, &incoming.equipment, Some(&renamed));
+    gather(&mut saved.inventory, &incoming.inventory, Some(&renamed));
+    gather(&mut saved.prayer, &incoming.prayer, Some(&renamed));
+    renamed
+}
+
+fn collisions<'a, L: Layout>(
+    scripts: &[(&'a str, &'a Layouts)],
+    saved: impl Fn(&'a Layouts) -> &'a Vec<L>,
+    collided: &mut std::collections::BTreeSet<(&'a str, &'a str)>,
+) {
+    let mut by_name: HashMap<&str, Vec<(&str, &L)>> = HashMap::new();
+    for (title, layouts) in scripts {
+        for layout in saved(layouts) {
+            by_name
+                .entry(layout.name())
+                .or_default()
+                .push((title, layout));
+        }
+    }
+    for (name, versions) in by_name {
+        if versions.iter().any(|(_, layout)| *layout != versions[0].1) {
+            collided.extend(versions.iter().map(|(title, _)| (*title, name)));
+        }
+    }
+}
+
+fn gather<L: Layout>(
+    merged: &mut Vec<L>,
+    layouts: &[L],
+    renamed: Option<&HashMap<String, String>>,
+) {
+    for layout in layouts {
+        let mut layout = layout.clone();
+        if let Some(name) = renamed.and_then(|names| names.get(layout.name())) {
+            layout.set_name(name.clone());
+        }
+        if merged.iter().all(|l| l.name() != layout.name()) {
+            merged.push(layout);
+        }
+    }
+}
+
+pub fn follow_renames(
+    values: &mut serde_json::Map<String, Value>,
+    renamed: &HashMap<String, String>,
+) {
+    for value in values.values_mut() {
+        if let Value::String(name) = value
+            && let Some(new) = renamed.get(name.as_str())
+        {
+            name.clone_from(new);
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "layout", rename_all = "snake_case")]
@@ -831,7 +983,6 @@ impl Sent {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Delivery {
-    pub script: String,
     pub layout: Sent,
 }
 
@@ -883,7 +1034,7 @@ pub fn receive() -> Vec<Result<Delivery, String>> {
         .collect()
 }
 
-fn put<L: Layout>(layouts: &mut ScriptLayouts, layout: L) -> bool {
+fn put<L: Layout>(layouts: &mut Layouts, layout: L) -> bool {
     let saved = L::saved_in(layouts);
     match saved.iter_mut().find(|l| l.name() == layout.name()) {
         Some(existing) => {
@@ -897,8 +1048,7 @@ fn put<L: Layout>(layouts: &mut ScriptLayouts, layout: L) -> bool {
     }
 }
 
-pub fn store(all: &mut AllLayouts, delivery: Delivery) -> bool {
-    let layouts = all.entry(delivery.script).or_default();
+pub fn store(layouts: &mut Layouts, delivery: Delivery) -> bool {
     match delivery.layout {
         Sent::Equipment(layout) => put(layouts, layout),
         Sent::Inventory(layout) => put(layouts, layout),
@@ -906,13 +1056,13 @@ pub fn store(all: &mut AllLayouts, delivery: Delivery) -> bool {
     }
 }
 
-pub fn load(
+fn load<T: serde::de::DeserializeOwned + Default>(
     storage: &crate::storage::Storage,
     key: &str,
     backup_dir: Option<&std::path::Path>,
-) -> (AllLayouts, Option<String>) {
+) -> (T, Option<String>) {
     let Some(text) = storage.get_string(key) else {
-        return (AllLayouts::default(), None);
+        return (T::default(), None);
     };
     if let Some(layouts) = storage.get(key) {
         return (layouts, None);
@@ -934,7 +1084,7 @@ pub fn load(
         Err(e) => format!("they couldn't be copied: {e}"),
     };
     (
-        AllLayouts::default(),
+        T::default(),
         Some(format!(
             "The saved layouts can't be read by this loader (saved by a newer one?), so they are left as they were and layout \
              changes won't be saved until it is updated; {copy}"
@@ -948,7 +1098,7 @@ pub trait Layout: Clone + Default + PartialEq + 'static {
     fn set_name(&mut self, name: String);
     fn to_value(&self) -> Value;
     fn editor_in(editors: &mut Editors) -> &mut Editor<Self>;
-    fn saved_in(layouts: &mut ScriptLayouts) -> &mut Vec<Self>;
+    fn saved_in(layouts: &mut Layouts) -> &mut Vec<Self>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -967,7 +1117,7 @@ impl Kind {
         }
     }
 
-    pub fn names(self, layouts: &ScriptLayouts) -> Vec<&str> {
+    pub fn names(self, layouts: &Layouts) -> Vec<&str> {
         match self {
             Kind::Equipment => layouts.equipment.iter().map(|l| l.name.as_str()).collect(),
             Kind::Inventory => layouts.inventory.iter().map(|l| l.name.as_str()).collect(),
@@ -975,13 +1125,7 @@ impl Kind {
         }
     }
 
-    pub fn value_of(
-        self,
-        layouts: &ScriptLayouts,
-        name: &str,
-        rules: &Rules,
-        known: &Known,
-    ) -> Value {
+    pub fn value_of(self, layouts: &Layouts, name: &str, rules: &Rules, known: &Known) -> Value {
         match self {
             Kind::Equipment => layouts.equipment.iter().find(|l| l.name == name).map(|l| {
                 let mut l = l.clone();
@@ -1007,7 +1151,7 @@ impl Kind {
         .unwrap_or(Value::Null)
     }
 
-    pub fn unusable(self, layouts: &ScriptLayouts, name: &str, rules: &Rules) -> Option<String> {
+    pub fn unusable(self, layouts: &Layouts, name: &str, rules: &Rules) -> Option<String> {
         if self != Kind::Inventory || rules.required.is_empty() {
             return None;
         }
@@ -1022,7 +1166,7 @@ impl Layout for Equipment {
     fn editor_in(editors: &mut Editors) -> &mut Editor<Self> {
         &mut editors.equipment
     }
-    fn saved_in(layouts: &mut ScriptLayouts) -> &mut Vec<Self> {
+    fn saved_in(layouts: &mut Layouts) -> &mut Vec<Self> {
         &mut layouts.equipment
     }
     fn name(&self) -> &str {
@@ -1057,7 +1201,7 @@ impl Layout for Inventory {
     fn editor_in(editors: &mut Editors) -> &mut Editor<Self> {
         &mut editors.inventory
     }
-    fn saved_in(layouts: &mut ScriptLayouts) -> &mut Vec<Self> {
+    fn saved_in(layouts: &mut Layouts) -> &mut Vec<Self> {
         &mut layouts.inventory
     }
     fn name(&self) -> &str {
@@ -1090,7 +1234,7 @@ impl Layout for Prayer {
     fn editor_in(editors: &mut Editors) -> &mut Editor<Self> {
         &mut editors.prayer
     }
-    fn saved_in(layouts: &mut ScriptLayouts) -> &mut Vec<Self> {
+    fn saved_in(layouts: &mut Layouts) -> &mut Vec<Self> {
         &mut layouts.prayer
     }
     fn name(&self) -> &str {
@@ -2715,7 +2859,7 @@ pub fn prayer_ui(
 
 pub fn picker(
     kind: Kind,
-    layouts: &ScriptLayouts,
+    layouts: &Layouts,
     chosen: &mut Option<String>,
     id: &str,
     rules: &Rules,
@@ -2931,10 +3075,10 @@ mod tests {
     fn unreadable_layouts_are_kept_and_copied() {
         let dir = std::env::temp_dir().join(format!("volcren-layouts-{}", std::process::id()));
         let mut storage = crate::storage::Storage::at(None);
-        let (none, message) = load(&storage, "layouts", Some(&dir));
+        let (none, message) = load::<ByScript>(&storage, "layouts", Some(&dir));
         assert!(none.is_empty() && message.is_none());
 
-        let mut saved = AllLayouts::default();
+        let mut saved = ByScript::default();
         let zulrah = saved.entry("Zulrah".into()).or_default();
         zulrah.prayer.push(Prayer {
             name: "Boost".into(),
@@ -2961,7 +3105,7 @@ mod tests {
             autocast: false,
         });
         storage.set("layouts", &saved);
-        let (read, message) = load(&storage, "layouts", Some(&dir));
+        let (read, message) = load::<ByScript>(&storage, "layouts", Some(&dir));
         assert_eq!(read, saved);
         assert!(message.is_none());
 
@@ -2969,7 +3113,7 @@ mod tests {
         let text = saved_text.replace("prayers:[", "prayers:5,old:[");
         assert_ne!(text, saved_text);
         storage.set_string("layouts", text.clone());
-        let (read, message) = load(&storage, "layouts", Some(&dir));
+        let (read, message) = load::<ByScript>(&storage, "layouts", Some(&dir));
         assert!(read.is_empty());
         assert!(message.unwrap().contains("left as they were"));
         let copies: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
@@ -2980,6 +3124,136 @@ mod tests {
 
     fn item(id: i32, quantity: i32, stackable: bool) -> Item {
         Item::read(id, quantity, format!("item {id}"), stackable)
+    }
+
+    fn prayer(name: &str, prayers: &[&str]) -> Prayer {
+        Prayer {
+            name: name.into(),
+            prayers: prayers.iter().map(|&p| p.to_owned()).collect(),
+        }
+    }
+
+    fn inventory(name: &str, coins: i32) -> Inventory {
+        Inventory {
+            name: name.into(),
+            slots: vec![Some(item(995, coins, true))],
+            pouch: None,
+        }
+    }
+
+    #[test]
+    fn identical_layouts_merge_into_one() {
+        let mut by_script = ByScript::default();
+        for title in ["Bosses", "Miner"] {
+            by_script
+                .entry(title.into())
+                .or_default()
+                .prayer
+                .push(prayer("Boost", &["piety"]));
+        }
+        let (merged, renamed) = merge(&by_script);
+        assert_eq!(merged.prayer, [prayer("Boost", &["piety"])]);
+        assert!(renamed.is_empty());
+    }
+
+    #[test]
+    fn different_layouts_of_one_name_are_renamed_after_their_script() {
+        let mut by_script = ByScript::default();
+        let bosses = by_script.entry("Bosses".into()).or_default();
+        bosses.inventory.push(inventory("Main", 100));
+        bosses.prayer.push(prayer("Main", &["piety"]));
+        bosses.prayer.push(prayer("Boost", &["rigour"]));
+        let miner = by_script.entry("Miner".into()).or_default();
+        miner.inventory.push(inventory("Main", 5));
+        miner.prayer.push(prayer("Boost", &["rigour"]));
+        let (merged, renamed) = merge(&by_script);
+        let names = |list: Vec<&str>| list.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(
+            names(merged.inventory.iter().map(|l| l.name.as_str()).collect()),
+            ["Main (Bosses)", "Main (Miner)"]
+        );
+        assert_eq!(
+            names(merged.prayer.iter().map(|l| l.name.as_str()).collect()),
+            ["Main (Bosses)", "Boost"]
+        );
+        assert_eq!(renamed["Bosses"]["Main"], "Main (Bosses)");
+        assert_eq!(renamed["Miner"]["Main"], "Main (Miner)");
+        assert!(!renamed["Bosses"].contains_key("Boost"));
+    }
+
+    #[test]
+    fn a_new_name_never_takes_an_existing_one() {
+        let mut by_script = ByScript::default();
+        let bosses = by_script.entry("Bosses".into()).or_default();
+        bosses.prayer.push(prayer("Main", &["piety"]));
+        bosses.prayer.push(prayer("Main (Bosses)", &["rigour"]));
+        by_script
+            .entry("Miner".into())
+            .or_default()
+            .prayer
+            .push(prayer("Main", &[]));
+        let (merged, renamed) = merge(&by_script);
+        assert_eq!(renamed["Bosses"]["Main"], "Main (Bosses) 2");
+        assert_eq!(merged.prayer.len(), 3);
+    }
+
+    #[test]
+    fn imported_layouts_join_and_a_clash_is_renamed_as_shared() {
+        let mut saved = Layouts::default();
+        saved.prayer.push(prayer("Same", &["piety"]));
+        saved.prayer.push(prayer("Main", &["piety"]));
+        let mut incoming = Layouts::default();
+        incoming.prayer.push(prayer("Same", &["piety"]));
+        incoming.prayer.push(prayer("Main", &["rigour"]));
+        incoming.inventory.push(inventory("Main", 5));
+        incoming.inventory.push(inventory("New", 5));
+        let renamed = import(&mut saved, &incoming);
+        assert_eq!(renamed.len(), 1);
+        assert_eq!(renamed["Main"], "Main (shared)");
+        let names = |list: &[Prayer]| list.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&saved.prayer), ["Same", "Main", "Main (shared)"]);
+        assert_eq!(saved.prayer[2].prayers, ["rigour"]);
+        let inventories: Vec<&str> = saved.inventory.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(inventories, ["Main (shared)", "New"]);
+    }
+
+    #[test]
+    fn chosen_layouts_follow_their_new_names() {
+        let renamed = HashMap::from([("Main".to_owned(), "Main (Bosses)".to_owned())]);
+        let mut values = serde_json::Map::new();
+        values.insert("gear".into(), json!("Main"));
+        values.insert("food".into(), json!("Other"));
+        values.insert("eat_at".into(), json!(50));
+        follow_renames(&mut values, &renamed);
+        assert_eq!(values["gear"], "Main (Bosses)");
+        assert_eq!(values["food"], "Other");
+        assert_eq!(values["eat_at"], 50);
+    }
+
+    #[test]
+    fn per_script_layouts_are_migrated_once_and_left_in_place() {
+        let mut storage = crate::storage::Storage::at(None);
+        let mut by_script = ByScript::default();
+        by_script
+            .entry("Bosses".into())
+            .or_default()
+            .prayer
+            .push(prayer("Main", &["piety"]));
+        by_script
+            .entry("Miner".into())
+            .or_default()
+            .prayer
+            .push(prayer("Main", &[]));
+        storage.set(PER_SCRIPT_KEY, &by_script);
+        let (layouts, renamed, message) = load_saved(&storage, None);
+        assert!(message.is_none());
+        assert_eq!(layouts.prayer.len(), 2);
+        assert_eq!(renamed.len(), 2);
+        storage.set(STORAGE_KEY, &layouts);
+        let (again, renamed, _) = load_saved(&storage, None);
+        assert_eq!(again, layouts);
+        assert!(renamed.is_empty());
+        assert_eq!(storage.get::<ByScript>(PER_SCRIPT_KEY), Some(by_script));
     }
 
     fn dose_family(doses: &[u32]) -> injector::config::ItemFamily {
@@ -3065,7 +3339,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(rules.fit_inventory(&mut full, &known), 2);
-        let saved = ScriptLayouts {
+        let saved = Layouts {
             inventory: vec![Inventory {
                 name: "Full".into(),
                 ..full
@@ -3229,7 +3503,7 @@ mod tests {
         };
         rules.fit_prayer(&mut layout);
         assert_eq!(layout.prayers, ["rapid_heal"]);
-        let saved = ScriptLayouts {
+        let saved = Layouts {
             prayer: vec![layout],
             ..Default::default()
         };
@@ -3340,7 +3614,7 @@ mod tests {
         assert_eq!(editor.error.as_deref(), Some("gone"));
         saved.push(editor.draft.clone());
         assert_eq!(
-            Kind::Equipment.names(&ScriptLayouts {
+            Kind::Equipment.names(&Layouts {
                 equipment: saved.clone(),
                 inventory: vec![],
                 prayer: vec![]
@@ -3373,7 +3647,6 @@ mod tests {
     #[test]
     fn a_sent_layout_replaces_one_of_its_name_or_is_added() {
         let sent = |name: &str, prayers: &[&str]| Delivery {
-            script: "frost_nagua.luau".into(),
             layout: Sent::Prayer(Prayer {
                 name: name.into(),
                 prayers: prayers.iter().map(|&p| p.to_owned()).collect(),
@@ -3382,11 +3655,11 @@ mod tests {
         let text = serde_json::to_string(&sent("A", &["piety"])).unwrap();
         let back: Delivery = serde_json::from_str(&text).unwrap();
         assert_eq!(back, sent("A", &["piety"]));
-        let mut all = AllLayouts::default();
+        let mut all = Layouts::default();
         assert!(!store(&mut all, back));
         assert!(!store(&mut all, sent("B", &[])));
         assert!(store(&mut all, sent("A", &["rigour"])));
-        let prayers = &all["frost_nagua.luau"].prayer;
+        let prayers = &all.prayer;
         assert_eq!(prayers.len(), 2);
         assert_eq!(prayers[0].prayers, ["rigour"]);
     }

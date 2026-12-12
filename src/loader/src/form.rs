@@ -12,7 +12,7 @@ use gpui_kit::{
 use injector::form::{self as spec_form};
 use serde_json::{Map, Value, json};
 
-use crate::layouts::{self, Kind, Known, Rules, ScriptLayouts};
+use crate::layouts::{self, Kind, Known, Layouts, Rules};
 use crate::loot;
 use crate::ui::fields::{self, NumberField, Range, TextField};
 use crate::ui::{theme, widgets};
@@ -369,7 +369,7 @@ impl Form {
             .unwrap_or("Start")
     }
 
-    pub fn submitted(&self, layouts: &ScriptLayouts, known: &Known) -> Outcome {
+    pub fn submitted(&self, layouts: &Layouts, known: &Known) -> Outcome {
         let mut values = collect(&self.values);
         let rules = &self.rules;
         for field in spec_form::fields(&self.spec) {
@@ -387,7 +387,7 @@ impl Form {
     pub fn render(
         &mut self,
         ui: &mut FormUi,
-        layouts: &ScriptLayouts,
+        layouts: &Layouts,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -489,7 +489,7 @@ impl FormUi {
 struct Place<'a> {
     spec: &'a Value,
     ui: &'a mut FormUi,
-    layouts: &'a ScriptLayouts,
+    layouts: &'a Layouts,
     rules: &'a KindRules,
     gaps: Gaps,
     in_task: bool,
@@ -1639,11 +1639,10 @@ mod tests {
             ],
             "default": [{ "type": "chop" }]
         }] });
-        let submit =
-            |form: &Form| match form.submitted(&ScriptLayouts::default(), &Known::default()) {
-                Outcome::Submitted(values) => values,
-                Outcome::Cancelled => unreachable!(),
-            };
+        let submit = |form: &Form| match form.submitted(&Layouts::default(), &Known::default()) {
+            Outcome::Submitted(values) => values,
+            Outcome::Cancelled => unreachable!(),
+        };
         assert_eq!(
             submit(&Form::new(spec.clone(), None)),
             json!({ "tasks": [{ "type": "chop", "logs": 5 }] })

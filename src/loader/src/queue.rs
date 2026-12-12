@@ -23,6 +23,19 @@ pub enum OnChange {
     Skip,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FirstDue {
+    #[default]
+    AfterInterval,
+    AtStart,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Queued(usize),
+    Routine(usize),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Goal {
     pub counter: String,
@@ -100,11 +113,39 @@ impl Entry {
     }
 }
 
+pub const DEFAULT_EVERY_MINUTES: u32 = 60;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Routine {
+    pub entry: Entry,
+    pub every_minutes: u32,
+}
+
+impl Routine {
+    pub fn new(entry: Entry) -> Self {
+        Self {
+            entry,
+            every_minutes: DEFAULT_EVERY_MINUTES,
+        }
+    }
+
+    fn due(&self, last_ended: Option<Instant>, now: Instant) -> bool {
+        let every = Duration::from_secs(u64::from(self.every_minutes) * 60);
+        last_ended.is_none_or(|at| now.saturating_duration_since(at) >= every)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Queue {
     pub name: String,
     #[serde(default)]
     pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub routines: Vec<Routine>,
+    #[serde(default)]
+    pub first_due: FirstDue,
+    #[serde(default)]
+    pub routines_at_end: bool,
     #[serde(default)]
     pub repeat: bool,
     #[serde(default)]
@@ -118,6 +159,9 @@ impl Default for Queue {
         Self {
             name: "Queue".into(),
             entries: Vec::new(),
+            routines: Vec::new(),
+            first_due: FirstDue::default(),
+            routines_at_end: false,
             repeat: false,
             when_finished: WhenFinished::default(),
             on_change: OnChange::default(),
@@ -126,12 +170,44 @@ impl Default for Queue {
 }
 
 impl Queue {
+    pub fn entry(&self, slot: Slot) -> Option<&Entry> {
+        match slot {
+            Slot::Queued(i) => self.entries.get(i),
+            Slot::Routine(i) => self.routines.get(i).map(|r| &r.entry),
+        }
+    }
+
+    pub fn entry_mut(&mut self, slot: Slot) -> Option<&mut Entry> {
+        match slot {
+            Slot::Queued(i) => self.entries.get_mut(i),
+            Slot::Routine(i) => self.routines.get_mut(i).map(|r| &mut r.entry),
+        }
+    }
+
+    pub fn all_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries
+            .iter()
+            .chain(self.routines.iter().map(|r| &r.entry))
+    }
+
     pub fn problem(&self) -> Option<String> {
         if self.entries.is_empty() {
-            return Some("Add at least one script.".into());
+            return Some("Add at least one queued task.".into());
         }
-        if self.entries.len() > MAX_ENTRIES {
-            return Some(format!("A queue holds at most {MAX_ENTRIES} entries."));
+        if self.entries.len() > MAX_ENTRIES || self.routines.len() > MAX_ENTRIES {
+            return Some(format!(
+                "A queue holds at most {MAX_ENTRIES} tasks of each kind."
+            ));
+        }
+        if let Some(routine) = self
+            .routines
+            .iter()
+            .find(|r| r.every_minutes == 0 || r.every_minutes > MAX_MINUTES)
+        {
+            return Some(format!(
+                "{}: a routine runs every 1 to {MAX_MINUTES} minutes.",
+                routine.entry.title
+            ));
         }
         if self.repeat
             && self
@@ -141,7 +217,7 @@ impl Queue {
         {
             return Some("A repeating queue needs a goal or a time limit on an entry.".into());
         }
-        self.entries.iter().find_map(Entry::limits_problem)
+        self.all_entries().find_map(Entry::limits_problem)
     }
 }
 
@@ -274,6 +350,10 @@ pub struct Runner {
     pub pid: u32,
     pub index: usize,
     pub pass: u32,
+    pub routine: Option<usize>,
+    upcoming: Option<Next>,
+    normal_ended: Option<Instant>,
+    routine_ended: Vec<Option<Instant>>,
     pub phase: Phase,
     pub approved: std::collections::HashMap<String, i64>,
     pub resume: Option<(BreakPlan, Instant)>,
@@ -284,22 +364,35 @@ pub struct Runner {
 
 impl Runner {
     pub fn new(queue: Queue, pid: u32, approved: std::collections::HashMap<String, i64>) -> Self {
+        let started = Instant::now();
+        let first = match queue.first_due {
+            FirstDue::AfterInterval => Some(started),
+            FirstDue::AtStart => None,
+        };
         Self {
+            routine_ended: vec![first; queue.routines.len()],
             queue,
             pid,
             index: 0,
             pass: 1,
+            routine: None,
+            upcoming: None,
+            normal_ended: None,
             phase: Phase::Starting,
             approved,
             resume: None,
-            started: Instant::now(),
+            started,
             killed: false,
             finishing: false,
         }
     }
 
+    pub fn slot(&self) -> Slot {
+        self.routine.map_or(Slot::Queued(self.index), Slot::Routine)
+    }
+
     pub fn entry(&self) -> Option<&Entry> {
-        self.queue.entries.get(self.index)
+        self.queue.entry(self.slot())
     }
 
     pub fn run_id(&self) -> Option<u64> {
@@ -319,6 +412,7 @@ impl Runner {
         };
         match self.phase {
             Phase::LoggingOut { .. } => format!("{}: logging out", self.queue.name),
+            _ if self.routine.is_some() => format!("{}: routine {title}", self.queue.name),
             _ => format!(
                 "{}: {} of {len}, {title}{pass}",
                 self.queue.name,
@@ -327,22 +421,58 @@ impl Runner {
         }
     }
 
-    pub fn advance(&mut self) -> bool {
-        match next(
-            self.queue.entries.len(),
-            self.index,
-            self.pass,
-            self.queue.repeat,
-        ) {
+    pub fn advance(&mut self, now: Instant, pick: impl FnOnce(usize) -> usize) -> bool {
+        match self.routine.take() {
+            Some(routine) => self.routine_ended[routine] = Some(now),
+            None => {
+                self.normal_ended = Some(now);
+                self.upcoming = Some(next(
+                    self.queue.entries.len(),
+                    self.index,
+                    self.pass,
+                    self.queue.repeat,
+                ));
+            }
+        }
+        let upcoming = self.upcoming.unwrap_or(Next::End);
+        let due = if upcoming == Next::End && !self.queue.routines_at_end {
+            Vec::new()
+        } else {
+            self.due(now)
+        };
+        if !due.is_empty() {
+            self.routine = Some(due[pick(due.len()).min(due.len() - 1)]);
+            return self.restart();
+        }
+        match upcoming {
             Next::Entry { index, pass } => {
                 self.index = index;
                 self.pass = pass;
-                self.phase = Phase::Starting;
-                self.killed = false;
-                true
+                self.upcoming = None;
+                self.restart()
             }
             Next::End => false,
         }
+    }
+
+    fn due(&self, now: Instant) -> Vec<usize> {
+        let since = self.normal_ended.unwrap_or(self.started);
+        self.queue
+            .routines
+            .iter()
+            .zip(&self.routine_ended)
+            .enumerate()
+            .filter(|(_, (routine, ended))| {
+                ended.is_none_or(|at| at < since) && routine.due(**ended, now)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn restart(&mut self) -> bool {
+        self.phase = Phase::Starting;
+        self.killed = false;
+        true
     }
 
     pub fn grace(&self, finish_grace_minutes: u32) -> Option<Duration> {
@@ -530,13 +660,99 @@ mod tests {
             ..Default::default()
         };
         let mut runner = Runner::new(queue, 7, Default::default());
+        let now = Instant::now();
         assert_eq!(runner.progress(), "Queue: 1 of 2, Bosses");
-        assert!(runner.advance());
+        assert!(runner.advance(now, |_| 0));
         assert_eq!(runner.index, 1);
-        assert!(!runner.advance());
+        assert!(!runner.advance(now, |_| 0));
         runner.queue.repeat = true;
-        assert!(runner.advance());
+        assert!(runner.advance(now, |_| 0));
         assert_eq!((runner.index, runner.pass), (0, 2));
         assert_eq!(runner.progress(), "Queue: 1 of 2, Bosses, pass 2");
+    }
+
+    fn routine(title: &str, every_minutes: u32) -> Routine {
+        Routine {
+            entry: Entry::new(title.to_lowercase(), title.into()),
+            every_minutes,
+        }
+    }
+
+    fn routine_queue(first_due: FirstDue, routines_at_end: bool) -> Queue {
+        Queue {
+            entries: vec![entry(), entry(), entry()],
+            routines: vec![routine("Farm", 60), routine("Birdhouses", 50)],
+            first_due,
+            routines_at_end,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_routine_waits_its_interval_from_the_queue_start() {
+        let mut runner = Runner::new(
+            routine_queue(FirstDue::AfterInterval, false),
+            7,
+            Default::default(),
+        );
+        let start = runner.started;
+        assert!(runner.advance(start + MIN * 30, |_| 0));
+        assert_eq!(runner.slot(), Slot::Queued(1));
+        assert!(runner.advance(start + MIN * 55, |_| 0));
+        assert_eq!(runner.slot(), Slot::Routine(1));
+        assert_eq!(runner.progress(), "Queue: routine Birdhouses");
+        assert!(runner.advance(start + MIN * 65, |_| 0));
+        assert_eq!(runner.slot(), Slot::Routine(0));
+        assert!(runner.advance(start + MIN * 70, |_| 0));
+        assert_eq!(runner.slot(), Slot::Queued(2));
+    }
+
+    #[test]
+    fn routines_due_at_the_start_run_after_the_first_task_in_random_order() {
+        let mut runner = Runner::new(
+            routine_queue(FirstDue::AtStart, false),
+            7,
+            Default::default(),
+        );
+        let start = runner.started;
+        let mut offered = 0;
+        assert!(runner.advance(start + MIN, |n| {
+            offered = n;
+            1
+        }));
+        assert_eq!(offered, 2);
+        assert_eq!(runner.slot(), Slot::Routine(1));
+        assert!(runner.advance(start + MIN * 2, |_| 0));
+        assert_eq!(runner.slot(), Slot::Routine(0));
+        assert!(runner.advance(start + MIN * 3, |_| 0));
+        assert_eq!(runner.slot(), Slot::Queued(1));
+    }
+
+    #[test]
+    fn a_routine_runs_once_between_two_tasks_however_short_its_interval() {
+        let mut queue = routine_queue(FirstDue::AtStart, false);
+        queue.routines = vec![routine("Farm", 1), routine("Birdhouses", 1)];
+        let mut runner = Runner::new(queue, 7, Default::default());
+        let start = runner.started;
+        assert!(runner.advance(start + MIN, |_| 0));
+        assert!(runner.advance(start + MIN * 10, |_| 0));
+        assert!(runner.advance(start + MIN * 20, |_| 0));
+        assert_eq!(runner.slot(), Slot::Queued(1));
+    }
+
+    #[test]
+    fn due_routines_run_at_the_end_only_when_asked() {
+        for (at_end, slot) in [(false, None), (true, Some(Slot::Routine(0)))] {
+            let mut queue = routine_queue(FirstDue::AfterInterval, at_end);
+            queue.entries.truncate(1);
+            queue.routines.truncate(1);
+            let mut runner = Runner::new(queue, 7, Default::default());
+            let start = runner.started;
+            assert_eq!(runner.advance(start + MIN * 90, |_| 0), slot.is_some());
+            if let Some(slot) = slot {
+                assert_eq!(runner.slot(), slot);
+                assert!(!runner.advance(start + MIN * 200, |_| 0));
+            }
+        }
     }
 }

@@ -217,6 +217,10 @@ enum Event {
         entry: bool,
         result: Result<Box<queue_page::Check>, ApiError>,
     },
+    QueuePasted {
+        code: Box<crate::queue_share::Code>,
+        result: Result<Box<queue_page::Inspected>, ApiError>,
+    },
     RestartQuoted {
         run: u64,
         result: Result<Option<session::Restart>, ApiError>,
@@ -783,6 +787,7 @@ fn open_site(site_url: &str, path: &str) {
 }
 
 const SIDEBAR_MIN_WINDOW: f32 = 760.0;
+const QUEUE_SIDEBAR_MIN_WINDOW: f32 = 980.0;
 const SIDEBAR_WIDTH: f32 = 220.0;
 const HEADER_COMPACT_WINDOW: f32 = 640.0;
 const HEADER_STACK_WINDOW: f32 = 400.0;
@@ -955,7 +960,6 @@ impl Drop for TilesWorker {
 const SCRIPT_KEY: &str = "script";
 const LAST_SCRIPT_KEY: &str = "last_script";
 const FORMS_KEY: &str = "forms";
-const LAYOUTS_KEY: &str = "layouts";
 pub(crate) const CURSOR_KEY: &str = "cursor";
 const UI_FONT_KEY: &str = "ui_font";
 const CONFIRMED_KEY: &str = "community_confirmed";
@@ -1357,6 +1361,7 @@ pub struct LoaderApp {
     page: Page,
     focus_client: Option<u32>,
     sidebar_open: bool,
+    queue_sidebar_open: bool,
     terminal: Option<crate::terminal::Terminal>,
     display_name: String,
     editor: Editor,
@@ -1420,7 +1425,7 @@ pub struct LoaderApp {
     inbox: inbox_page::Inbox,
     gpu: Option<String>,
     icons: crate::icons::Icons,
-    layouts: crate::layouts::AllLayouts,
+    layouts: crate::layouts::Layouts,
     layouts_unreadable: bool,
     known_items: crate::layouts::Known,
     asking_items: Vec<i32>,
@@ -1456,9 +1461,6 @@ fn editors_of(runs: &mut [Run], id: Option<u64>) -> Option<&mut crate::layouts::
     run_in(runs, id).map(|r| &mut r.editors)
 }
 
-static EMPTY_LAYOUTS: std::sync::LazyLock<crate::layouts::ScriptLayouts> =
-    std::sync::LazyLock::new(Default::default);
-
 static EMPTY_RULES: crate::layouts::Rules = crate::layouts::Rules {
     required: Vec::new(),
     locked: Vec::new(),
@@ -1485,8 +1487,8 @@ impl LoaderApp {
             .unwrap_or_default();
         settings.fill_missing();
         let data_dir = crate::paths::project_dirs().map(|dirs| dirs.data_dir().to_path_buf());
-        let (layouts, layouts_unreadable) =
-            crate::layouts::load(&storage, LAYOUTS_KEY, data_dir.as_deref());
+        let (layouts, renamed_layouts, layouts_unreadable) =
+            crate::layouts::load_saved(&storage, data_dir.as_deref());
         let (tx, rx) = channel();
         let loader_log = Log::new(settings.log_lines, settings.log_timestamps);
         let mut app = Self {
@@ -1494,6 +1496,7 @@ impl LoaderApp {
             page: Page::NoClient,
             focus_client: None,
             sidebar_open: false,
+            queue_sidebar_open: false,
             terminal: None,
             display_name: String::new(),
             editor: Editor {
@@ -1583,6 +1586,7 @@ impl LoaderApp {
             agent_files: HashMap::new(),
             chrome,
         };
+        app.follow_layout_renames(&renamed_layouts);
         if let Some(message) = layouts_unreadable {
             app.error(message);
         }
@@ -1952,8 +1956,8 @@ impl LoaderApp {
 
     fn form_values(&self, id: u64) -> Option<(serde_json::Value, serde_json::Value)> {
         let form = self.run_by_id(id)?.form.as_ref()?;
-        let layouts = self.layouts.get(&form.title).unwrap_or(&EMPTY_LAYOUTS);
-        let crate::form::Outcome::Submitted(values) = form.submitted(layouts, &self.known_items)
+        let crate::form::Outcome::Submitted(values) =
+            form.submitted(&self.layouts, &self.known_items)
         else {
             return None;
         };
@@ -2182,6 +2186,7 @@ impl LoaderApp {
         });
         self.runs.push(run);
         self.sidebar_open = false;
+        self.queue_sidebar_open = false;
     }
 
     fn drive_xp(&mut self) {
@@ -2291,12 +2296,9 @@ impl LoaderApp {
                 Ok(delivery) => {
                     let kind = delivery.layout.kind().label().to_lowercase();
                     let name = delivery.layout.name().to_owned();
-                    let script = delivery.script.clone();
                     let replaced = crate::layouts::store(&mut self.layouts, delivery);
                     let verb = if replaced { "replaced" } else { "saved" };
-                    self.info(format!(
-                        "An agent {verb} the {kind} layout {name} for {script}."
-                    ));
+                    self.info(format!("An agent {verb} the {kind} layout {name}."));
                     stored = true;
                 }
                 Err(error) => self.error(error),
@@ -2812,11 +2814,8 @@ impl LoaderApp {
         }
         let (pid, target) = (target.client.pid, target.clone());
         self.background(move |settings| {
-            let result = backend::connection(&target, &settings).map(|connection| {
-                connection
-                    .filter(|c| c.mouse_x >= 0 && c.mouse_y >= 0)
-                    .map(|c| (c.mouse_x, c.mouse_y))
-            });
+            let result = backend::connection(&target, &settings)
+                .map(|connection| connection.and_then(|c| c.mouse_x.zip(c.mouse_y)));
             Event::WidgetMouse { pid, result }
         });
     }
@@ -3377,6 +3376,7 @@ impl LoaderApp {
                 }
                 Event::QueueManifest { script_id, result } => self.queue_manifest(script_id, result),
                 Event::QueueChecked { pid, entry, result } => self.queue_checked(pid, entry, result),
+                Event::QueuePasted { code, result } => self.queue_pasted(*code, result),
                 Event::ManifestFetched { script, target, result } => {
                     self.starting = None;
                     match result {
@@ -4055,7 +4055,7 @@ impl LoaderApp {
             return;
         };
         let crate::form::Outcome::Submitted(values) =
-            form.submitted(self.script_layouts(), &self.known_items)
+            form.submitted(&self.layouts, &self.known_items)
         else {
             return;
         };
@@ -4094,11 +4094,22 @@ impl LoaderApp {
         });
     }
 
-    fn script_layouts(&self) -> &crate::layouts::ScriptLayouts {
-        self.run()
-            .and_then(|r| r.form.as_ref())
-            .and_then(|form| self.layouts.get(&form.title))
-            .unwrap_or(&EMPTY_LAYOUTS)
+    fn follow_layout_renames(&mut self, renamed: &crate::layouts::Renamed) {
+        for (title, names) in renamed {
+            if let Some(values) = self.remembered_forms.get_mut(title) {
+                crate::layouts::follow_renames(values, names);
+            }
+            let queues = std::iter::once(&mut self.queues.current).chain(&mut self.queues.saved);
+            for queue in queues {
+                let entries = queue
+                    .entries
+                    .iter_mut()
+                    .chain(queue.routines.iter_mut().map(|r| &mut r.entry));
+                for entry in entries.filter(|e| &e.title == title) {
+                    crate::layouts::follow_renames(&mut entry.settings, names);
+                }
+            }
+        }
     }
 
     fn layout_target(&self) -> Option<&Target> {
@@ -4675,7 +4686,7 @@ impl LoaderApp {
         storage.set(FORMS_KEY, &self.remembered_forms);
         storage.set(crate::queue::STORAGE_KEY, &self.queues);
         if !self.layouts_unreadable {
-            storage.set(LAYOUTS_KEY, &self.layouts);
+            storage.set(crate::layouts::STORAGE_KEY, &self.layouts);
         }
         storage.set(CURSOR_KEY, &self.cursor);
         storage.set(UI_FONT_KEY, &self.ui_font);
