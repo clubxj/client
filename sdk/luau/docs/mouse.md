@@ -45,12 +45,12 @@ Definition:
 ```luau
 function Mouse.position(): Point?
 ```
-Mouse position; nil when outside the client.
+Mouse position in client pixels, negative or past the edge while the mouse is outside the canvas; nil until the agent has seen the mouse.
 
 Example:
 ```luau
 local p = Mouse.position()
-print(if p then `{p.x}, {p.y}` else "outside the client")
+print(if p then `{p.x}, {p.y}` else "not seen yet")
 ```
 
 ## Mouse.wind_options

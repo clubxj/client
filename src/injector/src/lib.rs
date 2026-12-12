@@ -478,9 +478,9 @@ pub struct Connection {
     pub width: i32,
     pub height: i32,
     #[serde(default)]
-    pub mouse_x: i32,
+    pub mouse_x: Option<i32>,
     #[serde(default)]
-    pub mouse_y: i32,
+    pub mouse_y: Option<i32>,
     pub offsets_found: Option<bool>,
 }
 
@@ -488,14 +488,16 @@ impl Connection {
     pub fn from_header(header: Result<Header, Incompatible>) -> Self {
         match header {
             Ok(header) => {
-                let shift = |pos: i32, offset: i32| if pos > -1 { pos - offset } else { pos };
+                let mouse = header
+                    .mouse()
+                    .map(|(x, y)| (x - header.offset_x, y - header.offset_y_top_down()));
                 Self {
                     version: header.version(),
                     protocol: header.protocol,
                     width: header.width,
                     height: header.height,
-                    mouse_x: shift(header.mouse_x, header.offset_x),
-                    mouse_y: shift(header.mouse_y, header.offset_y_top_down()),
+                    mouse_x: mouse.map(|(x, _)| x),
+                    mouse_y: mouse.map(|(_, y)| y),
                     offsets_found: header.offsets_found(),
                 }
             }
@@ -504,8 +506,8 @@ impl Connection {
                 protocol,
                 width: -1,
                 height: -1,
-                mouse_x: -1,
-                mouse_y: -1,
+                mouse_x: None,
+                mouse_y: None,
                 offsets_found: None,
             },
         }

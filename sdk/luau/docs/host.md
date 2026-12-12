@@ -79,7 +79,7 @@ Definition:
 ```luau
 Host.connection: () -> Connection
 ```
-Client version, window size and mouse position. Never nil; raises if the client or agent goes away.
+Client version, window size and mouse position (`mouse_x`/`mouse_y`, nil until the agent has seen the mouse, negative or past the edge outside the canvas). Never nil; raises if the client or agent goes away.
 
 Example:
 ```luau

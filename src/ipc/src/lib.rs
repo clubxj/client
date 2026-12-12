@@ -21,7 +21,9 @@ pub mod state;
 pub mod varc_log;
 pub mod world_shapes;
 
-pub const PROTOCOL_VERSION: u8 = 77;
+pub const PROTOCOL_VERSION: u8 = 78;
+
+pub const MOUSE_UNSEEN: i32 = i32::MIN;
 
 pub struct Mapped<'a, T> {
     ptr: NonNull<T>,
@@ -213,6 +215,11 @@ impl Header {
 
     pub fn offset_y_top_down(&self) -> i32 {
         self.window_height - self.offset_y - self.height
+    }
+
+    pub fn mouse(&self) -> Option<(i32, i32)> {
+        let (x, y) = (self.mouse_x, self.mouse_y);
+        (x != MOUSE_UNSEEN && y != MOUSE_UNSEEN).then_some((x, y))
     }
 
     pub fn offsets_found(&self) -> Option<bool> {

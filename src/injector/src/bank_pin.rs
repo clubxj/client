@@ -201,9 +201,7 @@ impl Client for Live<'_> {
         Ok(crate::game_state(self.pid)?.account_name)
     }
     fn mouse(&self) -> Option<(i32, i32)> {
-        crate::connection(self.pid)
-            .filter(|conn| conn.mouse_x >= 0)
-            .map(|conn| (conn.mouse_x, conn.mouse_y))
+        crate::connection(self.pid).and_then(|conn| conn.mouse_x.zip(conn.mouse_y))
     }
     fn hovered(&self) -> Result<Option<i32>, String> {
         Ok(crate::menu(self.pid)?.first().map(|entry| entry.id))

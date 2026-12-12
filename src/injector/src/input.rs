@@ -334,8 +334,8 @@ fn button_messages(button: MouseButton) -> (u32, u32, WPARAM) {
 
 fn seen_mouse(pid: u32) -> Option<(i32, i32)> {
     connection(pid)
-        .filter(|c| c.is_compatible() && c.mouse_x > -1)
-        .map(|c| (c.mouse_x, c.mouse_y))
+        .filter(|c| c.is_compatible())
+        .and_then(|c| c.mouse_x.zip(c.mouse_y))
 }
 
 fn mouse_at(pid: u32) -> Result<(i32, i32), String> {

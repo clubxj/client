@@ -192,7 +192,7 @@ unsafe fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
             return call_original(hwnd, msg, wparam, lparam);
         }
         WM_MOUSEMOVE => {
-            let (x, y) = (lparam.0 as u16 as i32, (lparam.0 >> 16) as u16 as i32);
+            let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
             memory_manager().set_mouse_position(x, y);
             return call_original(hwnd, msg, wparam, lparam);
         }
@@ -335,7 +335,7 @@ unsafe fn draw_frame() {
             });
         }
 
-        if cursor != cursor_style::OFF && mouse.0 > -1 && mouse.1 > -1 {
+        if cursor != cursor_style::OFF && mouse.0 != ipc::MOUSE_UNSEEN && mouse.1 != ipc::MOUSE_UNSEEN {
             let (mouse_x, mouse_y) = (mouse.0 - offset_x, mouse.1 - offset_y_top_down);
             if mouse_x > -1 && mouse_y > -1 && mouse_x < width && mouse_y < height {
                 draw_cursor(

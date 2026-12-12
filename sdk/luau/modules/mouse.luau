@@ -48,10 +48,11 @@ local idle_goal = 0
 
 function Mouse.position(): Point?
 	local conn = connection()
-	if conn.mouse_x < 0 then
+	local x, y = conn.mouse_x, conn.mouse_y
+	if x == nil or y == nil then
 		return nil
 	end
-	return Point.new(conn.mouse_x, conn.mouse_y)
+	return Point.new(x, y)
 end
 
 local function planned_ms(distance: number): number

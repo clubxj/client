@@ -290,11 +290,17 @@ local function pick_cell(heat: { [number]: number }, origin: Point, mouse: Point
 	local sx, sy = math.max(math.sqrt(vx / total), 1), math.max(math.sqrt(vy / total), 1)
 	local reach = Track.MOUSE_PULL * math.max(sx, sy)
 	sx, sy = sx * Track.CENTER_SPREAD, sy * Track.CENTER_SPREAD
+	local nearest = math.huge
+	if mouse then
+		for _, key in keys do
+			nearest = math.min(nearest, Point.distance(cell_center(key, origin, size), mouse))
+		end
+	end
 	return Random.weighted(keys, function(key: number): number
 		local p = cell_center(key, origin, size)
 		local w = heat_weight(heat[key]) * math.exp(-0.5 * (((p.x - x) / sx) ^ 2 + ((p.y - y) / sy) ^ 2))
 		if mouse then
-			w *= math.exp(-Point.distance(p, mouse) / reach)
+			w *= math.exp(-(Point.distance(p, mouse) - nearest) / reach)
 		end
 		return w
 	end)

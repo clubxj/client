@@ -195,8 +195,8 @@ export type Connection = {
 	protocol: number,
 	width: number,
 	height: number,
-	mouse_x: number,
-	mouse_y: number,
+	mouse_x: number?,
+	mouse_y: number?,
 	offsets_found: boolean?,
 }
 
