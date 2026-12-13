@@ -70,6 +70,7 @@ for _, meat in ipairs(Quetzal.MEATS) do
 end
 table.freeze(Quetzal.MEAT_NAMES)
 Quetzal.PITRI = { id = 13135, option = "Recharge-whistle", tile = { x = 1558, y = 3046, plane = 2 } }
+Quetzal.GUILD_BANK = { x = 1544, y = 3040, plane = 0 }
 Quetzal.GUILD_RADIUS = 40
 Quetzal.LAND_TIMEOUT_MS = 12000
 Quetzal.RECHARGE_SETTLE_MS = { 1200, 2000 }
@@ -767,14 +768,14 @@ local function fly_to_guild(): boolean
 	end, Quetzal.LAND_TIMEOUT_MS, Quetzal.POLL_MS)
 end
 
-local function walk_to_pitri(): (boolean, string?)
+local function walk_to(tile: Host.NavTile, what: string): (boolean, string?)
 	local options = table.clone(WALK)
-	options.near, options.plane = 3, Quetzal.PITRI.tile.plane
-	local ok, walked = pcall(Walker.walk, Quetzal.PITRI.tile, options)
+	options.near, options.plane = 3, tile.plane
+	local ok, walked = pcall(Walker.walk, tile, options)
 	if not ok then
 		return false, tostring(walked)
 	end
-	return walked, if walked then nil else "couldn't walk to Soar Leader Pitri"
+	return walked, if walked then nil else `couldn't walk to {what}`
 end
 
 local function feed_pitri(max: number): (boolean, string?)
@@ -800,7 +801,7 @@ local function feed_pitri(max: number): (boolean, string?)
 	return true, nil
 end
 
-local function restore(stash: Stash?, picks: Picks)
+local function restore(stash: Stash?, picks: Picks, at_guild: boolean)
 	local held = unnoted_meat()
 	local leftover: Picks = {}
 	for _, pick in ipairs(picks) do
@@ -811,6 +812,12 @@ local function restore(stash: Stash?, picks: Picks)
 	end
 	if stash == nil and #leftover == 0 then
 		return
+	end
+	if at_guild then
+		local walked, why = walk_to(Quetzal.GUILD_BANK, "the Hunter Guild's bank")
+		if not walked then
+			Log.log("Quetzal", why or "couldn't walk to the Hunter Guild's bank")
+		end
 	end
 	if not Bankmain.open(nil, WALK) then
 		error("Quetzal: couldn't open a bank to put the inventory back", 0)
@@ -862,13 +869,13 @@ function Quetzal.recharge(): (boolean, string?)
 		return false, "no meat or quetzal feed"
 	end
 	fly_to_guild()
-	local walked, why = walk_to_pitri()
+	local walked, why = walk_to(Quetzal.PITRI.tile, "Soar Leader Pitri")
 	local fed = false
 	if walked then
 		fed, why = feed_pitri(capacity.max)
 	end
 	recharge.at = nil
-	restore(stash, picks)
+	restore(stash, picks, walked)
 	return fed, why
 end
 

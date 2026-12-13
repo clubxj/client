@@ -53,13 +53,14 @@ Quetzal.CAPACITY = {
 Quetzal.MEATS = { { name = "Raw dashing kebbit", charges = 3 }, ... }
 Quetzal.MEAT_NAMES = { ["Raw dashing kebbit"] = true, ... }
 Quetzal.PITRI = { id = 13135, option = "Recharge-whistle", tile = { x = 1558, y = 3046, plane = 2 } }
+Quetzal.GUILD_BANK = { x = 1544, y = 3040, plane = 0 }
 Quetzal.GUILD_RADIUS = 40
 Quetzal.LAND_TIMEOUT_MS = 12000
 Quetzal.RECHARGE_SETTLE_MS = { 1200, 2000 }
 ```
 Widget ids, the NPC, whistle ids and options, the inventory container, the last-site varbit, the charge chat lines, the built-sites varp and the sites that need building, and timings. `ASK_LIMIT` and `ASK_RANGE` bound the hover search for a nameless Renu.
 
-For recharging: the whistle's name in the transport data (for `exclude`); each chargeable whistle's maximum, its recharge point range and the chance of using that range rather than the last charge; the meats Soar Leader Pitri takes and the charges each gives, best first; Pitri's NPC id, option and tile; how near Pitri's tile a whistle flight counts as landed, and how long it waits; the pause for Pitri to take the meat. `CAPACITY`, `MEATS` and `MEAT_NAMES` are frozen.
+For recharging: the whistle's name in the transport data (for `exclude`); each chargeable whistle's maximum, its recharge point range and the chance of using that range rather than the last charge; the meats Soar Leader Pitri takes and the charges each gives, best first; Pitri's NPC id, option and tile; where to stand for the guild's bank; how near Pitri's tile a whistle flight counts as landed, and how long it waits; the pause for Pitri to take the meat. `CAPACITY`, `MEATS` and `MEAT_NAMES` are frozen.
 
 ## Quetzal.is_open
 
@@ -322,7 +323,7 @@ Definition:
 ```luau
 function Quetzal.recharge(): (boolean, string?)
 ```
-Fills the whistle up at Soar Leader Pitri. Unnoted meat already held counts first; the rest is withdrawn at the nearest bank, most charges per item first, with one more item when that falls short. When the meat needs more slots than are free, everything but the whistle is deposited first and noted. Then it flies to the Hunter Guild while a charge is left, walks to Pitri and uses `Recharge-whistle`. Afterwards a bank (the guild's, the nearest) takes back withdrawn meat Pitri didn't use and gives back what was deposited, noted items as notes. Items are withdrawn in their old slot order, a run of the same item in one withdrawal, so the bank fills the slots as they were; `InventoryLayout.reorder` then fixes any left out of place (around a slot that was empty). Walks never use the whistle. Raises when the deposited items can't be taken back. False and the reason when no bank opens, the bank has no meat (`recharge_due` is false from then on), the walk fails or Pitri takes nothing.
+Fills the whistle up at Soar Leader Pitri. Unnoted meat already held counts first; the rest is withdrawn at the nearest bank, most charges per item first, with one more item when that falls short. When the meat needs more slots than are free, everything but the whistle is deposited first and noted. Then it flies to the Hunter Guild while a charge is left, walks to Pitri and uses `Recharge-whistle`. Afterwards the guild's bank, walked to because a teleport to another bank can look a tick or two quicker, takes back withdrawn meat Pitri didn't use and gives back what was deposited, noted items as notes. Items are withdrawn in their old slot order, a run of the same item in one withdrawal, so the bank fills the slots as they were; `InventoryLayout.reorder` then fixes any left out of place (around a slot that was empty). Walks never use the whistle. Raises when the deposited items can't be taken back. False and the reason when no bank opens, the bank has no meat (`recharge_due` is false from then on), the walk fails or Pitri takes nothing.
 
 Example:
 ```luau

@@ -3594,9 +3594,10 @@ function Transports.whistle(choice: Choice): (boolean, boolean?)
 	log_saving(t.name, choice)
 	if Quetzal.recharge_due() then
 		local recharged, why = Quetzal.recharge()
-		if not recharged then
-			Log.log("Transports", `{t.name}: no recharge ({why or "unknown"}), flying on what's left`)
+		if recharged then
+			return true, nil
 		end
+		Log.log("Transports", `{t.name}: no recharge ({why or "unknown"}), flying on what's left`)
 		if within(lib("@volcren/player").position(), to, Transports.ARRIVED_NEAR) then
 			return true, nil
 		end
