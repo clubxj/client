@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::pathfinding::{DIRECTIONS, Tile};
 
-pub const ROOM: u8 = 4;
+pub const ROOM: u8 = 8;
 pub const HARBOUR: i32 = 12;
 pub const MARGIN: i32 = 48;
 pub const MAX_SPAN: i32 = 2048;
