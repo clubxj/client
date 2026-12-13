@@ -100,6 +100,7 @@
 - [Balloon](balloon.md)
 - [Bankmain](bankmain.md)
 - [BankList](bank_list.md)
+- [BankRefill](bank_refill.md)
 - [BankpinKeypad](bankpin_keypad.md)
 - [Bankpouch](bankpouch.md)
 - [BoatSelection](boat_selection.md)
