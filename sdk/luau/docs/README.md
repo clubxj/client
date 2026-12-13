@@ -112,6 +112,7 @@
 - [Fairyring](fairyring.md)
 - [Gnomeglider](gnomeglider.md)
 - [Grandexchange](grandexchange.md)
+- [Gravestone](gravestone.md)
 - [HuntsmansKit](huntsmans_kit.md)
 - [Itemretrieval](itemretrieval.md)
 - [Jewellerybox](jewellerybox.md)
