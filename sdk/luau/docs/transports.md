@@ -650,6 +650,21 @@ local Transports = require("@volcren/transports")
 print(Transports.buy_for_climb({ x = 3304, y = 3117, plane = 0 }, { x = 3304, y = 3115, plane = 0 }, "Go-through"))
 ```
 
+## Transports.return_falcon
+
+Definition:
+```luau
+function Transports.return_falcon(): boolean
+```
+Gives a hired falcon and its glove back to Matthias with `Quick-falcon`, which is free and has no dialogue while the glove is worn. True at once when no glove is worn. `Walker.walk` calls it just before clicking a climb: the Piscatoris falconry pen's stile refuses anyone wearing the glove ("I should return the glove I borrowed from the falconer before leaving."). Teleporting out takes the glove off by itself. The gloves, weapon and shield the falcon replaced stay in the inventory, and gloves can't go on while the glove is worn.
+
+Example:
+```luau
+local Transports = require("@volcren/transports")
+
+print(Transports.return_falcon())
+```
+
 ## Transports.locked_guard
 
 Definition:

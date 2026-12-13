@@ -58,6 +58,10 @@ Transports.PASS_COINS = 5
 Transports.PASS_FREE_SLOTS = 1
 Transports.PASS_OPTION = "Buy-pass"
 Transports.PASS_TIMEOUT_MS = 10000
+Transports.FALCON_GLOVES = { [10023] = true, [10024] = true } :: { [number]: boolean }
+Transports.FALCONER = "Matthias"
+Transports.FALCON_OPTION = "Quick-falcon"
+Transports.FALCON_TIMEOUT_MS = 10000
 Transports.GUARDS = {
 	["Talk-to Haris 7985"] = { varbit = 6076, open = 1, option = "Can I go in?" },
 } :: { [string]: { varbit: number, open: number, option: string } }
@@ -3715,6 +3719,39 @@ function Transports.buy_for_climb(from: Host.NavTile, to: Host.NavTile, option: 
 	while not holds_pass((held_counts())) do
 		if time() >= deadline then
 			return fail(Transports.PASS_ITEM, "didn't get one")
+		end
+		sleep(50)
+	end
+	return true
+end
+
+local function holds_falcon(): boolean
+	for _, item in ipairs(Host.item_container(Transports.WORN) or {}) do
+		if Transports.FALCON_GLOVES[item.id] then
+			return true
+		end
+	end
+	return false
+end
+
+function Transports.return_falcon(): boolean
+	if not holds_falcon() then
+		return true
+	end
+	local Npcs = lib("@volcren/npcs")
+	local me = lib("@volcren/player").position()
+	local falconer: Host.Npc? = if me then Npcs.nearest(Transports.FALCONER, me) else nil
+	if falconer == nil then
+		return fail("falcon", `{Transports.FALCONER} isn't near to take it back`)
+	end
+	Log.log("Transports", `returning the falcon to {Transports.FALCONER}`)
+	if not Npcs.interact(falconer, Transports.FALCON_OPTION) then
+		return fail("falcon", `couldn't {Transports.FALCON_OPTION} on {Transports.FALCONER}`)
+	end
+	local deadline = time() + Transports.FALCON_TIMEOUT_MS
+	while holds_falcon() do
+		if time() >= deadline then
+			return fail("falcon", "wasn't taken back")
 		end
 		sleep(50)
 	end
