@@ -6,7 +6,7 @@ use crate::{
     api::{Api, ApiError, Config, Stats, StoreScript, models::Quote},
     fake_api::{FakeServer, Reply, Request},
     injectors::Pinned,
-    session::{self, Prepared, asks_first, restart_quote, revision_dir, sha256_hex, start_block},
+    session::{self, Prepared, asks_first, restart_listing, revision_dir, sha256_hex, start_block},
 };
 
 const SCRIPT_ID: &str = "7d081fdd-59de-4a4e-9c29-b2f92d9bc697";
@@ -670,27 +670,21 @@ fn a_community_script_never_runs_without_a_warning() {
 }
 
 #[test]
-fn a_restart_ends_the_old_session_before_it_asks_for_the_quote() {
+fn a_restart_ends_the_old_session_and_starts_nothing() {
     let fake = Server::healthy().start();
     let api = api(&fake);
 
-    let restart = restart_quote(
-        &api,
-        std::path::Path::new(BUNDLED),
-        "s1",
-        SCRIPT_ID,
-        false,
-        Some(4),
-    )
-    .expect("quote")
-    .expect("listed");
+    let restart = restart_listing(&api, "s1", SCRIPT_ID, false, Some(4))
+        .expect("listing")
+        .expect("listed");
     assert_eq!(restart.script.id, SCRIPT_ID);
-    assert_eq!(restart.quoted.quote.required, 30_000);
-
-    let paths: Vec<String> = fake.requests().into_iter().map(|r| r.path).collect();
-    let end = paths.iter().position(|p| p.ends_with("/s1/end")).unwrap();
-    let quoted = paths.iter().position(|p| p.ends_with("/quote")).unwrap();
-    assert!(end < quoted, "the quote must not count the old session");
+    let posts: Vec<String> = fake
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.path)
+        .collect();
+    assert_eq!(posts, ["/launcher/sessions/s1/end"]);
 }
 
 #[test]
@@ -698,47 +692,25 @@ fn a_restart_of_a_script_no_longer_listed_finds_nothing() {
     let fake = Server::healthy().start();
     let api = api(&fake);
 
-    let found = restart_quote(
-        &api,
-        std::path::Path::new(BUNDLED),
-        "s1",
-        "not-listed",
-        false,
-        None,
-    )
-    .expect("quote");
+    let found = restart_listing(&api, "s1", "not-listed", false, None).expect("listing");
     assert_eq!(found, None);
 }
 
 #[test]
 fn a_restart_reads_the_manifest_only_when_the_live_revision_is_not_cached() {
     let fake = Server::healthy().start();
-    let cached = restart_quote(
-        &api(&fake),
-        std::path::Path::new(BUNDLED),
-        "s1",
-        SCRIPT_ID,
-        false,
-        Some(4),
-    )
-    .expect("quote")
-    .expect("listed");
+    let cached = restart_listing(&api(&fake), "s1", SCRIPT_ID, false, Some(4))
+        .expect("listing")
+        .expect("listed");
     assert_eq!(cached.manifest, None);
     assert_eq!(
         fake.count("GET", &format!("/launcher/scripts/{SCRIPT_ID}/manifest")),
         0
     );
 
-    let published = restart_quote(
-        &api(&fake),
-        std::path::Path::new(BUNDLED),
-        "s1",
-        SCRIPT_ID,
-        false,
-        Some(3),
-    )
-    .expect("quote")
-    .expect("listed");
+    let published = restart_listing(&api(&fake), "s1", SCRIPT_ID, false, Some(3))
+        .expect("listing")
+        .expect("listed");
     assert_eq!(published.manifest.expect("manifest").revision, 4);
     assert_eq!(
         fake.count("GET", &format!("/launcher/scripts/{SCRIPT_ID}/manifest")),
@@ -749,16 +721,9 @@ fn a_restart_reads_the_manifest_only_when_the_live_revision_is_not_cached() {
 #[test]
 fn a_restart_of_a_community_script_asks_for_the_list_the_account_may_read() {
     let fake = Server::healthy().start();
-    let restart = restart_quote(
-        &api(&fake),
-        std::path::Path::new(BUNDLED),
-        "s1",
-        COMMUNITY_ID,
-        true,
-        None,
-    )
-    .expect("quote")
-    .expect("listed");
+    let restart = restart_listing(&api(&fake), "s1", COMMUNITY_ID, true, None)
+        .expect("listing")
+        .expect("listed");
     assert!(restart.script.community);
     assert_eq!(fake.count("GET", "/launcher/scripts?community=true"), 0);
 
@@ -768,16 +733,9 @@ fn a_restart_of_a_community_script_asks_for_the_list_the_account_may_read() {
     }
     .start();
     assert!(
-        restart_quote(
-            &api(&fake),
-            std::path::Path::new(BUNDLED),
-            "s1",
-            COMMUNITY_ID,
-            true,
-            None
-        )
-        .expect("quote")
-        .is_some()
+        restart_listing(&api(&fake), "s1", COMMUNITY_ID, true, None)
+            .expect("listing")
+            .is_some()
     );
     assert_eq!(fake.count("GET", "/launcher/scripts?community=true"), 1);
 }

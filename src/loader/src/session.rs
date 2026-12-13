@@ -152,46 +152,36 @@ pub fn quote(api: &Api, bundled: &Path, script_id: &str) -> Result<Quoted, ApiEr
 
 #[derive(Debug, PartialEq)]
 pub struct Restart {
+    pub me: Me,
     pub script: StoreScript,
-    pub quoted: Quoted,
     pub manifest: Option<ScriptManifest>,
 }
 
-pub fn restart_quote(
+pub fn restart_listing(
     api: &Api,
-    bundled: &Path,
     old_session: &str,
     script_id: &str,
     community: bool,
     cached_revision: Option<i64>,
 ) -> Result<Option<Restart>, ApiError> {
-    thread::scope(|scope| {
-        let _ = api.end_session(old_session);
-        let quote = scope.spawn(|| api.quote(script_id));
-        let me = api.me()?;
-        let Some(script) = api
-            .scripts(community && me.can_browse_community())?
-            .into_iter()
-            .find(|s| s.id == script_id)
-        else {
-            return Ok(None);
-        };
-        let manifest = match script.revision {
-            Some(revision) if cached_revision == Some(revision) => None,
-            _ => Some(api.manifest(script_id)?),
-        };
-        let quote = joined(quote)?;
-        let injector = pinned_for(api, bundled, &quote);
-        Ok(Some(Restart {
-            script,
-            quoted: Quoted {
-                me,
-                quote,
-                injector,
-            },
-            manifest,
-        }))
-    })
+    let _ = api.end_session(old_session);
+    let me = api.me()?;
+    let Some(script) = api
+        .scripts(community && me.can_browse_community())?
+        .into_iter()
+        .find(|s| s.id == script_id)
+    else {
+        return Ok(None);
+    };
+    let manifest = match script.revision {
+        Some(revision) if cached_revision == Some(revision) => None,
+        _ => Some(api.manifest(script_id)?),
+    };
+    Ok(Some(Restart {
+        me,
+        script,
+        manifest,
+    }))
 }
 
 pub fn start_block(script: &StoreScript, quote: &Quote, microcredits: i64) -> Option<String> {

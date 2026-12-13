@@ -390,7 +390,10 @@ impl LoaderApp {
                 },
             )
             .when(run.store.is_none(), |this| {
-                this.child(widgets::weak("Run from a local file, not billed."))
+                this.child(widgets::weak(match &run.source {
+                    Some(Source::Store(_)) => "Nothing is billed until it starts.",
+                    _ => "Run from a local file, not billed.",
+                }))
             })
     }
 
@@ -759,6 +762,16 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
         ("run-configuring", |app| {
             fakes::add_run(app, None, true);
+        }),
+        ("run-waiting-no-settings", |app| {
+            let id = fakes::add_run(app, None, false);
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.form = None;
+            run.source = Some(Source::Store(super::store_page::fake_script(
+                "Snapshot script",
+                180_000,
+            )));
+            fakes::on_page(app, id, RunPage::Overview);
         }),
         ("run-grid", |app| {
             let id = fakes::add_run(app, None, true);

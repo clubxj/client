@@ -127,10 +127,10 @@ impl LoaderApp {
             3 => "3rd".to_owned(),
             n => format!("{n}th"),
         };
-        let title = if prompt.start.replaces.is_some() {
-            "Restart session"
-        } else if extra {
+        let title = if extra {
             "Extra session"
+        } else if prompt.old_price.is_some() {
+            "Price changed"
         } else {
             "Run without the proxy"
         };
@@ -263,11 +263,10 @@ impl LoaderApp {
 }
 
 #[cfg(test)]
-fn pending(script: StoreScript, replaces: Option<u64>) -> PendingStart {
+fn pending(script: StoreScript) -> PendingStart {
     PendingStart {
         script,
         target: super::store_page::fake_target(4242),
-        replaces,
         run: None,
         launch: Launch::default(),
         injector: crate::injectors::Pinned {
@@ -279,12 +278,12 @@ fn pending(script: StoreScript, replaces: Option<u64>) -> PendingStart {
 }
 
 #[cfg(test)]
-fn prompt(app: &mut LoaderApp, replaces: Option<u64>, fee: i64, nth: i64, old_price: Option<i64>) {
+fn prompt(app: &mut LoaderApp, fee: i64, nth: i64, old_price: Option<i64>) {
     app.page = Page::Store;
     app.targets = vec![super::store_page::fake_target(4242)];
     app.store.loaded = true;
     app.start_prompt = Some(StartPrompt {
-        start: pending(super::store_page::fake_script("Miner", 180_000), replaces),
+        start: pending(super::store_page::fake_script("Miner", 180_000)),
         price: 180_000,
         fee,
         nth,
@@ -296,26 +295,23 @@ fn prompt(app: &mut LoaderApp, replaces: Option<u64>, fee: i64, nth: i64, old_pr
 pub(super) fn snapshots() -> Vec<super::snapshots::State> {
     vec![
         ("dialog-extra-session", |app| {
-            prompt(app, None, 2_000_000, 2, None)
+            prompt(app, 2_000_000, 2, None)
         }),
-        ("dialog-restart-session", |app| {
-            prompt(app, Some(1), 0, 1, Some(120_000))
+        ("dialog-price-changed", |app| {
+            prompt(app, 0, 1, Some(120_000))
         }),
-        ("dialog-restart-extra", |app| {
-            prompt(app, Some(1), 2_000_000, 3, Some(120_000))
+        ("dialog-price-changed-extra", |app| {
+            prompt(app, 2_000_000, 3, Some(120_000))
         }),
         ("dialog-community-warning", |app| {
             app.page = Page::Store;
             app.targets = vec![super::store_page::fake_target(4242)];
             app.store.loaded = true;
-            app.warning = Some(pending(
-                StoreScript {
-                    community: true,
-                    author: "someone".into(),
-                    ..super::store_page::fake_script("Brazier helper", 70_000)
-                },
-                None,
-            ));
+            app.warning = Some(pending(StoreScript {
+                community: true,
+                author: "someone".into(),
+                ..super::store_page::fake_script("Brazier helper", 70_000)
+            }));
         }),
     ]
 }

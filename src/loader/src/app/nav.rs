@@ -288,4 +288,87 @@ mod tests {
         app.handle_events();
         assert!(!app.busy && !app.scanning);
     }
+
+    fn ended_run(app: &mut LoaderApp, store: Option<(i64, i64, i64)>) -> u64 {
+        fake_run(app, 4120, "Miner", running(false), store, 3);
+        let run = app.runs.last_mut().unwrap();
+        if let Some(script) = run.script.as_mut() {
+            script.finish_now();
+        }
+        run.finished = Some((Ok(()), false));
+        run.id
+    }
+
+    fn listed(settings: serde_json::Value) -> session::Restart {
+        session::Restart {
+            me: super::super::snapshots::me(),
+            script: super::super::store_page::fake_script("Miner", 240_000),
+            manifest: Some(crate::api::models::ScriptManifest {
+                revision: 4,
+                manifest: settings,
+            }),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_restarted_store_script_waits_with_the_settings_it_ran_with(cx: &mut TestAppContext) {
+        let mut app = app(cx);
+        let old = ended_run(&mut app, Some((180_000, 0, 0)));
+        let spec = serde_json::json!({
+            "fields": [{ "id": "ore", "type": "text", "label": "Ore", "default": "Iron" }]
+        });
+        let ran_with = serde_json::json!({ "ore": "Coal" });
+        let mut form = crate::form::Form::new(spec.clone(), ran_with.as_object());
+        form.title = "Miner".into();
+        app.run_by_id_mut(old).unwrap().form = Some(form);
+
+        app.restart_listed(old, listed(serde_json::json!({ "settings": spec })));
+
+        let waiting = app.run().unwrap();
+        let id = waiting.id;
+        assert_ne!(id, old);
+        assert!(waiting.is_configuring());
+        assert_eq!(
+            serde_json::Value::Object(waiting.form.as_ref().unwrap().remembered()),
+            ran_with
+        );
+        assert_eq!(app.page, Page::Run(RunPage::Tools(ToolsTab::Settings)));
+        assert_eq!(app.starting, None);
+        assert_eq!(app.replaced_price(id), Some(180_000));
+
+        app.close_replaced(id);
+        assert!(app.run_by_id(old).is_none());
+        assert_eq!(app.active_run, Some(id));
+    }
+
+    #[gpui_kit::test]
+    fn a_restarted_script_without_settings_still_waits_for_start(cx: &mut TestAppContext) {
+        let mut app = app(cx);
+        let old = ended_run(&mut app, Some((180_000, 0, 0)));
+        app.restart_listed(old, listed(serde_json::json!({})));
+        assert!(app.run().unwrap().is_configuring());
+        assert_eq!(app.starting, None);
+        assert_eq!(app.page, Page::Run(RunPage::Overview));
+    }
+
+    #[gpui_kit::test]
+    fn a_restarted_file_waits_once_and_cancelling_keeps_the_old_run(cx: &mut TestAppContext) {
+        let mut app = app(cx);
+        let old = ended_run(&mut app, None);
+        app.run_by_id_mut(old).unwrap().file = Some(ScriptFile::default());
+
+        app.restart_run(old);
+        let waiting = app.active_run.unwrap();
+        assert_ne!(waiting, old);
+        assert!(app.run().unwrap().is_configuring());
+
+        app.go(Page::History, Some(old));
+        app.restart_run(old);
+        assert_eq!(app.active_run, Some(waiting));
+        assert_eq!(app.runs.len(), 2);
+
+        app.answer_form(waiting, crate::form::Outcome::Cancelled);
+        assert_eq!(app.runs.len(), 1);
+        assert_eq!(app.runs[0].id, old);
+    }
 }

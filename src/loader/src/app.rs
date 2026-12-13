@@ -190,7 +190,6 @@ enum Event {
     StoreStarted {
         pid: u32,
         script: Box<StoreScript>,
-        replaces: Option<u64>,
         run: Option<u64>,
         launch: Box<Launch>,
         result: Result<Prepared, String>,
@@ -221,10 +220,9 @@ enum Event {
         code: Box<crate::queue_share::Code>,
         result: Result<Box<queue_page::Inspected>, ApiError>,
     },
-    RestartQuoted {
+    RestartListed {
         run: u64,
         result: Result<Option<session::Restart>, ApiError>,
-        proxy_lost: bool,
     },
     Heartbeat {
         session_id: String,
@@ -310,6 +308,7 @@ struct Run {
     file: Option<ScriptFile>,
     form: Option<crate::form::Form>,
     form_sent: Option<serde_json::Value>,
+    replaces: Option<u64>,
     last_breaks: Option<(injector::form::BreakPlan, Instant)>,
     exit: Option<injector::form::Exit>,
     finished: Option<(Result<(), String>, bool)>,
@@ -353,6 +352,7 @@ impl Run {
             file: None,
             form: None,
             form_sent: None,
+            replaces: None,
             last_breaks: None,
             exit: None,
             finished: None,
@@ -427,6 +427,13 @@ impl Run {
 
     fn is_configuring(&self) -> bool {
         self.script.is_none() && !self.agent
+    }
+
+    fn start_hint(&self) -> String {
+        match self.form {
+            Some(_) => format!("Set up {}, then press Start.", self.title),
+            None => format!("Press Start to run {}.", self.title),
+        }
     }
 
     fn stop(&mut self) {
@@ -629,7 +636,6 @@ const WAITING_FOR_BROWSER: &str = "Waiting for you to sign in in the browser…"
 struct PendingStart {
     script: StoreScript,
     target: Target,
-    replaces: Option<u64>,
     run: Option<u64>,
     launch: Launch,
     injector: crate::injectors::Pinned,
@@ -1840,6 +1846,9 @@ impl LoaderApp {
     }
 
     fn restart_run(&mut self, id: u64) {
+        if let Some(waiting) = self.runs.iter().find(|run| run.replaces == Some(id)) {
+            return self.show_run(waiting.id);
+        }
         let Some(run) = self.run_by_id(id) else {
             return;
         };
@@ -1856,32 +1865,18 @@ impl LoaderApp {
             .manifests
             .get(&script_id)
             .map(|(revision, _)| *revision);
-        let proxied = self.proxied_target(run.target.as_ref());
         self.starting = run.target.as_ref().map(|t| t.client.pid);
         self.active_run = Some(id);
         self.log_tab = LogTab::Run(id);
-        self.remember_form(id);
-        let helper = self.settings.helper.clone();
-        self.api_job(move |api| {
-            let result = session::restart_quote(
+        self.api_job(move |api| Event::RestartListed {
+            run: id,
+            result: session::restart_listing(
                 &api,
-                std::path::Path::new(&helper),
                 &session_id,
                 &script_id,
                 community,
                 cached_revision,
-            );
-            let pinned = result
-                .as_ref()
-                .ok()
-                .and_then(Option::as_ref)
-                .and_then(|restart| restart.quoted.injector.as_ref().ok());
-            let proxy_lost = quoted_proxy_lost(proxied.as_ref(), pinned);
-            Event::RestartQuoted {
-                run: id,
-                result,
-                proxy_lost,
-            }
+            ),
         });
     }
 
@@ -1891,22 +1886,13 @@ impl LoaderApp {
             .map(|target| (target.clone(), self.settings.clone()))
     }
 
-    fn restart_quoted(&mut self, id: u64, restart: session::Restart, proxy_lost: bool) {
+    fn restart_listed(&mut self, id: u64, restart: session::Restart) {
         let session::Restart {
+            me,
             mut script,
-            quoted:
-                session::Quoted {
-                    me,
-                    quote,
-                    injector,
-                },
             manifest,
         } = restart;
         self.refresh_me(me);
-        let injector = match injector {
-            Ok(injector) => injector,
-            Err(error) => return self.script_error(format!("Couldn't restart: {error}")),
-        };
         if let Some(fetched) = manifest {
             match injector::manifest::Manifest::parse(fetched.manifest) {
                 Ok(manifest) => {
@@ -1923,43 +1909,22 @@ impl LoaderApp {
         let Some(run) = self.run_by_id(id) else {
             return;
         };
-        let (Some(old_price), Some(target)) =
-            (run.store.as_ref().map(|s| s.price), run.target.clone())
-        else {
-            return;
+        let Some(target) = run.pid().and_then(|pid| self.free_client(pid)).cloned() else {
+            return self.script_error("Couldn't restart: its client is gone or busy.");
         };
-        let values = match (&manifest.settings, self.form_values(id)) {
-            (None, _) => serde_json::json!({}),
-            (Some(spec), Some((ran_with, values))) if *spec == ran_with => values,
-            (Some(_), _) => {
-                let title = script.title.clone();
-                self.configure_store_script(script, target, &manifest);
-                self.close_run(id);
-                return self.script_error(format!(
-                    "{title}'s settings changed since it last ran. Check them, then press Start."
-                ));
-            }
-        };
-        let start = PendingStart {
-            script,
-            target,
-            replaces: Some(id),
-            run: None,
-            launch: Launch::with(values),
-            injector,
-            proxy_lost,
-        };
-        self.start_at_quote(start, Some(old_price), quote);
+        self.remember_form(id);
+        self.configure_store_script(script, target, &manifest, Some(id));
     }
 
-    fn form_values(&self, id: u64) -> Option<(serde_json::Value, serde_json::Value)> {
-        let form = self.run_by_id(id)?.form.as_ref()?;
-        let crate::form::Outcome::Submitted(values) =
-            form.submitted(&self.layouts, &self.known_items)
-        else {
-            return None;
-        };
-        Some((form.spec().clone(), values))
+    fn replaced_price(&self, id: u64) -> Option<i64> {
+        let old = self.run_by_id(id)?.replaces?;
+        Some(self.run_by_id(old)?.store.as_ref()?.price)
+    }
+
+    fn close_replaced(&mut self, id: u64) {
+        if let Some(old) = self.run_by_id_mut(id).and_then(|run| run.replaces.take()) {
+            self.close_run(old);
+        }
     }
 
     fn quote_store_script(
@@ -1998,7 +1963,7 @@ impl LoaderApp {
         }) {
             Some((_, manifest)) => {
                 let manifest = manifest.clone();
-                self.configure_store_script(script, target, &manifest);
+                self.configure_store_script(script, target, &manifest, None);
             }
             None => {
                 self.starting = Some(target.client.pid);
@@ -2026,7 +1991,7 @@ impl LoaderApp {
                     revision: Some(fetched.revision),
                     ..script
                 };
-                self.configure_store_script(script, target, &manifest);
+                self.configure_store_script(script, target, &manifest, None);
             }
             Err(error) => self.start_failed(&script.title, error),
         }
@@ -2037,17 +2002,23 @@ impl LoaderApp {
         script: StoreScript,
         target: Target,
         manifest: &injector::manifest::Manifest,
+        replaces: Option<u64>,
     ) {
-        let Some(spec) = manifest.settings.clone() else {
+        if manifest.settings.is_none() && replaces.is_none() {
             return self.quote_store_script(script, target, None, serde_json::json!({}));
-        };
+        }
         let title = script.title.clone();
         let id = self.next_run_id();
         let mut run = Run::new(id, title.clone(), None, Some(target), None, &self.settings);
         run.source = Some(Source::Store(script));
-        run.form = Some(self.settings_form(spec, &title));
+        run.replaces = replaces;
+        run.form = manifest
+            .settings
+            .clone()
+            .map(|spec| self.settings_form(spec, &title));
         run.info(format!(
-            "Set up {title}, then press Start. Nothing is billed until it starts."
+            "{} Nothing is billed until it starts.",
+            run.start_hint()
         ));
         self.add_run(run);
     }
@@ -2092,7 +2063,6 @@ impl LoaderApp {
         let PendingStart {
             script,
             target,
-            replaces,
             run,
             launch,
             injector,
@@ -2101,7 +2071,7 @@ impl LoaderApp {
         let pid = target.client.pid;
         self.starting = Some(pid);
         self.info(format!("Starting {}…", script.title));
-        if let Some(run) = run.or(replaces).and_then(|id| self.run_by_id_mut(id)) {
+        if let Some(run) = run.and_then(|id| self.run_by_id_mut(id)) {
             run.info("Loading…");
         }
         let warned = script.community.then_some(script.revision).flatten();
@@ -2123,7 +2093,6 @@ impl LoaderApp {
             Event::StoreStarted {
                 pid,
                 script: Box::new(script),
-                replaces,
                 run,
                 launch: Box::new(launch),
                 result,
@@ -2178,16 +2147,22 @@ impl LoaderApp {
     }
 
     fn add_run(&mut self, run: Run) {
-        self.active_run = Some(run.id);
-        self.log_tab = LogTab::Run(run.id);
-        self.page = Page::Run(if run.is_configuring() && run.form.is_some() {
+        let id = run.id;
+        self.runs.push(run);
+        self.show_run(id);
+    }
+
+    fn show_run(&mut self, id: u64) {
+        let Some(run) = self.run_by_id(id) else {
+            return;
+        };
+        let page = if run.is_configuring() && run.form.is_some() {
             RunPage::Tools(ToolsTab::Settings)
         } else {
             RunPage::Overview
-        });
-        self.runs.push(run);
-        self.sidebar_open = false;
-        self.queue_sidebar_open = false;
+        };
+        self.log_tab = LogTab::Run(id);
+        self.go(Page::Run(page), Some(id));
     }
 
     fn drive_xp(&mut self) {
@@ -3357,14 +3332,13 @@ impl LoaderApp {
                         self.confirmed.forget(&id);
                     }
                 }
-                Event::StoreStarted { pid, script, replaces, run, launch, result } => {
+                Event::StoreStarted { pid, script, run, launch, result } => {
                     self.starting = None;
                     let started = match result {
                         Ok(prepared) => {
                             let started = self.run_prepared(pid, &script, prepared, run, *launch);
-                            if let (Some(new), Some(old)) = (started, replaces) {
-                                self.carry_form(old, new);
-                                self.close_run(old);
+                            if let Some(new) = started {
+                                self.close_replaced(new);
                             }
                             started
                         }
@@ -3393,8 +3367,9 @@ impl LoaderApp {
                             self.refresh_me(me);
                             match injector {
                                 Ok(injector) => {
-                                    let start = PendingStart { script: *script, target: *target, replaces: None, run, launch: Launch::with(values), injector, proxy_lost };
-                                    self.start_at_quote(start, None, quote);
+                                    let start = PendingStart { script: *script, target: *target, run, launch: Launch::with(values), injector, proxy_lost };
+                                    let old_price = run.and_then(|id| self.replaced_price(id));
+                                    self.start_at_quote(start, old_price, quote);
                                 }
                                 Err(error) => self.start_failed(&script.title, error),
                             }
@@ -3403,10 +3378,10 @@ impl LoaderApp {
                         Err(error) => self.start_failed(&script.title, error),
                     }
                 }
-                Event::RestartQuoted { run, result, proxy_lost } => {
+                Event::RestartListed { run, result } => {
                     self.starting = None;
                     match result {
-                        Ok(Some(restart)) => self.restart_quoted(run, restart, proxy_lost),
+                        Ok(Some(restart)) => self.restart_listed(run, restart),
                         Ok(None) => self.script_error("Couldn't restart: the script is no longer available to this account."),
                         Err(ApiError::SignedOut(why)) => self.sign_out(Some(why)),
                         Err(error) => self.script_error(format!("Couldn't restart: {error}")),
@@ -4011,13 +3986,6 @@ impl LoaderApp {
         }
     }
 
-    fn carry_form(&mut self, from: u64, to: u64) {
-        let form = run_in(&mut self.runs, Some(from)).and_then(|r| r.form.take());
-        if let Some(run) = run_in(&mut self.runs, Some(to)) {
-            run.form = form;
-        }
-    }
-
     fn remember_form(&mut self, id: u64) {
         if let Some(form) = self.run_by_id(id).and_then(|r| r.form.as_ref()) {
             let (title, remembered) = (form.title.clone(), form.remembered());
@@ -4307,17 +4275,10 @@ impl LoaderApp {
             return;
         };
         self.remember_form(id);
-        let previous = self.form_values(id);
-        self.run_file(file, &target, Some(id), previous);
+        self.run_file(file, &target, Some(id));
     }
 
-    fn run_file(
-        &mut self,
-        file: ScriptFile,
-        target: &Target,
-        replaces: Option<u64>,
-        previous: Option<(serde_json::Value, serde_json::Value)>,
-    ) {
+    fn run_file(&mut self, file: ScriptFile, target: &Target, replaces: Option<u64>) {
         let name = file.name();
         let path = std::path::Path::new(&file.path);
         let manifest = if path.is_file() {
@@ -4341,23 +4302,18 @@ impl LoaderApp {
         );
         run.source = Some(Source::File(file.clone()));
         run.file = Some(file.clone());
-        let values = match (&manifest.settings, previous) {
-            (None, _) => Some(manifest.defaults()),
-            (Some(spec), Some((ran_with, values))) if *spec == ran_with => Some(values),
-            (Some(_), _) => None,
-        };
-        if let Some(spec) = manifest.settings.clone() {
-            run.form = Some(self.settings_form(spec, &name));
-            if values.is_none() {
-                run.info(format!("Set up {name}, then press Start."));
-            }
+        run.replaces = replaces;
+        run.form = manifest
+            .settings
+            .clone()
+            .map(|spec| self.settings_form(spec, &name));
+        let waits = run.form.is_some() || replaces.is_some();
+        if waits {
+            run.info(run.start_hint());
         }
         self.add_run(run);
-        if let Some(old) = replaces {
-            self.close_run(old);
-        }
-        if let Some(values) = values {
-            self.start_file(id, &file, target, values);
+        if !waits {
+            self.start_file(id, &file, target, manifest.defaults());
         }
     }
 
@@ -4396,6 +4352,7 @@ impl LoaderApp {
                     run.started = Instant::now();
                     run.info(format!("Running {name}…"));
                 }
+                self.close_replaced(id);
             }
             Err(error) => {
                 if let Some(run) = self.run_by_id_mut(id) {

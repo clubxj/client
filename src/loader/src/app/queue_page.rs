@@ -594,7 +594,6 @@ impl LoaderApp {
         self.start_store_script(PendingStart {
             script: ready.script,
             target,
-            replaces: None,
             run: None,
             launch: Launch { values, resume },
             injector,

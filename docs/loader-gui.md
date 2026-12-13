@@ -46,7 +46,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - The API counts microcredits (1,000,000 per credit); `price` is microcredits per hour. The server tells a loader below its `API_VERSION` to update.
 - A run asks `GET /launcher/scripts/:id/quote` first: only the server knows author/grantee/tester pricing and the account's open sessions. The quote carries the current balance. A quoted fee means another session is open; the loader confirms before starting.
 - The listing's `can_access` decides whether Run is enabled; the server's `min_balance_minutes` decides; the loader only words the refusal.
-- Restart ends the old session again (idempotent), re-reads the listing, the quote and, unless cached, the manifest, and prompts when the price changed or a fee applies. The old run closes only once the new one starts. It reuses the form's values, unless the manifest's settings spec changed, when it opens a configuring run instead, so a script never gets values made for another spec.
+- Restart never starts a script: it opens a configuring run, even for a script without settings, filled with the values the old run had. For a store script it first ends the old session again (idempotent), so the quote Start asks for doesn't count it, and re-reads the listing and, unless cached, the manifest. The old run closes only once the new one starts, so cancelling keeps its log, and Start prompts when the price changed since the old run.
 - Store files are AES-256-GCM encrypted, downloaded on every start, never written to disk and sent to the injector over stdin (`MODULES`). The revision cache folder is empty and only anchors relative `require`.
 - Community scripts: the warning's acceptance is stored per script and revision (`Confirmed`). `session::prepare` refuses a session whose started revision isn't the confirmed one, so a revision published after the warning never runs unseen.
 - One script per client, enforced across processes by a lock file ([mcp.md](mcp.md)). A store start in progress holds its client.
@@ -103,7 +103,6 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Loot tables
 
-- The form keeps a `loot_table` field's manifest spec and holds the built grid beside it, since Restart compares specs to decide whether a configuring run is needed.
 - Rows are keyed by item name, not id: the wiki lists drops by name, and one item has many ids (noted forms, variants).
 - The wiki's bucket API cuts any `limit` above 5000 to 5000 without an error, so queries page until one comes back short, up to `MAX_PAGES`. An NPC id with no page, or a page with no drop lines, fails the table.
 - Every section of a page is merged in: the wiki copies shared drop tables into each page's lines, and a monster with a drop table of its own has a page of its own. Noted drops carry the plain item name, so they share the item's row.
