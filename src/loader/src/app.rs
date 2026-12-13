@@ -597,17 +597,15 @@ fn swap_agent(
 ) -> Result<(), String> {
     let pinned_settings = settings.with_helper(&pinned.path);
     let wanted = backend::agent_version(target, &pinned_settings)?;
-    if target.client.version.as_deref() == Some(wanted.as_str()) {
-        return Ok(());
-    }
-    backend::load(target, &pinned_settings, cursor)
-        .map(|_| ())
-        .map_err(|e| {
+    if target.client.version.as_deref() != Some(wanted.as_str()) {
+        backend::load(target, &pinned_settings, cursor).map_err(|e| {
             format!(
                 "Couldn't load the agent of injector {}: {e}",
                 pinned.version
             )
-        })
+        })?;
+    }
+    backend::wait_for_agent(target, &pinned_settings)
 }
 
 fn loses_proxy(target: &Target, settings: &Settings, pinned: &crate::injectors::Pinned) -> bool {
@@ -2103,6 +2101,9 @@ impl LoaderApp {
         let pid = target.client.pid;
         self.starting = Some(pid);
         self.info(format!("Starting {}…", script.title));
+        if let Some(run) = run.or(replaces).and_then(|id| self.run_by_id_mut(id)) {
+            run.info("Loading…");
+        }
         let warned = script.community.then_some(script.revision).flatten();
         let (settings, cursor) = (self.settings.clone(), self.cursor);
         self.api_job(move |api| {

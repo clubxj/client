@@ -1,6 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
 
-use injector::Client;
+use injector::{Client, Connection};
 use serde::{Deserialize, Serialize};
 
 #[cfg(windows)]
@@ -22,6 +26,36 @@ fn run_args(
     }
     if let Some(sdk) = sdk {
         command.arg("--sdk").arg(sdk);
+    }
+}
+
+const AGENT_READY_TIMEOUT: Duration = Duration::from_secs(60);
+const AGENT_READY_POLL: Duration = Duration::from_millis(500);
+
+pub fn wait_for_agent(target: &Target, settings: &Settings) -> Result<(), String> {
+    wait_until_scanned(AGENT_READY_TIMEOUT, AGENT_READY_POLL, || {
+        agent_status(target, settings)
+    })
+}
+
+fn wait_until_scanned(
+    timeout: Duration,
+    poll: Duration,
+    mut status: impl FnMut() -> Result<Option<Connection>, String>,
+) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        let connection = status()?.ok_or("The client closed or its agent failed to start.")?;
+        if connection.offsets_found.is_some() {
+            return Ok(());
+        }
+        if start.elapsed() >= timeout {
+            return Err(format!(
+                "The agent wasn't ready after {} seconds. Restart the client and try again.",
+                timeout.as_secs()
+            ));
+        }
+        thread::sleep(poll);
     }
 }
 
@@ -150,6 +184,40 @@ mod tests {
         let mut saved = with("saved.exe");
         saved.resolve_paths(with(""));
         assert_eq!(saved.helper, "saved.exe");
+    }
+
+    fn status(offsets_found: Option<bool>) -> Result<Option<Connection>, String> {
+        Ok(Some(Connection {
+            version: String::new(),
+            protocol: 0,
+            width: 0,
+            height: 0,
+            mouse_x: None,
+            mouse_y: None,
+            offsets_found,
+        }))
+    }
+
+    #[test]
+    fn a_start_waits_until_the_agent_finished_its_scan() {
+        for done in [true, false] {
+            let mut answers = [None, None, Some(done)].into_iter();
+            let waited = wait_until_scanned(Duration::from_secs(60), Duration::ZERO, || {
+                status(answers.next().expect("polled after the scan ended"))
+            });
+            assert_eq!(waited, Ok(()));
+            assert_eq!(answers.next(), None);
+        }
+    }
+
+    #[test]
+    fn a_start_gives_up_on_an_agent_that_is_gone_or_never_ready() {
+        let wait = |answer: fn() -> Result<Option<Connection>, String>| {
+            wait_until_scanned(Duration::ZERO, Duration::ZERO, answer)
+        };
+        assert!(wait(|| status(None)).unwrap_err().contains("wasn't ready"));
+        assert!(wait(|| Ok(None)).unwrap_err().contains("closed"));
+        assert_eq!(wait(|| Err("no helper".into())), Err("no helper".into()));
     }
 
     #[test]

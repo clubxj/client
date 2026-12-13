@@ -270,6 +270,10 @@ pub fn connection(target: &Target, settings: &Settings) -> Result<Option<Connect
     call(target, settings, "status", &[])
 }
 
+pub fn agent_status(target: &Target, settings: &Settings) -> Result<Option<Connection>, String> {
+    connection(target, settings)
+}
+
 pub fn state(target: &Target, settings: &Settings) -> Result<GameState, String> {
     call(target, settings, "state", &[])
 }

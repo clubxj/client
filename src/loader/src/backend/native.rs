@@ -114,6 +114,10 @@ pub fn set_cursor(target: &Target, _settings: &Settings, cursor: &Cursor) -> Res
     injector::set_cursor(target.client.pid, cursor)
 }
 
+pub fn agent_status(target: &Target, settings: &Settings) -> Result<Option<Connection>, String> {
+    helper_call(settings, &["status", &target.client.pid.to_string()])
+}
+
 pub fn state(target: &Target, _settings: &Settings) -> Result<GameState, String> {
     injector::game_state(target.client.pid)
 }
