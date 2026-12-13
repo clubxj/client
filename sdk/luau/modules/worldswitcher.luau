@@ -466,6 +466,7 @@ end
 local CONFIRM_TIMEOUT_MS = 1800
 local DISMISS_TIMEOUT_MS = 1200
 local REFUSED = "Please choose a different world."
+local BUSY = "Please finish what you're doing before using the World Switcher."
 
 local function last_uid(): number
 	local newest = 0
@@ -489,13 +490,21 @@ local function warning(): (Widget?, number?)
 	return text, tonumber(number)
 end
 
-local function refused(since: number): boolean
+local function said(text: string, since: number): boolean
 	for _, m in chat_messages() or {} do
-		if m.uid > since and string.find(m.text, REFUSED, 1, true) then
+		if m.uid > since and string.find(m.text, text, 1, true) then
 			return true
 		end
 	end
 	return false
+end
+
+local function refused(since: number): boolean
+	return said(REFUSED, since)
+end
+
+local function busy(since: number): boolean
+	return said(BUSY, since)
 end
 
 local function dismiss_warning(): boolean
@@ -565,7 +574,7 @@ local function confirm(world: number, since: number)
 	local button: Widget? = nil
 	wait_until(function()
 		button = confirm_button(world)
-		return button ~= nil or hopping() or warning() ~= nil or refused(since)
+		return button ~= nil or hopping() or warning() ~= nil or refused(since) or busy(since)
 	end, CONFIRM_TIMEOUT_MS)
 	if button then
 		Random.sleep(150, 500)
@@ -590,6 +599,9 @@ local function hop(world: number, fail_cooldown: boolean): string
 	local since = last_uid()
 	Mouse.click()
 	confirm(world, since)
+	if busy(since) then
+		return "busy"
+	end
 	if not hopping() and check_refusal(world, since) then
 		return "refused"
 	end
@@ -598,6 +610,9 @@ local function hop(world: number, fail_cooldown: boolean): string
 	end
 	if hopping() then
 		return "moving"
+	end
+	if busy(since) then
+		return "busy"
 	end
 	if check_refusal(world, since) then
 		return "refused"
@@ -646,6 +661,10 @@ function WorldSwitcher.switch(world: number): boolean
 		local result = hop(world, attempt == HOP_ATTEMPTS)
 		if result == "ok" then
 			return true
+		end
+		if result == "busy" then
+			Log.log("WorldSwitcher", "the game won't switch worlds until the player finishes what they're doing")
+			return false
 		end
 		if result ~= "failed" then
 			return false

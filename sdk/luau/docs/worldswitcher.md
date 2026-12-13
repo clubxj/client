@@ -286,7 +286,7 @@ function WorldSwitcher.switch(world: number): boolean
 ```
 Hops to `world`: opens and sorts the switcher, scrolls to the row, clicks it, confirms the "switch to World N?" box when asked, and waits to arrive. True at once when already there. False during cooldown, for a blocked world, a skill total world above your total, or a greyed-out row.
 
-A refusal (a "World N is a..." warning, dismissed by ESC or Cancel as Biometrics picks, or the chat's "Please choose a different world.") blocks the world for the rest of the script. A hop that fails before starting (row not found, no "Switch" hover, never starts) is retried up to 3 times with a random pause, then the world is blocked too. A hop that started but didn't arrive in time is neither retried nor blocked.
+A refusal (a "World N is a..." warning, dismissed by ESC or Cancel as Biometrics picks, or the chat's "Please choose a different world.") blocks the world for the rest of the script. A hop that fails before starting (row not found, no "Switch" hover, never starts) is retried up to 3 times with a random pause, then the world is blocked too. A hop that started but didn't arrive in time is neither retried nor blocked. When the chat says "Please finish what you're doing before using the World Switcher." the player is busy, such as at a salvaging hook, so it returns false at once and blocks nothing: retrying the same world failed every time, and blocking worlds for it once shut a salvaging script out of every world it tried for an hour.
 
 Example:
 ```luau
