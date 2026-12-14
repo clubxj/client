@@ -22,6 +22,9 @@ pub enum Entry {
     Line {
         text: String,
     },
+    Loot {
+        report: injector::ledger::Report,
+    },
     End {
         error: Option<String>,
         stopped: bool,
@@ -192,6 +195,7 @@ mod tests {
             .map(|s| match s.entry {
                 Entry::Start { .. } => "start",
                 Entry::Line { .. } => "line",
+                Entry::Loot { .. } => "loot",
                 Entry::End { .. } => "end",
             })
             .collect()

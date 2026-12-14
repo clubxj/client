@@ -733,6 +733,7 @@ fn run_script(args: &[&str]) -> ExitCode {
             }
         }
     }
+    let from_loader = first.starts_with(form::SCRIPT_PREFIX);
     let source = match first
         .strip_prefix(form::SCRIPT_PREFIX)
         .map(|len| len.trim().parse::<usize>())
@@ -807,7 +808,6 @@ fn run_script(args: &[&str]) -> ExitCode {
         }
     };
 
-    let stdout = std::io::stdout();
     let name = script_path
         .as_deref()
         .and_then(std::path::Path::file_name)
@@ -815,19 +815,28 @@ fn run_script(args: &[&str]) -> ExitCode {
             || "script.luau".into(),
             |n| n.to_string_lossy().into_owned(),
         );
+    let print = |line: String| {
+        let mut out = std::io::stdout().lock();
+        let _ = write!(out, "{line}{}", form::ENTRY_END);
+        let _ = out.flush();
+    };
+    #[cfg(windows)]
+    let loot = pid
+        .filter(|_| from_loader)
+        .map(|pid| injector::loot_tracker::LootTracker::start(pid, print));
+    #[cfg(not(windows))]
+    let _ = from_loader;
     let result = injector::sandbox::run_with_modules(
         &name,
         &source,
         pid,
-        move |line| {
-            let mut out = stdout.lock();
-            let _ = write!(out, "{line}{}", form::ENTRY_END);
-            let _ = out.flush();
-        },
+        print,
         script_path.as_deref(),
         sdk_dir.as_deref(),
         modules,
     );
+    #[cfg(windows)]
+    drop(loot);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

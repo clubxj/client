@@ -18,6 +18,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `update.rs`, `update/` | Signed manifest, Linux archive, Windows MSI |
 | `backend/` | `Settings` and the platform facade: `native.rs` (Windows, the `injector` lib), `wine.rs` (Linux helper) |
 | `mcp.rs`, `mcp/`, `workspace.rs`, `agent_runs.rs`, `approval.rs` | `loader mcp` ([mcp.md](mcp.md)), the run records the window reads and the window that approves spending credits |
+| `earnings.rs`, `app/loot_page.rs` | The Loot tracker tab: pricing a run's `LOOT` report ([injector-and-sandbox.md](injector-and-sandbox.md)) |
 | `log_view.rs`, `vars.rs`, `script_log.rs`, `inventory.rs`, `widgets.rs`, `packets.rs` | Development inspectors |
 | `fake_api.rs`, `flow_tests.rs` | Test API and flow tests |
 
@@ -25,6 +26,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 - The window draws no frames while minimised or on a hidden workspace, so nothing billing-critical runs in `tick`.
 - `LoaderApp::tick` (events, script events, queues, xp, inspector polls, the 30 s autosave) runs at the start of every render, so a click that changes what a poll watches acts on the next frame. Threads call `Wake::wake` or `wake_after`; the wake loop keeps only the earliest deadline, and every tick asks again for what it still needs.
+- Anything that redraws the window also redraws the trackers, hovering included, so their rates divide by the run's clock in whole seconds and hold still between seconds.
 - Each store run has its own thread (`session::keep`): heartbeat every `heartbeat_seconds` (clamped 10 to 120), stats from `report_stats`, stop when the server ends the session or after `GIVE_UP_AFTER` (4 min) without a successful beat, before the server's 5 min timeout.
 - PIN, lamp and `http_request` are answered on the script's output thread, since a script blocks until answered. Nothing a script asks for waits for the window.
 - All `Api` calls block and run on `api_job` threads.

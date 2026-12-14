@@ -134,6 +134,9 @@ pub struct ObjDef {
     pub copy: bool,
     pub placeholder: bool,
     pub two_handed: bool,
+    pub wearable: bool,
+    pub tradeable: bool,
+    pub drinkable: bool,
     pub named_after: Option<u16>,
 }
 
@@ -267,6 +270,7 @@ pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
             0 => {
                 def.named_after = (0..3).find(|&i| templated[i]).and_then(|i| links[i]);
                 def.two_handed = wear == [Some(WEAPON_SLOT), Some(SHIELD_SLOT)];
+                def.wearable = wear[0].is_some();
                 return Some(def);
             }
             2 => def.name = Some(r.string()?),
@@ -282,10 +286,12 @@ pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
                 def.placeholder |= copy && op == 149;
             }
             1 | 4..=8 | 24 | 26 | 75 | 78 | 79 | 90..=95 | 99 | 110..=112 => r.skip(2)?,
-            3 | 9 | 30..=39 => {
+            3 | 9 | 30..=34 => {
                 r.string()?;
             }
-            15 | 16 | 65 | 160 | 251 => {}
+            35..=39 => def.drinkable |= r.string()? == "Drink",
+            65 => def.tradeable = true,
+            15 | 16 | 160 | 251 => {}
             12 | 44 | 46 | 47 | 49..=54 | 100..=109 => r.skip(4)?,
             27 | 42 | 113..=115 => r.skip(1)?,
             23 | 25 => r.skip(3)?,
@@ -427,6 +433,18 @@ mod tests {
         assert!(decode_obj(&hex("0d030e0500")).unwrap().two_handed);
         assert!(!decode_obj(&hex("0d0300")).unwrap().two_handed);
         assert!(!decode_obj(&hex("0d040e0600")).unwrap().two_handed);
+    }
+
+    #[test]
+    fn reads_whether_an_item_is_worn_traded_or_drunk() {
+        let flags = |text: &str| {
+            let def = decode_obj(&hex(text)).unwrap();
+            (def.wearable, def.tradeable, def.drinkable)
+        };
+        assert_eq!(flags("0d0300"), (true, false, false));
+        assert_eq!(flags("4100"), (false, true, false));
+        assert_eq!(flags("234472696e6b0000"), (false, false, true));
+        assert_eq!(flags("234561740000"), (false, false, false));
     }
 
     #[test]

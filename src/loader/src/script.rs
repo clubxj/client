@@ -110,6 +110,7 @@ pub enum ScriptEvent {
     Exit(injector::form::Exit),
     Breaks(injector::form::BreakPlan),
     Counters(Vec<injector::form::Counter>),
+    Loot(injector::ledger::Report),
     Notify(injector::form::Notification),
     Finished {
         result: Result<(), String>,
@@ -515,6 +516,12 @@ impl Script {
                         }
                     };
                 }
+                if let Some(payload) = line.strip_prefix(injector::ledger::PREFIX) {
+                    return match injector::ledger::parse(payload) {
+                        Some(report) => ScriptEvent::Loot(report),
+                        None => ScriptEvent::Output(format!("Bad loot from the script: {payload}")),
+                    };
+                }
                 if let Some(payload) = line.strip_prefix(injector::form::NOTIFY_PREFIX) {
                     return match injector::form::parse_notification(payload) {
                         Some(notification) => ScriptEvent::Notify(notification),
@@ -584,12 +591,12 @@ fn is_out_of_memory(line: &str) -> bool {
 #[cfg(test)]
 impl Script {
     pub fn idle(paused: bool) -> Self {
-        let mut child = std::process::Command::new("true")
+        let mut child = std::process::Command::new("cat")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .expect("`true` runs");
+            .expect("`cat` runs");
         let stdin = child.stdin.take().expect("piped");
         Self {
             process: Process::new(child),
@@ -660,6 +667,7 @@ mod tests {
                     ScriptEvent::Counters(counters) => {
                         lines.push(format!("counters {}", counters.len()))
                     }
+                    ScriptEvent::Loot(report) => lines.push(format!("loot {}", report.items.len())),
                     ScriptEvent::Notify(notification) => {
                         lines.push(format!("notify {notification:?}"))
                     }

@@ -47,6 +47,7 @@ mod dialogs;
 mod editor;
 mod feedback_page;
 mod inbox_page;
+mod loot_page;
 mod nav;
 mod output;
 mod queue_page;
@@ -64,6 +65,7 @@ use shared::*;
 
 enum Event {
     Scanned(Scan),
+    Prices(Result<Arc<crate::loot::Prices>, String>),
     Loaded {
         pid: u32,
         result: Result<LoadReport, String>,
@@ -317,10 +319,11 @@ struct Run {
     xp: crate::xp::XpTracker,
     breaks: crate::breaks::BreaksTracker,
     counters: crate::counters::CountersTracker,
+    loot: Option<injector::ledger::Report>,
     started: Instant,
     ended: Option<Instant>,
     names: Vec<String>,
-    xp_next: Instant,
+    xp_read: Option<Duration>,
     xp_reading: bool,
     editors: crate::layouts::Editors,
     agent: bool,
@@ -361,10 +364,11 @@ impl Run {
             xp: Default::default(),
             breaks: Default::default(),
             counters: Default::default(),
+            loot: None,
             started: now,
             ended: None,
             names: Vec::new(),
-            xp_next: now,
+            xp_read: None,
             xp_reading: false,
             editors: Default::default(),
             agent: false,
@@ -462,8 +466,27 @@ impl Run {
             .saturating_duration_since(self.started)
     }
 
+    fn whole_seconds(&self) -> Duration {
+        Duration::from_secs(self.run_time().as_secs())
+    }
+
+    fn until_next_second(&self) -> Duration {
+        Duration::from_secs(1) - Duration::from_nanos(self.run_time().subsec_nanos().into())
+    }
+
     fn loaded_target(&self) -> Option<&Target> {
         self.target.as_ref().filter(|t| t.client.loaded.is_some())
+    }
+
+    fn start_xp_read(&mut self) -> Option<Target> {
+        let second = self.whole_seconds();
+        if self.xp_reading || self.xp_read == Some(second) {
+            return None;
+        }
+        let target = self.loaded_target()?.clone();
+        self.xp_reading = true;
+        self.xp_read = Some(second);
+        Some(target)
     }
 
     fn session_id(&self) -> Option<&str> {
@@ -973,7 +996,6 @@ pub(crate) const UI_FONT_KEY: &str = "ui_font";
 const CONFIRMED_KEY: &str = "community_confirmed";
 pub(crate) const HTTP_WHITELIST_KEY: &str = "http_whitelist";
 
-const XP_READ_EVERY: Duration = Duration::from_secs(5);
 const RESCAN_EVERY: Duration = Duration::from_secs(5);
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 
@@ -1349,6 +1371,7 @@ enum ToolsTab {
     Prayer,
     Breaks,
     Trackers,
+    Loot,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1433,6 +1456,7 @@ pub struct LoaderApp {
     inbox: inbox_page::Inbox,
     gpu: Option<String>,
     icons: crate::icons::Icons,
+    prices: crate::earnings::PriceFeed,
     layouts: crate::layouts::Layouts,
     layouts_unreadable: bool,
     known_items: crate::layouts::Known,
@@ -1572,6 +1596,7 @@ impl LoaderApp {
             followed_tab: (Page::NoClient, None),
             breaks_tab: BreaksTab::Breaks,
             icons: Default::default(),
+            prices: Default::default(),
             layouts,
             layouts_unreadable: layouts_unreadable.is_some(),
             known_items: Default::default(),
@@ -2170,26 +2195,15 @@ impl LoaderApp {
     }
 
     fn drive_xp(&mut self) {
-        let now = Instant::now();
         let mut reads = Vec::new();
         for run in &mut self.runs {
             if !run.is_running() {
                 continue;
             }
-            self.wake.wake_after(Duration::from_secs(1));
-            let Some(target) = run.loaded_target() else {
-                continue;
-            };
-            if run.xp_reading || now < run.xp_next {
-                self.wake.wake_after(
-                    run.xp_next
-                        .saturating_duration_since(now)
-                        .max(Duration::from_millis(250)),
-                );
-                continue;
+            self.wake.wake_after(run.until_next_second());
+            if let Some(target) = run.start_xp_read() {
+                reads.push((run.id, target));
             }
-            reads.push((run.id, target.clone()));
-            run.xp_reading = true;
         }
         for (id, target) in reads {
             self.background(move |settings| Event::XpState {
@@ -2231,6 +2245,11 @@ impl LoaderApp {
                 Entry::Line { text } => {
                     if let Some(run) = self.agent_run(&file) {
                         run.info(text);
+                    }
+                }
+                Entry::Loot { report } => {
+                    if let Some(run) = self.agent_run(&file) {
+                        run.loot = Some(report);
                     }
                 }
                 Entry::End { error, stopped } => {
@@ -2996,6 +3015,12 @@ impl LoaderApp {
         });
     }
 
+    fn poll_prices(&mut self) {
+        if self.prices.start(Instant::now()) {
+            self.api_job(|_| Event::Prices(crate::loot::prices()));
+        }
+    }
+
     fn scan(&mut self) {
         self.scanning = true;
         self.last_scan = Instant::now();
@@ -3476,7 +3501,6 @@ impl LoaderApp {
                     let mut levels = Vec::new();
                     if let Some(run) = self.run_by_id_mut(id) {
                         run.xp_reading = false;
-                        run.xp_next = Instant::now() + XP_READ_EVERY;
                         if let Ok(state) = &result {
                             for name in feedback::names_of(state) {
                                 if !run.names.contains(&name) {
@@ -3503,8 +3527,7 @@ impl LoaderApp {
                             if account.is_some() {
                                 run.account = account;
                             }
-                            let elapsed = run.run_time();
-                            run.xp.update(skills, elapsed);
+                            run.xp.update(skills);
                         }
                     }
                     if !levels.is_empty() {
@@ -3563,6 +3586,7 @@ impl LoaderApp {
                     }
                 }
                 Event::Icons { pictures, error } => self.icons.finish(Instant::now(), pictures, error),
+                Event::Prices(result) => self.prices.finish(Instant::now(), result),
                 Event::LayoutRead { run, kind, result } => {
                     if let Some(editors) = editors_of(&mut self.runs, Some(run)) {
                         match kind {
@@ -3797,9 +3821,9 @@ impl LoaderApp {
                         run.exit = Some(exit);
                     }
                     ScriptEvent::Counters(counters) => {
-                        let elapsed = run.run_time();
-                        run.counters.update(counters, elapsed);
+                        run.counters.update(counters);
                     }
+                    ScriptEvent::Loot(report) => run.loot = Some(report),
                     ScriptEvent::Notify(notification) => {
                         let event = match crate::notifications::Event::from_script(notification) {
                             crate::notifications::Event::Message(text) => {
@@ -4620,6 +4644,7 @@ impl LoaderApp {
         self.poll_script_log();
         self.poll_inventory();
         self.poll_icons();
+        self.poll_prices();
         self.poll_widget_mouse();
         self.poll_hider();
         self.poll_proxy();
@@ -4671,6 +4696,42 @@ impl LoaderApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run_started(ago: Duration) -> Run {
+        let target = clients::target(4120, "Game client", Some("2026.11.20-abc1234"), false);
+        let mut run = Run::new(
+            1,
+            "Miner".into(),
+            None,
+            Some(target),
+            None,
+            &Settings::default(),
+        );
+        run.started = Instant::now() - ago;
+        run
+    }
+
+    #[test]
+    fn rates_hold_still_until_the_run_clock_shows_a_new_second() {
+        let mut run = run_started(Duration::from_millis(90_100));
+        assert_eq!(run.whole_seconds(), Duration::from_secs(90));
+        let wait = run.until_next_second();
+        assert!(wait > Duration::ZERO && wait <= Duration::from_millis(900));
+        run.started -= wait;
+        assert_eq!(run.whole_seconds(), Duration::from_secs(91));
+    }
+
+    #[test]
+    fn skills_are_read_once_in_each_second_and_never_twice_at_once() {
+        let mut run = run_started(Duration::from_millis(90_100));
+        assert!(run.start_xp_read().is_some());
+        run.started -= Duration::from_secs(1);
+        assert!(run.start_xp_read().is_none());
+        run.xp_reading = false;
+        assert!(run.start_xp_read().is_some());
+        run.xp_reading = false;
+        assert!(run.start_xp_read().is_none());
+    }
 
     #[test]
     fn find_ignores_ascii_case_like_lowercasing_does() {

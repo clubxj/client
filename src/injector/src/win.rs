@@ -1824,6 +1824,16 @@ pub fn item_families(pid: u32, ids: &[i32]) -> Result<Vec<crate::config::ItemFam
     ))
 }
 
+pub fn every_item_def(pid: u32) -> Result<BTreeMap<i32, crate::config::ObjDef>, String> {
+    let ids = config_ids(pid, crate::config::OBJ_ARCHIVE)?;
+    let files = config_files(pid, crate::config::OBJ_ARCHIVE, &ids)?;
+    Ok(ids
+        .into_iter()
+        .zip(files)
+        .filter_map(|(id, data)| Some((id, crate::config::decode_obj(&data?)?)))
+        .collect())
+}
+
 pub fn varbits_of(
     pid: u32,
     varp: u16,

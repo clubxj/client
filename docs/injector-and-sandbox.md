@@ -4,7 +4,7 @@ Library and CLI for everything outside the client: find clients, inject the agen
 
 - Real code only on Windows. Elsewhere `sandbox.rs`'s `offline` module stubs every call, so the loader builds natively. On Linux the real work is `injector.exe` under Wine. The native binary is shipped only as the release's `checker` (see `check`), and lets the loader's tests run Luau with no client.
 - **The agent is embedded.** With the `agent` feature (default on) and a Windows target, `build.rs` runs a nested `cargo build -p agent` with the outer profile into `target/embedded-agent` (the outer build holds the lock on `target`), and `main.rs` `include_bytes!`s it, so `injector.exe` can only load the agent it was built with. Stable Cargo can't depend on a built cdylib. The loader links the library without the feature, so the Windows loader's MSVC build never needs the MinGW agent and always injects through `injector.exe load`.
-- Pure logic (`async_input`, `nav`, `prices`, `bank_pin`, `devtools`, `form`, `http`, `antiban`) stays free of Win32 so it is tested natively; Win32 lives in `win.rs`.
+- Pure logic (`async_input`, `nav`, `prices`, `bank_pin`, `devtools`, `form`, `http`, `antiban`, `ledger`, `item_catalog`) stays free of Win32 so it is tested natively; Win32 lives in `win.rs`.
 
 ## Map
 
@@ -21,6 +21,7 @@ Library and CLI for everything outside the client: find clients, inject the agen
 | `sea.rs` | `sea_route`: routes for a boat's hull across open sea; `sea_room`: how much open water is around a tile |
 | `form.rs`, `manifest.rs`, `account.rs`, `http.rs`, `prices.rs`, `antiban.rs` | Lines and formats shared with the loader |
 | `bank_pin.rs`, `bank_pin_overlay.rs`, `lamp.rs`, `house.rs` | PIN entry and its cover, lamp skills, house pieces |
+| `loot_tracker.rs`, `ledger.rs`, `item_catalog.rs` | What a run earned and spent: the thread that reads the client, the pure bookkeeping, which item ids are the same thing |
 | `debug_shapes.rs`, `devtools.rs` | A run's world drawings; the loader's dev overlays |
 
 ## Mechanisms and why
@@ -48,6 +49,13 @@ Library and CLI for everything outside the client: find clients, inject the agen
 - **Entry swaps**: the account folder is found by duplicating client handles until one is a file under `users\<digits>` below a drive-root profile folder, so a numeric Windows user name doesn't match. Fails while logged out.
 - **Overlay layers**: `draw_batch`, `draw_rect`, `draw_line` and `draw_lines` take `layer = "world" | "ui"` (default world). The bank PIN cover and the loader's dev readouts are UI pixels.
 - **World shapes** (`publish_world`): anything drawn on tiles is sent as world shapes, never as projected pixels, which would stay put while the camera moves and the script is busy. The loader's tile layers go to `VIEW`, and `scene_tiles` with no layers clears it. A run's `debug_shapes` go to `SCRIPT` only while `script_debugging()` is on; the `DEBUG` line republishes the last list, so the toggle hides and restores them while the script is busy.
+- **Loot tracker** (`ledger.rs`): what a run earned and spent is the difference in everything the account holds, summed over every storage, so moves between storages cancel out and no script has to report anything. It compares states instead of adding up changes, so a missed change corrects itself.
+  - A storage the client hasn't been sent yet (the bank until it opens) joins the baseline at its first opening. The bank arrives whole in one tick and a deposit always lands in a later one, so whatever changed after the opening tick is undone to get the baseline. Items put in a deposit box while the bank is unseen are held as deposited and settled when it opens.
+  - The client drops the bank's container when it closes, so a missing container means unchanged, never empty. The looting bag is the exception: an empty one has no container even while its window is open.
+  - Potions and charged jewellery count in doses, so decanting and partial use come out right; notes count as the item and bank placeholders as nothing. `item_catalog.rs` derives this from the item definitions' names, so new items need no table.
+  - Items in a gravestone or an unfinished Grand Exchange offer are reported as held, neither earned nor spent. Runes, bolts and quiver ammo in pouches, coffers and the potion storage are read from variables. Charges inside weapons aren't sent to the client, so charging one counts as spending at that moment.
+  - The potion storage is a fixed varp per potion (`POTION_STORAGE`), taken from the client script that lists it (3750). Add a row when the game adds a potion, or storing that potion reads as spending it.
+  - Switching account starts the count over; a hop or relogin doesn't, and nothing is read until the inventory has arrived again.
 
 ## Sandbox boundary
 
@@ -68,6 +76,7 @@ Usage: `injector run [--script <path>] [--sdk <dir>] [pid]`. Lines are `\u{1e}`-
 - After the script, stdin carries `ANTIBAN`, `PRICES`, `ACCOUNTS`, `DEBUG`, `SKIP`, `UPDATE` (`form_update()`), `FINISH` (`finish_requested()` turns true and stays true), `PAUSE <0|1>`; any other line answers the pending request. When stdin closes the run exits at once, so it never outlives its loader.
 - **Pause** is cooperative: under Wine the loader's child is `start.exe`, and Windows has no signal to suspend it. A run prints `PAUSABLE` once it has read the script, and the loader sends `PAUSE` only to such a run, since an older injector would take the line as a reply. While paused, the Luau interrupt holds the script at its next instruction and the input worker before its next input; a host call already running finishes first. `time()` leaves out paused time.
 - `report_notification` writes a `NOTIFY` line (`form::Notification`, validated on both sides); the loader alone decides whether it reaches the user's webhook. A drop's `id` is optional, since loaders read lines from injectors pinned to releases that don't send it; only a drop with one can be announced in the VOLCREN Discord.
+- A run the loader started writes `LOOT <json>` (`ledger::Report`) at most once a second when the totals change, and once more at its end. Hand runs don't. The loader prices it, because a price request from the injector would share the single reply channel with a script waiting for a PIN.
 - `report_exit("done" | "blocked", reason?)` writes `EXIT`. The loader treats a clean exit without one as done, and an error or a kill as failed.
 - A script error goes to stderr as `FAILED <error>`, running to the end of stderr, and the loader shows only that. Stderr also carries the injector's progress lines, such as the landmass build, so a crash or an older injector without the line falls back to the last stderr lines, where those lines read as part of the failure.
 

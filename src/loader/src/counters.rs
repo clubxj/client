@@ -5,7 +5,6 @@ use injector::form::Counter;
 #[derive(Default)]
 pub struct CountersTracker {
     counters: Vec<Counter>,
-    read_at: Duration,
 }
 
 pub struct CounterRow {
@@ -16,9 +15,8 @@ pub struct CounterRow {
 }
 
 impl CountersTracker {
-    pub fn update(&mut self, counters: Vec<Counter>, at: Duration) {
+    pub fn update(&mut self, counters: Vec<Counter>) {
         self.counters = counters;
-        self.read_at = at;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -43,8 +41,8 @@ impl CountersTracker {
         }
     }
 
-    pub fn rows(&self) -> Vec<CounterRow> {
-        let hours = self.read_at.as_secs_f64() / 3600.0;
+    pub fn rows(&self, time: Duration) -> Vec<CounterRow> {
+        let hours = time.as_secs_f64() / 3600.0;
         self.counters
             .iter()
             .map(|c| {
@@ -103,25 +101,21 @@ mod tests {
         let mut points = counter("points", "Points", 9_000.0);
         points.per = Some("games".into());
         points.hourly = false;
-        tracker.update(
-            vec![counter("games", "Games", 12.0), wins, points],
-            Duration::from_secs(1800),
-        );
+        tracker.update(vec![counter("games", "Games", 12.0), wins, points]);
 
-        let rows = tracker.rows();
+        let rows = tracker.rows(Duration::from_secs(1800));
         assert_eq!((rows[0].total, rows[0].per_hour), (12.0, Some(24.0)));
         assert_eq!(rows[1].ratio.as_deref(), Some("75% of Games"));
         assert_eq!(rows[2].per_hour, None);
         assert_eq!(rows[2].ratio.as_deref(), Some("750 per Games"));
 
-        assert_eq!(tracker.rows()[0].per_hour, Some(24.0));
-        tracker.update(
-            vec![counter("games", "Games", 24.0)],
-            Duration::from_secs(3600),
-        );
-        assert_eq!(tracker.rows()[0].per_hour, Some(24.0));
-        tracker.update(vec![counter("games", "Games", 24.0)], Duration::ZERO);
-        assert_eq!(tracker.rows()[0].per_hour, None);
+        let rate = |tracker: &CountersTracker, seconds| {
+            tracker.rows(Duration::from_secs(seconds))[0].per_hour
+        };
+        assert_eq!(rate(&tracker, 3600), Some(12.0));
+        tracker.update(vec![counter("games", "Games", 24.0)]);
+        assert_eq!(rate(&tracker, 3600), Some(24.0));
+        assert_eq!(rate(&tracker, 0), None);
     }
 
     #[test]
@@ -131,11 +125,8 @@ mod tests {
         wins.percent_of = Some("games".into());
         let mut points = counter("points", "Points", 5.0);
         points.per = Some("nothing".into());
-        tracker.update(
-            vec![wins, points, counter("games", "Games", 0.0)],
-            Duration::from_secs(60),
-        );
-        let rows = tracker.rows();
+        tracker.update(vec![wins, points, counter("games", "Games", 0.0)]);
+        let rows = tracker.rows(Duration::from_secs(60));
         assert_eq!(rows[0].ratio.as_deref(), Some("-"));
         assert_eq!(rows[1].ratio.as_deref(), Some("-"));
     }

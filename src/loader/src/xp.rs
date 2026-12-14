@@ -11,7 +11,6 @@ pub struct SkillXp {
 pub struct XpTracker {
     first: Vec<SkillXp>,
     latest: Vec<SkillXp>,
-    read_at: Duration,
 }
 
 pub struct XpRow {
@@ -48,14 +47,13 @@ impl XpTracker {
             .collect()
     }
 
-    pub fn update(&mut self, skills: Vec<SkillXp>, at: Duration) {
+    pub fn update(&mut self, skills: Vec<SkillXp>) {
         for skill in &skills {
             if !self.first.iter().any(|first| first.name == skill.name) {
                 self.first.push(skill.clone());
             }
         }
         self.latest = skills;
-        self.read_at = at;
     }
 
     fn gains(&self) -> impl Iterator<Item = (&SkillXp, i64)> {
@@ -70,8 +68,8 @@ impl XpTracker {
         self.gains().map(|(_, gained)| gained).sum()
     }
 
-    pub fn rows(&self) -> Vec<XpRow> {
-        let hours = self.read_at.as_secs_f64() / 3600.0;
+    pub fn rows(&self, time: Duration) -> Vec<XpRow> {
+        let hours = time.as_secs_f64() / 3600.0;
         let mut rows: Vec<XpRow> = self
             .gains()
             .map(|(skill, gained)| {
@@ -137,16 +135,21 @@ mod tests {
     fn tracks_gains_from_the_first_snapshot() {
         let mut tracker = XpTracker::default();
         assert!(tracker.is_empty());
-        tracker.update(
-            vec![skill("Fishing", 70, 737_627), skill("Attack", 50, 100)],
-            Duration::ZERO,
+        tracker.update(vec![
+            skill("Fishing", 70, 737_627),
+            skill("Attack", 50, 100),
+        ]);
+        assert!(tracker.rows(Duration::from_secs(60)).is_empty());
+        tracker.update(vec![
+            skill("Fishing", 70, 747_627),
+            skill("Attack", 50, 100),
+        ]);
+        assert_eq!(tracker.rows(Duration::ZERO)[0].per_hour, None);
+        assert_eq!(
+            tracker.rows(Duration::from_secs(7200))[0].per_hour,
+            Some(5_000)
         );
-        assert!(tracker.rows().is_empty());
-        tracker.update(
-            vec![skill("Fishing", 70, 747_627), skill("Attack", 50, 100)],
-            Duration::from_secs(3600),
-        );
-        let rows = tracker.rows();
+        let rows = tracker.rows(Duration::from_secs(3600));
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].gained, rows[0].per_hour), (10_000, Some(10_000)));
         assert_eq!(tracker.total(), 10_000);
@@ -167,10 +170,7 @@ mod tests {
                 .level_ups(&[skill("Mining", 70, 737_627)])
                 .is_empty()
         );
-        tracker.update(
-            vec![skill("Mining", 69, 737_000), skill("Attack", 50, 100)],
-            Duration::ZERO,
-        );
+        tracker.update(vec![skill("Mining", 69, 737_000), skill("Attack", 50, 100)]);
         assert_eq!(
             tracker.level_ups(&[skill("Mining", 70, 737_627), skill("Attack", 50, 200)]),
             vec![("Mining".to_owned(), 70)]

@@ -50,13 +50,14 @@ fn layout_read(cx: &mut Context<LoaderApp>, kind: Kind) -> crate::layouts::OnRea
     })
 }
 
-const TOOLS_TABS: [(ToolsTab, &str); 6] = [
+const TOOLS_TABS: [(ToolsTab, &str); 7] = [
     (ToolsTab::Settings, "Settings"),
     (ToolsTab::Equipment, "Equipment"),
     (ToolsTab::Inventory, "Inventory"),
     (ToolsTab::Prayer, "Prayer"),
     (ToolsTab::Breaks, "Breaks"),
     (ToolsTab::Trackers, "Trackers"),
+    (ToolsTab::Loot, "Loot tracker"),
 ];
 
 impl Run {
@@ -68,7 +69,7 @@ impl Run {
                 ToolsTab::Equipment => has(Kind::Equipment),
                 ToolsTab::Inventory => has(Kind::Inventory),
                 ToolsTab::Prayer => has(Kind::Prayer),
-                ToolsTab::Settings | ToolsTab::Breaks | ToolsTab::Trackers => true,
+                ToolsTab::Settings | ToolsTab::Breaks | ToolsTab::Trackers | ToolsTab::Loot => true,
             })
             .collect()
     }
@@ -261,7 +262,19 @@ impl LoaderApp {
         });
         let settings = matches!(sub, RunPage::Tools(_));
         let body = match sub {
-            RunPage::Overview => self.render_run_overview(run_id).into_any_element(),
+            RunPage::Overview => {
+                let overview = self.render_run_overview(run_id);
+                let ended_with_loot = self.run().is_some_and(|r| !r.is_live() && r.loot.is_some());
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.0))
+                    .child(overview)
+                    .when(ended_with_loot, |this| this.child(self.render_loot()))
+                    .overflow_y_scrollbar()
+                    .id("overview-scroll")
+                    .into_any_element()
+            }
             RunPage::Tools(_) => {
                 let content = self.render_tools_tab(tools_tab, run_id, window, cx);
                 div()
@@ -469,7 +482,11 @@ impl LoaderApp {
             ToolsTab::Prayer => {
                 let level = self
                     .run()
-                    .and_then(|r| r.xp.rows().into_iter().find(|row| row.name == "Prayer"))
+                    .and_then(|r| {
+                        r.xp.rows(r.whole_seconds())
+                            .into_iter()
+                            .find(|row| row.name == "Prayer")
+                    })
                     .and_then(|row| u32::try_from(row.level).ok());
                 let with = layout_with(cx, run_id);
                 let on_read = layout_read(cx, Kind::Prayer);
@@ -496,6 +513,7 @@ impl LoaderApp {
             }
             ToolsTab::Breaks => self.render_breaks(window, cx).into_any_element(),
             ToolsTab::Trackers => self.render_stats().into_any_element(),
+            ToolsTab::Loot => self.render_loot().into_any_element(),
         };
         if !unknown.is_empty() {
             self.describe_items(unknown);
@@ -542,7 +560,8 @@ impl LoaderApp {
         else {
             return widgets::weak("Waiting for the first read of the client's skills.");
         };
-        let rows = run.xp.rows();
+        let time = run.whole_seconds();
+        let rows = run.xp.rows(time);
         let grid = |columns: u16| {
             div()
                 .grid()
@@ -564,7 +583,7 @@ impl LoaderApp {
                     .child(row.to_level.map_or_else(|| "-".into(), duration))
             })
         };
-        let counters = run.counters.rows();
+        let counters = run.counters.rows(time);
         let counters = (!counters.is_empty()).then(|| {
             let heads = ["", "Total", "Per hour", ""]
                 .into_iter()
@@ -588,7 +607,7 @@ impl LoaderApp {
             .gap(theme::LINE_GAP)
             .child(format!(
                 "{} · {} xp",
-                duration(run.run_time()),
+                duration(time),
                 thousands(run.xp.total())
             ))
             .child(skills)
@@ -828,49 +847,69 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
                 level,
                 xp,
             };
-            run.xp.update(
-                vec![
-                    skill("Fishing", 76, 1_336_443),
-                    skill("Prayer", 70, 737_627),
-                ],
-                Duration::ZERO,
-            );
-            run.xp.update(
-                vec![
-                    skill("Fishing", 77, 1_480_000),
-                    skill("Prayer", 70, 739_000),
-                ],
-                Duration::from_secs(5400),
-            );
-            run.counters.update(
-                vec![
-                    injector::form::Counter {
-                        id: "fish".into(),
-                        label: "Fish".into(),
-                        value: 1210.0,
-                        hourly: true,
-                        per: None,
-                        percent_of: None,
-                    },
-                    injector::form::Counter {
-                        id: "trips".into(),
-                        label: "Trips".into(),
-                        value: 44.0,
-                        hourly: true,
-                        per: None,
-                        percent_of: None,
-                    },
-                    injector::form::Counter {
-                        id: "per_trip".into(),
-                        label: "Fish per trip".into(),
-                        value: 1210.0,
-                        hourly: false,
-                        per: Some("trips".into()),
-                        percent_of: None,
-                    },
-                ],
-                Duration::from_secs(5400),
-            );
+            run.started = Instant::now() - Duration::from_secs(5400);
+            run.xp.update(vec![
+                skill("Fishing", 76, 1_336_443),
+                skill("Prayer", 70, 737_627),
+            ]);
+            run.xp.update(vec![
+                skill("Fishing", 77, 1_480_000),
+                skill("Prayer", 70, 739_000),
+            ]);
+            run.counters.update(vec![
+                injector::form::Counter {
+                    id: "fish".into(),
+                    label: "Fish".into(),
+                    value: 1210.0,
+                    hourly: true,
+                    per: None,
+                    percent_of: None,
+                },
+                injector::form::Counter {
+                    id: "trips".into(),
+                    label: "Trips".into(),
+                    value: 44.0,
+                    hourly: true,
+                    per: None,
+                    percent_of: None,
+                },
+                injector::form::Counter {
+                    id: "per_trip".into(),
+                    label: "Fish per trip".into(),
+                    value: 1210.0,
+                    hourly: false,
+                    per: Some("trips".into()),
+                    percent_of: None,
+                },
+            ]);
+        }),
+        ("run-loot-tracker", |app| {
+            let id = fakes::running(app, ToolsTab::Loot);
+            app.prices
+                .finish(Instant::now(), Ok(Arc::new(fakes::prices())));
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.started = Instant::now() - Duration::from_secs(5400);
+            run.loot = Some(fakes::loot_report());
+        }),
+        ("run-loot-tracker-ended", |app| {
+            let id = fakes::running(app, ToolsTab::Loot);
+            app.prices
+                .finish(Instant::now(), Ok(Arc::new(fakes::prices())));
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.started = Instant::now() - Duration::from_secs(5400);
+            run.loot = Some(fakes::loot_report());
+            run.script.as_mut().expect("just added").finish_now();
+        }),
+        ("run-loot-tracker-empty", |app| {
+            let id = fakes::running(app, ToolsTab::Loot);
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.loot = Some(injector::ledger::Report {
+                unseen: vec!["bank".into(), "looting bag".into()],
+                ..Default::default()
+            });
+        }),
+        ("run-loot-tracker-waiting", |app| {
+            fakes::running(app, ToolsTab::Loot);
         }),
         ("run-breaks", |app| {
             let id = fakes::running(app, ToolsTab::Breaks);
@@ -941,6 +980,70 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
 #[cfg(test)]
 mod fakes {
     use super::*;
+
+    pub(super) fn prices() -> crate::loot::Prices {
+        let mapping = serde_json::json!([
+            { "id": 2434, "name": "Prayer potion(4)" },
+            { "id": 385, "name": "Shark" },
+            { "id": 11286, "name": "Draconic visage" },
+            { "id": 560, "name": "Death rune" },
+            { "id": 11978, "name": "Amulet of glory(6)" },
+            { "id": 1704, "name": "Amulet of glory" },
+            { "id": 536, "name": "Dragon bones" },
+        ]);
+        let latest = serde_json::json!({ "data": {
+            "2434": { "high": 9812, "low": 9700 },
+            "385": { "high": 812, "low": 798 },
+            "11286": { "high": 2_950_000, "low": 2_880_500 },
+            "560": { "high": 141, "low": 139 },
+            "11978": { "high": 18_400, "low": 18_000 },
+            "1704": { "high": 12_100, "low": 11_900 },
+            "536": { "high": 2_310, "low": 2_290 },
+        } });
+        crate::loot::Prices::parse(&mapping.to_string(), &latest.to_string()).unwrap()
+    }
+
+    pub(super) fn loot_report() -> injector::ledger::Report {
+        use injector::ledger::{Doses, Entry, Held, Report};
+        let item = |id: i32, name: &str, quantity: i64, stackable: bool| Entry {
+            id,
+            name: name.into(),
+            quantity,
+            stackable,
+            doses: None,
+        };
+        Report {
+            items: vec![
+                item(995, "Coins", 184_213, true),
+                item(11286, "Draconic visage", 1, false),
+                item(536, "Dragon bones", 212, false),
+                item(6570, "Fire cape", 1, false),
+                item(385, "Shark", -64, false),
+                item(560, "Death rune", -3410, true),
+                Entry {
+                    doses: Some(Doses {
+                        per_item: 4,
+                        drinkable: true,
+                        empty: None,
+                    }),
+                    ..item(2434, "Prayer potion(4)", -37, false)
+                },
+                Entry {
+                    doses: Some(Doses {
+                        per_item: 6,
+                        drinkable: false,
+                        empty: Some(1704),
+                    }),
+                    ..item(11978, "Amulet of glory(6)", -1, false)
+                },
+            ],
+            unseen: Vec::new(),
+            held: vec![Held {
+                place: "gravestone".into(),
+                items: 12,
+            }],
+        }
+    }
 
     pub(super) fn form_spec() -> serde_json::Value {
         serde_json::json!({

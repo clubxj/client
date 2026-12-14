@@ -11,6 +11,8 @@ use std::{
 
 use loader::backend::{Settings, Target};
 
+use injector::ledger::Report;
+
 use crate::agent_runs::{Entry, Record};
 use crate::api::{AgentSession, Api, models::credits_label};
 use crate::script::{Host, Launch, Process, Script, ScriptEvent, lock};
@@ -140,6 +142,10 @@ impl Run {
         lock(&self.record).write(&Entry::Line { text: line.clone() });
         log.lines.push_back(line);
         self.changed.notify_all();
+    }
+
+    fn record_loot(&self, report: Report) {
+        lock(&self.record).write(&Entry::Loot { report });
     }
 
     fn finish(&self, status: Status) {
@@ -527,6 +533,7 @@ fn pump(mut script: Script, run: &Run, mut meter: impl Meter) {
                     (injector::form::ExitStatus::Blocked, None) => "exit: blocked".into(),
                 }),
                 ScriptEvent::Breaks(_) | ScriptEvent::Counters(_) | ScriptEvent::Notify(_) => {}
+                ScriptEvent::Loot(report) => run.record_loot(report),
                 ScriptEvent::Finished { result, stopped } => {
                     meter.end(run);
                     run.finish(match (stopped, result) {
