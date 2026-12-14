@@ -12,8 +12,9 @@ use std::{
 use loader::backend::{Settings, Target};
 
 use crate::agent_runs::{Entry, Record};
-use crate::api::{AgentSession, Api};
+use crate::api::{AgentSession, Api, models::credits_label};
 use crate::script::{Host, Launch, Process, Script, ScriptEvent, lock};
+use crate::session::{self, Kept, Prepared};
 
 const KEEP_LINES: usize = 5000;
 const KEEP_RUNS: usize = 50;
@@ -48,6 +49,7 @@ struct Log {
 pub struct Run {
     pub id: u64,
     pub pid: u32,
+    pub pinned: bool,
     process: Process,
     log: Mutex<Log>,
     record: Mutex<Record>,
@@ -257,6 +259,19 @@ pub struct Start<'a> {
     pub history: bool,
 }
 
+type SwapBack = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+pub struct StoreStart<'a> {
+    pub title: &'a str,
+    pub api: &'a Api,
+    pub host: &'a Host,
+    pub prepared: Prepared,
+    pub target: &'a Target,
+    pub settings: &'a Settings,
+    pub launch: &'a Launch,
+    pub swap_back: SwapBack,
+}
+
 impl Runs {
     pub fn start(&self, start: Start<'_>) -> Result<Arc<Run>, String> {
         let session = start
@@ -278,46 +293,97 @@ impl Runs {
                 return Err(error);
             }
         };
+        let run = self.add(&script, start.target, start.title, start.history, false);
+        let (meter, pumped) = (Metered::new(start.api, session), run.clone());
+        thread::spawn(move || pump(script, &pumped, meter));
+        Ok(run)
+    }
+
+    pub fn start_store(&self, start: StoreStart<'_>) -> Result<Arc<Run>, String> {
+        let Prepared {
+            session,
+            entry,
+            source,
+            modules,
+            injector,
+        } = start.prepared;
+        let script = match Script::start_with(
+            start.host,
+            &source,
+            &modules,
+            Some(&entry),
+            None,
+            start.target,
+            &start.settings.with_helper(&injector.path),
+            start.launch,
+        ) {
+            Ok(script) => script,
+            Err(error) => {
+                if let Err(ending) = start.api.end_session(&session.session_id) {
+                    eprintln!("Couldn't end session {}: {ending}", session.session_id);
+                }
+                return Err(error);
+            }
+        };
+        let pinned = !injector.is_bundled();
+        let run = self.add(&script, start.target, start.title, true, pinned);
+        let billed = Billed::keep(
+            start.api.clone(),
+            session.session_id,
+            Duration::from_secs(session.heartbeat_seconds.clamp(10, 120)),
+            &run,
+            pinned.then_some(start.swap_back),
+        );
+        let pumped = run.clone();
+        thread::spawn(move || pump(script, &pumped, billed));
+        Ok(run)
+    }
+
+    fn add(
+        &self,
+        script: &Script,
+        target: &Target,
+        title: &str,
+        history: bool,
+        pinned: bool,
+    ) -> Arc<Run> {
         let (id, pid) = (
             self.next.fetch_add(1, Ordering::Relaxed) + 1,
-            start.target.client.pid,
+            target.client.pid,
         );
         let run = Arc::new(Run {
             id,
             pid,
+            pinned,
             process: script.process(),
             log: Mutex::new(Log {
                 first: 0,
                 lines: VecDeque::new(),
                 status: Status::Running,
             }),
-            record: Mutex::new(Record::create(id, pid, start.title, start.history)),
+            record: Mutex::new(Record::create(id, pid, title, history)),
             changed: Condvar::new(),
         });
-        {
-            let mut list = lock(&self.list);
-            while list.len() >= KEEP_RUNS {
-                match list.iter().position(|r| !r.is_running()) {
-                    Some(index) => drop(list.remove(index)),
-                    None => break,
-                }
+        let mut list = lock(&self.list);
+        while list.len() >= KEEP_RUNS {
+            match list.iter().position(|r| !r.is_running()) {
+                Some(index) => drop(list.remove(index)),
+                None => break,
             }
-            list.push(run.clone());
         }
-        let (api, pumped) = (start.api.clone(), run.clone());
-        thread::spawn(move || pump(script, &pumped, &api, session));
-        Ok(run)
+        list.push(run.clone());
+        run
     }
 
     pub fn get(&self, id: u64) -> Option<Arc<Run>> {
         lock(&self.list).iter().find(|r| r.id == id).cloned()
     }
 
-    pub fn running_on(&self, pid: u32) -> Option<u64> {
+    pub fn running_on(&self, pid: u32) -> Option<Arc<Run>> {
         lock(&self.list)
             .iter()
             .find(|r| r.pid == pid && r.is_running())
-            .map(|r| r.id)
+            .cloned()
     }
 
     pub fn stop_all(&self) {
@@ -347,9 +413,104 @@ fn end_session(api: &Api, session: &AgentSession) {
     }
 }
 
-fn pump(mut script: Script, run: &Run, api: &Api, mut session: AgentSession) {
-    let mut every = Duration::from_secs(session.heartbeat_seconds.clamp(10, 120));
-    let mut beaten = Instant::now();
+trait Meter: Send + 'static {
+    fn beat(&mut self) {}
+    fn end(self, run: &Run);
+}
+
+struct Metered {
+    api: Api,
+    session: AgentSession,
+    every: Duration,
+    beaten: Instant,
+}
+
+impl Metered {
+    fn new(api: &Api, session: AgentSession) -> Self {
+        Self {
+            api: api.clone(),
+            every: Duration::from_secs(session.heartbeat_seconds.clamp(10, 120)),
+            session,
+            beaten: Instant::now(),
+        }
+    }
+}
+
+impl Meter for Metered {
+    fn beat(&mut self) {
+        if self.beaten.elapsed() < self.every {
+            return;
+        }
+        self.beaten = Instant::now();
+        match self.api.agent_heartbeat(&self.session.id) {
+            Ok(beat) if beat.ended => match self.api.start_agent_session() {
+                Ok(new) => {
+                    self.every = Duration::from_secs(new.heartbeat_seconds.clamp(10, 120));
+                    self.session = new;
+                }
+                Err(error) => eprintln!("Couldn't restart the agent session: {error}"),
+            },
+            Ok(_) => {}
+            Err(error) => eprintln!("Agent session heartbeat failed: {error}"),
+        }
+    }
+
+    fn end(self, _: &Run) {
+        end_session(&self.api, &self.session);
+    }
+}
+
+struct Billed {
+    keeper: thread::JoinHandle<()>,
+    swap_back: Option<SwapBack>,
+}
+
+impl Billed {
+    fn keep(
+        api: Api,
+        session_id: String,
+        every: Duration,
+        run: &Arc<Run>,
+        swap_back: Option<SwapBack>,
+    ) -> Self {
+        let run = run.clone();
+        let keeper = thread::spawn(move || {
+            session::keep(
+                &api,
+                &session_id,
+                &run.process,
+                every,
+                |event| match event {
+                    Kept::Beat(_) => {}
+                    Kept::Stop { reason, .. } => run.push(format!("warning: {reason}")),
+                    Kept::Ended(Ok(ended)) => run.push(format!(
+                        "Session ended, {} charged for the last minutes.",
+                        credits_label(ended.charged as f64)
+                    )),
+                    Kept::Ended(Err(error)) => {
+                        run.push(format!("warning: Couldn't end the session: {error}"));
+                    }
+                },
+            );
+        });
+        Self { keeper, swap_back }
+    }
+}
+
+impl Meter for Billed {
+    fn end(self, run: &Run) {
+        if self.keeper.join().is_err() {
+            run.push("warning: The session's heartbeat crashed, so the server ends it.".into());
+        }
+        if let Some(Err(error)) = self.swap_back.map(|swap_back| swap_back()) {
+            run.push(format!(
+                "warning: Couldn't load the current agent back, so call load_agent: {error}"
+            ));
+        }
+    }
+}
+
+fn pump(mut script: Script, run: &Run, mut meter: impl Meter) {
     loop {
         for event in script.poll() {
             match event {
@@ -367,30 +528,17 @@ fn pump(mut script: Script, run: &Run, api: &Api, mut session: AgentSession) {
                 }),
                 ScriptEvent::Breaks(_) | ScriptEvent::Counters(_) | ScriptEvent::Notify(_) => {}
                 ScriptEvent::Finished { result, stopped } => {
+                    meter.end(run);
                     run.finish(match (stopped, result) {
                         (true, _) => Status::Stopped,
                         (false, Ok(())) => Status::Finished,
                         (false, Err(error)) => Status::Failed(error),
                     });
-                    end_session(api, &session);
                     return;
                 }
             }
         }
-        if beaten.elapsed() >= every {
-            beaten = Instant::now();
-            match api.agent_heartbeat(&session.id) {
-                Ok(beat) if beat.ended => match api.start_agent_session() {
-                    Ok(new) => {
-                        every = Duration::from_secs(new.heartbeat_seconds.clamp(10, 120));
-                        session = new;
-                    }
-                    Err(error) => eprintln!("Couldn't restart the agent session: {error}"),
-                },
-                Ok(_) => {}
-                Err(error) => eprintln!("Agent session heartbeat failed: {error}"),
-            }
-        }
+        meter.beat();
         thread::sleep(POLL);
     }
 }
@@ -439,6 +587,61 @@ mod tests {
         assert!(!log.fresh(6, bank.as_ref()));
         assert!(!log.fresh(0, Filter::new("teleport").as_ref()));
         assert!(Filter::new("  ").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_run_is_over_only_once_its_session_ended_and_the_agent_is_back() {
+        use crate::fake_api::{FakeServer, Reply};
+        let fake =
+            FakeServer::start(|_, _| Reply::json(200, serde_json::json!({ "charged": 6_000 })));
+        let config = crate::api::Config {
+            api_url: fake.url.clone(),
+            supabase_url: fake.url.clone(),
+            anon_key: "anon".into(),
+            site_url: String::new(),
+            prices_url: String::new(),
+        };
+        let script = Script::stand_in(false, false, false);
+        let run = Arc::new(Run {
+            id: 1,
+            pid: 7,
+            pinned: true,
+            process: script.process(),
+            log: Mutex::new(Log {
+                first: 0,
+                lines: VecDeque::new(),
+                status: Status::Running,
+            }),
+            record: Mutex::new(Record::unkept()),
+            changed: Condvar::new(),
+        });
+        let billed = Billed::keep(
+            Api::signed_in(config, "token"),
+            "s1".into(),
+            Duration::from_secs(60),
+            &run,
+            Some(Box::new(|| Err("the client is gone".into()))),
+        );
+        let pumped = run.clone();
+        thread::spawn(move || pump(script, &pumped, billed));
+        run.stop();
+        let text = run
+            .read(&Read {
+                since: 0,
+                wait: Duration::from_secs(10),
+                until_finished: true,
+                most: 10,
+                filter: None,
+            })
+            .text();
+        assert!(text.starts_with("run 1 on client 7: stopped"), "{text}");
+        assert!(text.contains("Session ended, 0.006"), "{text}");
+        assert!(
+            text.contains("call load_agent: the client is gone"),
+            "{text}"
+        );
+        assert_eq!(fake.count("POST", "/launcher/sessions/s1/end"), 1);
     }
 
     #[test]

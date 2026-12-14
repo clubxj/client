@@ -84,7 +84,6 @@ fn decision_window(
         .into_any_element()
 }
 
-const GRID_ROW: Pixels = px(20.0);
 const PROXY_LOST: &str = "This script runs on an older client release that can't use proxies. Its agent replaces this client's, so the client's connections skip the proxy and go out on your own IP until the script ends.";
 
 fn strong_credits(text: String, suffix: &str) -> Div {
@@ -134,7 +133,7 @@ impl LoaderApp {
         } else {
             "Run without the proxy"
         };
-        let mut rows: Vec<(&str, Div)> = Vec::new();
+        let mut rows: Vec<(&'static str, Div)> = Vec::new();
         if extra {
             rows.push((
                 "extra fee",
@@ -160,18 +159,7 @@ impl LoaderApp {
                 ),
             ));
         }
-        let column = || div().flex().flex_col().gap(theme::LINE_GAP);
-        let cell = |content: Div| div().flex().items_center().h(GRID_ROW).child(content);
-        let (labels, values): (Vec<Div>, Vec<Div>) = rows
-            .into_iter()
-            .map(|(label, value)| (cell(div().child(label)), cell(value)))
-            .unzip();
-        let grid = div()
-            .flex()
-            .gap(px(16.0))
-            .mt(theme::LINE_GAP)
-            .child(column().children(labels))
-            .child(column().children(values));
+        let grid = widgets::value_grid(rows).mt(theme::LINE_GAP);
         let body = div()
             .flex()
             .flex_col()

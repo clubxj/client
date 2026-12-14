@@ -9,6 +9,8 @@ use gpui_kit::{
 
 use super::theme;
 
+const GRID_ROW: Pixels = px(20.0);
+
 type OnSelect = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn text_width(window: &Window, text: &str, size: Pixels, bold: bool) -> Pixels {
@@ -298,6 +300,20 @@ pub fn credits(text: impl Into<SharedString>, suffix: &str, weak: bool) -> Div {
                     .child(suffix.to_owned()),
             )
         })
+}
+
+pub fn value_grid(rows: Vec<(&'static str, Div)>) -> Div {
+    let column = || div().flex().flex_col().gap(theme::LINE_GAP);
+    let cell = |content: Div| div().flex().items_center().h(GRID_ROW).child(content);
+    let (labels, values): (Vec<Div>, Vec<Div>) = rows
+        .into_iter()
+        .map(|(label, value)| (cell(div().child(label)), cell(value)))
+        .unzip();
+    div()
+        .flex()
+        .gap(px(16.0))
+        .child(column().children(labels))
+        .child(column().children(values))
 }
 
 pub fn heading(text: impl Into<SharedString>) -> Div {

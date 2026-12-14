@@ -1,18 +1,22 @@
 mod library;
 mod look;
 mod runs;
+mod store;
 
 use std::{
     io::{BufRead, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
 
 use injector::Cursor;
 use loader::backend::{self, Settings, Target};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::api::{Api, Config};
 use crate::script::{Host, lock};
@@ -33,6 +37,7 @@ Workflow:
 4. For anything longer, write a script. Before using an SDK module, find it with sdk_docs (search, then read the page). Don't guess function names or signatures.
 5. check_luau a script before running it.
 6. run_luau runs it on one client and returns its output. A run that outlasts the wait keeps going: read it with run_output (match filters its lines) and end it with stop_run. One script or action runs per client at a time.
+7. For a whole activity, the store may already have a script: store_scripts lists them and shows one script's settings, and run_store_script runs it. It starts with the script's default settings, so pass only the settings the user asked to change.
 
 Scripts:
 - Start with --!strict and require SDK modules by name: docs/walker.md documents require(\"@volcren/walker\"), docs/host.md documents require(\"@volcren/host\").
@@ -40,6 +45,7 @@ Scripts:
 - print() output comes back to you. Keep scripts small, check the result, then continue.
 - Bank PINs: never type a PIN or click the keypad. The loader keeps each account's PIN (its Accounts page) and enters it for any run: Bankmain.open and open_bank enter it when the keypad shows, and BankpinKeypad.enter does it for a keypad already open. If it says no PIN is saved, ask the user to save it there.
 - Travel: Walker.walk (and the travel action) picks teleports, ships, doors and shortcuts the account can use and the user hasn't turned off on the account's Transportation tab in the loader. Plan first with travel_plan, or Transports.choose and Walker.plan in a script.
+- Store scripts: a premium one, or a second script running at once, spends the user's credits, so the loader shows the user a window to approve it. Run one only when the user asked for it, tell them to look for the window, and if they decline don't try again.
 - Runs act on the user's real account. Ask the user before anything that spends coins, trades, uses the Grand Exchange, drops or alchs valuable items, or is otherwise risky. Stop runs you no longer need; all runs stop when you exit.";
 
 struct Saved {
@@ -69,6 +75,8 @@ struct Context {
     api: Api,
     signed_in: Mutex<bool>,
     runs: runs::Runs,
+    asking: Mutex<()>,
+    closing: AtomicBool,
 }
 
 impl Context {
@@ -119,6 +127,8 @@ pub fn serve() {
         api: Api::new(Config::from_env()),
         signed_in: Mutex::new(false),
         runs: runs::Runs::default(),
+        asking: Mutex::new(()),
+        closing: AtomicBool::new(false),
     });
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let mut pending: Vec<thread::JoinHandle<()>> = Vec::new();
@@ -147,6 +157,7 @@ pub fn serve() {
             }
         }));
     }
+    context.closing.store(true, Ordering::Relaxed);
     context.runs.stop_all();
     for handler in pending {
         let _ = handler.join();
@@ -320,6 +331,26 @@ fn tools() -> Vec<Value> {
             &["pid", "x", "y"],
         ),
         tool(
+            "store_scripts",
+            "Lists the store's official scripts with what they do, their price and why one can't run now (`blocked`). With `script`, shows that script's settings, their defaults, the saved layouts they can name and what starting it would cost.",
+            json!({
+                "query": { "type": "string", "description": "Words the title, description or categories must contain." },
+                "script": { "type": "string", "description": "A script's id from the list, to see its settings and cost." },
+            }),
+            &[],
+        ),
+        tool(
+            "run_store_script",
+            "Runs an official store script on a client and returns its output once it ends or the wait runs out. It keeps running, and being billed, after that: use run_output and stop_run. When it costs credits, the loader first shows the user a window to approve it, and this waits up to 2 minutes for the answer.",
+            json!({
+                "pid": pid,
+                "script": { "type": "string", "description": "The script's id, from store_scripts." },
+                "settings": { "type": "object", "description": "Only the settings the user asked to change, by id. The rest take the script's defaults. A layout setting takes a saved layout's name." },
+                "wait_seconds": wait(RUN_WAIT),
+            }),
+            &["pid", "script"],
+        ),
+        tool(
             "run_output",
             "Returns a run's status and output lines from `since` (the `next line` of the last call), and the path of its full log. Waits up to wait_seconds for a new line, or with `match` for a new matching one.",
             json!({
@@ -387,6 +418,8 @@ fn call(context: &Context, params: &Value) -> Result<Value, Failure> {
         "open_bank" => builtin(context, &args, MAX_WAIT, OPEN_BANK, "open bank", json!({})),
         "travel" => travel(context, &args, false),
         "travel_plan" => travel(context, &args, true),
+        "store_scripts" => store::scripts(context, &args),
+        "run_store_script" => store::run(context, &args),
         "run_output" => run_output(context, &args),
         "stop_run" => stop_run(context, &args),
         "save_layout" => save_layout(context, &args),
@@ -456,7 +489,7 @@ fn clients(context: &Context) -> Result<String, String> {
                 "title": client.title,
                 "agent": agent,
                 "supported": client.is_64bit && client.foreign_bot.is_none(),
-                "run_id": context.runs.running_on(client.pid),
+                "run_id": context.runs.running_on(client.pid).map(|run| run.id),
             })
         })
         .collect();
@@ -466,7 +499,14 @@ fn clients(context: &Context) -> Result<String, String> {
 fn load_agent(context: &Context, args: &Value) -> Result<String, String> {
     context.signed_in()?;
     let saved = saved();
-    let target = target(&saved.settings, pid(args)?)?;
+    let pid = pid(args)?;
+    if let Some(run) = context.runs.running_on(pid).filter(|run| run.pinned) {
+        return Err(format!(
+            "Run {} needs the agent that is loaded now, which belongs to the script's client release. The current one is loaded back when it ends.",
+            run.id
+        ));
+    }
+    let target = target(&saved.settings, pid)?;
     if let Some(bot) = &target.client.foreign_bot {
         return Err(format!("Another bot ({bot}) is loaded in this client."));
     }
@@ -697,25 +737,16 @@ fn start(
     let api = context.signed_in()?;
     if let Some(run) = context.runs.running_on(pid) {
         return Err(format!(
-            "Run {run} is still running on client {pid}. Stop it first."
+            "Run {} is still running on client {pid}. Stop it first.",
+            run.id
         ));
     }
     let target = loaded(&saved.settings, pid)?;
     let sdk = crate::sdk::custom(&saved.settings)?;
-    let config = api.config();
-    let host = Host {
-        wake: crate::wake::Wake::default(),
-        accounts: Arc::new(RwLock::new(crate::accounts::Accounts::load())),
-        whitelist: Arc::new(RwLock::new(crate::whitelist::Whitelist::new(
-            saved.whitelist.clone(),
-            config,
-        ))),
-        prices_url: config.prices_url.clone(),
-    };
     let run = context.runs.start(runs::Start {
         title,
         api,
-        host: &host,
+        host: &host(saved, api.config()),
         source,
         path,
         sdk: sdk.as_deref(),
@@ -724,36 +755,42 @@ fn start(
         launch,
         history,
     })?;
-    Ok(run
-        .read(&runs::Read {
-            since: 0,
-            wait: waiting,
-            until_finished: true,
-            most: PAGE_LINES,
-            filter: None,
-        })
-        .text())
+    Ok(first_page(&run, waiting))
 }
 
-fn launch(
-    args: &Value,
-    path: Option<&Path>,
-) -> Result<(crate::script::Launch, Vec<String>), String> {
-    let manifest = match path {
-        Some(path) => injector::manifest::Manifest::beside(path)?.unwrap_or_default(),
-        None => injector::manifest::Manifest::default(),
-    };
-    let given = match args.get("settings") {
-        None | Some(Value::Null) => serde_json::Map::new(),
-        Some(Value::Object(given)) => given.clone(),
-        Some(_) => return Err("settings must be an object.".into()),
-    };
-    let mut values = manifest.defaults();
-    let mut notes = Vec::new();
-    let fields = manifest
-        .settings
-        .as_ref()
-        .map_or(&[][..], injector::form::fields);
+fn host(saved: &Saved, config: &Config) -> Host {
+    Host {
+        wake: crate::wake::Wake::default(),
+        accounts: Arc::new(RwLock::new(crate::accounts::Accounts::load())),
+        whitelist: Arc::new(RwLock::new(crate::whitelist::Whitelist::new(
+            saved.whitelist.clone(),
+            config,
+        ))),
+        prices_url: config.prices_url.clone(),
+    }
+}
+
+fn first_page(run: &runs::Run, waiting: Duration) -> String {
+    run.read(&runs::Read {
+        since: 0,
+        wait: waiting,
+        until_finished: true,
+        most: PAGE_LINES,
+        filter: None,
+    })
+    .text()
+}
+
+fn given_settings(args: &Value) -> Result<Map<String, Value>, String> {
+    match args.get("settings") {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(Value::Object(given)) => Ok(given.clone()),
+        Some(_) => Err("settings must be an object.".into()),
+    }
+}
+
+fn loot_picks(fields: &[Value], given: &Map<String, Value>) -> (Map<String, Value>, Vec<String>) {
+    let (mut picked, mut notes) = (Map::new(), Vec::new());
     for field in fields {
         let Some(id) = injector::form::id(field)
             .filter(|id| !given.contains_key(*id) && injector::form::kind(field) == "loot_table")
@@ -764,13 +801,34 @@ fn launch(
             continue;
         };
         match crate::loot::picks(&spec) {
-            Ok(picks) => values[id] = picks,
+            Ok(picks) => {
+                picked.insert(id.to_owned(), picks);
+            }
             Err(error) => notes.push(format!(
                 "Loot table \"{id}\" couldn't load, so it was sent empty: {error}"
             )),
         }
     }
+    (picked, notes)
+}
+
+fn launch(
+    args: &Value,
+    path: Option<&Path>,
+) -> Result<(crate::script::Launch, Vec<String>), String> {
+    let manifest = match path {
+        Some(path) => injector::manifest::Manifest::beside(path)?.unwrap_or_default(),
+        None => injector::manifest::Manifest::default(),
+    };
+    let given = given_settings(args)?;
+    let fields = manifest
+        .settings
+        .as_ref()
+        .map_or(&[][..], injector::form::fields);
+    let (picked, notes) = loot_picks(fields, &given);
+    let mut values = manifest.defaults();
     if let Value::Object(values) = &mut values {
+        values.extend(picked);
         values.extend(given);
     }
     Ok((crate::script::Launch::with(values), notes))
@@ -842,6 +900,8 @@ mod tests {
             api: Api::new(Config::default()),
             signed_in: Mutex::new(false),
             runs: runs::Runs::default(),
+            asking: Mutex::new(()),
+            closing: AtomicBool::new(false),
         }
     }
 
@@ -875,6 +935,8 @@ mod tests {
             "open_bank",
             "travel",
             "travel_plan",
+            "store_scripts",
+            "run_store_script",
         ] {
             assert!(names.contains(&name.to_owned()), "{name}");
         }

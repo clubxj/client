@@ -17,7 +17,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `queue.rs` | Queue model and its pure rules; the page and runner are `app/queue_page.rs` |
 | `update.rs`, `update/` | Signed manifest, Linux archive, Windows MSI |
 | `backend/` | `Settings` and the platform facade: `native.rs` (Windows, the `injector` lib), `wine.rs` (Linux helper) |
-| `mcp.rs`, `mcp/`, `workspace.rs`, `agent_runs.rs` | `loader mcp` ([mcp.md](mcp.md)) and the run records the window reads |
+| `mcp.rs`, `mcp/`, `workspace.rs`, `agent_runs.rs`, `approval.rs` | `loader mcp` ([mcp.md](mcp.md)), the run records the window reads and the window that approves spending credits |
 | `log_view.rs`, `vars.rs`, `script_log.rs`, `inventory.rs`, `widgets.rs`, `packets.rs` | Development inspectors |
 | `fake_api.rs`, `flow_tests.rs` | Test API and flow tests |
 

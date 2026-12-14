@@ -1,5 +1,6 @@
 use super::*;
 
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Disableable, Sizable};
@@ -74,6 +75,7 @@ const MIN_VALUE_MAX: f64 = 2_147_483_647.0;
 const LABEL_TOOLTIP: &str = "What identifies the account in each message. The account's real name is never sent: a saved account shows the name you gave it under accounts/, and any other account the start of its hash.";
 
 const LOG_LINES_TOOLTIP: &str = "How many lines each output tab keeps. A tab lays out all of its lines again whenever one is added, so more lines cost more CPU and memory.";
+const AGENT_CREDITS_TOOLTIP: &str = "Agents can run store scripts through the MCP server. Unless this is on, a window asks you each time one would cost credits. With it on, agents may start premium scripts when you don't expect it.";
 const UI_FONT_TOOLTIP: &str = "The font of the pages, buttons and labels. The output, the editor, the terminal and the inspectors stay monospace.";
 
 #[derive(Clone)]
@@ -527,7 +529,7 @@ impl LoaderApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let rows = PathField::shown()
+        let mut rows: Vec<(Div, Div)> = PathField::shown()
             .into_iter()
             .map(|field| {
                 let value = field.of(&mut self.settings).clone();
@@ -552,6 +554,22 @@ impl LoaderApp {
                 (label(field.label(), field.tooltip()), control)
             })
             .collect();
+        if let Some(username) = self.auth.me().map(|me| me.username.clone()) {
+            let allowed = Checkbox::new("agent-credits")
+                .label("Let agents spend my credits without asking")
+                .small()
+                .checked(crate::approval::always_allowed(&username))
+                .on_click(cx.listener(move |app, on: &bool, _, cx| {
+                    if let Err(error) = crate::approval::allow_always(&username, *on) {
+                        app.error(error);
+                    }
+                    cx.notify();
+                }));
+            rows.push((
+                label("Agents:", Some(AGENT_CREDITS_TOOLTIP)),
+                grid_cell().child(allowed),
+            ));
+        }
         settings_form(rows)
     }
 
@@ -756,7 +774,7 @@ impl LoaderApp {
                 })
             })
             .collect();
-        let threshold = |checkbox: gpui_kit::component::checkbox::Checkbox,
+        let threshold = |checkbox: Checkbox,
                          text: &'static str,
                          input: &Entity<InputState>,
                          width: Pixels,

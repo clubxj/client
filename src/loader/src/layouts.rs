@@ -2924,6 +2924,17 @@ where
     Ok((paired(ids, names), paired(ids, stacks)))
 }
 
+pub fn describe(target: &Target, settings: &Settings, ids: &[i32]) -> Result<Known, String> {
+    let names = backend::item_names(target, settings, ids)?;
+    let stacks = backend::item_stackable(target, settings, ids)?;
+    Ok(ids
+        .iter()
+        .zip(names)
+        .zip(stacks)
+        .map(|((&id, name), stacks)| (id, (name.unwrap_or_default(), stacks.unwrap_or(false))))
+        .collect())
+}
+
 pub fn read_client(
     target: &Target,
     settings: &Settings,

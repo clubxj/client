@@ -5,6 +5,7 @@ mod accounts;
 mod agent_runs;
 mod api;
 mod app;
+mod approval;
 mod breaks;
 mod counters;
 #[cfg(test)]
@@ -57,6 +58,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         let _instance = update::Instance::hold();
         mcp::serve();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some(approval::COMMAND) {
+        approval::serve();
         return;
     }
     #[cfg(windows)]

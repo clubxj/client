@@ -152,7 +152,7 @@ enum Event {
         kind: crate::layouts::Kind,
         result: Result<crate::layouts::Read, String>,
     },
-    ItemsKnown(Result<Vec<(i32, String, bool)>, String>),
+    ItemsKnown(Result<crate::layouts::Known, String>),
     Widgets {
         pid: u32,
         result: Result<crate::widgets::Poll, String>,
@@ -596,7 +596,7 @@ fn run_pause_label(paused: bool) -> (&'static str, &'static str) {
     PAUSE_BUTTONS[usize::from(paused)]
 }
 
-fn swap_agent(
+pub(crate) fn swap_agent(
     target: &Target,
     settings: &Settings,
     cursor: &injector::Cursor,
@@ -615,7 +615,11 @@ fn swap_agent(
     backend::wait_for_agent(target, &pinned_settings)
 }
 
-fn loses_proxy(target: &Target, settings: &Settings, pinned: &crate::injectors::Pinned) -> bool {
+pub(crate) fn loses_proxy(
+    target: &Target,
+    settings: &Settings,
+    pinned: &crate::injectors::Pinned,
+) -> bool {
     !pinned.is_bundled()
         && backend::proxy_version(target, &settings.with_helper(&pinned.path))
             != Ok(injector::PROXY_VERSION)
@@ -965,7 +969,7 @@ const SCRIPT_KEY: &str = "script";
 const LAST_SCRIPT_KEY: &str = "last_script";
 const FORMS_KEY: &str = "forms";
 pub(crate) const CURSOR_KEY: &str = "cursor";
-const UI_FONT_KEY: &str = "ui_font";
+pub(crate) const UI_FONT_KEY: &str = "ui_font";
 const CONFIRMED_KEY: &str = "community_confirmed";
 pub(crate) const HTTP_WHITELIST_KEY: &str = "http_whitelist";
 
@@ -3577,8 +3581,7 @@ impl LoaderApp {
                 Event::ItemsKnown(result) => match result {
                     Ok(items) => {
                         self.asking_items.clear();
-                        self.known_items
-                            .extend(items.into_iter().map(|(id, name, stacks)| (id, (name, stacks))));
+                        self.known_items.extend(items);
                     }
                     Err(error) => self.error(format!("Couldn't read the script's required items: {error}")),
                 },
@@ -4048,18 +4051,7 @@ impl LoaderApp {
         };
         self.asking_items.extend(&ids);
         self.background(move |settings| {
-            Event::ItemsKnown((|| {
-                let names = backend::item_names(&target, &settings, &ids)?;
-                let stacks = backend::item_stackable(&target, &settings, &ids)?;
-                Ok(ids
-                    .iter()
-                    .zip(names)
-                    .zip(stacks)
-                    .map(|((&id, name), stacks)| {
-                        (id, name.unwrap_or_default(), stacks.unwrap_or(false))
-                    })
-                    .collect())
-            })())
+            Event::ItemsKnown(crate::layouts::describe(&target, &settings, &ids))
         });
     }
 

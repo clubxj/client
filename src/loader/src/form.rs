@@ -236,6 +236,19 @@ fn collect(values: &HashMap<String, FieldValue>) -> Map<String, Value> {
         .collect()
 }
 
+fn covers(kept: &Value, given: &Value) -> bool {
+    match (kept, given) {
+        (Value::Object(kept), Value::Object(given)) => given
+            .iter()
+            .all(|(id, value)| kept.get(id).is_some_and(|kept| covers(kept, value))),
+        (Value::Array(kept), Value::Array(given)) => {
+            kept.len() == given.len() && kept.iter().zip(given).all(|(k, g)| covers(k, g))
+        }
+        (Value::Number(kept), Value::Number(given)) => kept.as_f64() == given.as_f64(),
+        _ => kept == given,
+    }
+}
+
 fn number_bounds(spec: &Value, field: &Value, values: &HashMap<String, FieldValue>) -> (f64, f64) {
     spec_form::number_bounds(spec, field, |id| match values.get(id) {
         Some(FieldValue::Number(n)) => Some(*n),
@@ -356,6 +369,32 @@ impl Form {
 
     pub fn remembered(&self) -> Map<String, Value> {
         collect(&self.values)
+    }
+
+    pub fn refused(&self, given: &Map<String, Value>, layouts: &Layouts) -> Vec<String> {
+        given
+            .iter()
+            .filter_map(|(id, value)| {
+                let Some(kept) = self.values.get(id) else {
+                    return Some(format!("there's no setting \"{id}\""));
+                };
+                let kind = spec_form::fields(&self.spec)
+                    .iter()
+                    .find(|field| spec_form::id(field) == Some(id))
+                    .and_then(layout_kind);
+                let fits = match (kind, value.as_str()) {
+                    (Some(kind), Some(name)) => kind.names(layouts).contains(&name),
+                    _ => covers(&collect_one(kept), value),
+                };
+                (!fits).then(|| match kind {
+                    Some(kind) => format!(
+                        "\"{id}\" takes the name of a saved {} layout, not {value}",
+                        kind.label().to_lowercase()
+                    ),
+                    None => format!("\"{id}\" doesn't accept {value}"),
+                })
+            })
+            .collect()
     }
 
     pub fn submit_label(&self) -> &str {

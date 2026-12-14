@@ -69,6 +69,14 @@ impl Record {
         record
     }
 
+    #[cfg(all(test, unix))]
+    pub fn unkept() -> Self {
+        Self {
+            file: None,
+            path: None,
+        }
+    }
+
     pub fn write(&mut self, entry: &Entry) {
         let Some(file) = &mut self.file else {
             return;
