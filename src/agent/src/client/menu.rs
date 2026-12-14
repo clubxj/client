@@ -314,31 +314,22 @@ fn editor_of(memory: &impl Memory, menu: MenuObject, minimenu: u64) -> Option<u6
 
 fn opened(memory: &OwnMemory) -> Option<Opened> {
     let menu = current(memory)?;
-    let state = LAYOUT.get()?;
+    let sorted = || {
+        let entries = menu.sorted_entries(memory, LAYOUT.get()?)?;
+        Some(entries.iter().map(Entry::from).collect())
+    };
     let Some((layout, minimenu)) = LAYOUT_RULE.get().zip(menu.minimenu(memory)) else {
         return Some(Opened {
-            entries: menu
-                .sorted_entries(memory, state)?
-                .iter()
-                .map(Entry::from)
-                .collect(),
-            geometry: None,
-            submenus: Vec::new(),
-            edit_button: None,
-            alt: None,
-            editing: false,
+            entries: sorted()?,
+            ..Opened::default()
         });
     };
     let editing = editor_of(memory, menu, minimenu);
     let editor = editing.and_then(|_| EDITOR_RULE.get());
     if editing.is_some() && editor.is_none() {
         return Some(Opened {
-            entries: Vec::new(),
-            geometry: None,
-            submenus: Vec::new(),
-            edit_button: None,
-            alt: None,
             editing: true,
+            ..Opened::default()
         });
     }
     let lists = Lists {
@@ -348,11 +339,7 @@ fn opened(memory: &OwnMemory) -> Option<Opened> {
     };
     let entries = match read_rows(memory, lists, lists.owner + layout.rows as u64, MAX_ENTRIES) {
         Some(rows) => self::entries(&rows),
-        None if editor.is_none() => menu
-            .sorted_entries(memory, state)?
-            .iter()
-            .map(Entry::from)
-            .collect(),
+        None if editor.is_none() => sorted()?,
         None => Vec::new(),
     };
     let out = read_layout(lists, &[]);

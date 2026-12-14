@@ -42,7 +42,7 @@ use super::offsets::{
     find_actor_lists, find_actor_names, find_actor_path, find_actor_position,
     find_animation_height, find_appearance_decoder, find_camera, find_chat, find_client,
     find_collision_maps, find_component_fields, find_component_invalidate, find_component_sprite,
-    find_decoration_layout, find_destination, find_entity_filter, find_follower_filter, find_frame,
+    find_decoration_layout, find_destination, find_follower_filter, find_frame,
     find_game_object_layout, find_game_state, find_ground_item_ownership, find_ground_items,
     find_hider, find_instance_flag, find_interfaces, find_item_containers, find_item_icon,
     find_item_pile, find_item_setter, find_loc_configs, find_local_player, find_local_projection,
@@ -891,9 +891,6 @@ unsafe fn find_offsets() {
         if let Some(follower) = found("Menu follower filter", guarded(|| find_follower_filter(pe)))
         {
             decode::menu::set_follower_filter(follower);
-        }
-        if let Some(entity) = found("Menu entity filter", guarded(|| find_entity_filter(pe))) {
-            decode::menu::set_entity_filter(entity);
         }
         if let Some(swaps) = found("Menu swaps", guarded(|| find_menu_swaps(pe, &rule))) {
             layout.found |= part::MENU_SWAPS;

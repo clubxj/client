@@ -104,64 +104,25 @@ Definition:
 ```luau
 function Minimenu.swaps(alt: boolean?): { Host.EntrySwap }
 ```
-The account's entry swaps as the client holds them (`Host.menu_swaps`): the plain ones, or with `alt` the ones applied while Shift is held, so an edit counts as soon as the client makes it, before it is saved. Where the agent can't read them it falls back to the files (`Host.entry_swaps`), and then raises when a swap file can't be read or has a version the client would refuse, since left-click predictions would be wrong. Empty while logged out.
+The account's entry swaps as the client holds them (`Host.entry_swaps`): the plain ones, or with `alt` the ones applied while Shift is held. An edit shows as soon as the client makes it. Empty while logged out or when the agent can't find them.
 
 Example:
 ```luau
 print(#Minimenu.swaps())
 ```
 
-## Minimenu.reload_swaps
-
-Definition:
-```luau
-function Minimenu.reload_swaps()
-```
-Does nothing: the host rereads a swap file whenever it changes. Kept so older scripts still run.
-
-Example:
-```luau
-Minimenu.reload_swaps()
-```
-
 ## Minimenu.swap_for
 
 Definition:
 ```luau
-function Minimenu.swap_for(subject: string | MenuEntry, alt: boolean?): Host.EntrySwap?
+function Minimenu.swap_for(target: string, id: number?, alt: boolean?): Host.EntrySwap?
 ```
-The first swap from `Minimenu.swaps(alt)` for a subject, given as a name or a menu line, matched as the client matches it. A swap keyed by id matches a line with that `id`, whatever its name; a name never matches it. Other swaps match the name with `Minimenu.glob`, after colour tags and anything from `(level-` on are cut and surrounding spaces trimmed. A swap with a `path` orders a submenu's own list, so it never matches. Nil when the subject has none. The client takes each option from the first swap that matches the subject and lists it, so a later swap can still place options this one doesn't list.
+The first swap from `Minimenu.swaps(alt)` for a subject, matched as the client matches it: a swap keyed by id needs a line's `id`, any other compares the name, ignoring case, colour tags and anything from `(level-` on, with `*` matching any run of characters. A swap with a `path` orders a submenu's own list, so it never matches. Nil when the subject has none.
 
 Example:
 ```luau
 local swap = Minimenu.swap_for("Hellhound")
 print(swap and #swap.options)
-```
-
-## Minimenu.glob
-
-Definition:
-```luau
-function Minimenu.glob(pattern: string, text: string): boolean
-```
-Whether `text` matches a name or option from a swap file the way the client compares them: case-insensitive for ASCII, colour tags in `text` skipped, and `*` in `pattern` matching any run of characters (`Rune*`, `*bones`, `D*n axe`).
-
-Example:
-```luau
-print(Minimenu.glob("*bones", "Big bones"))
-```
-
-## Minimenu.left_click_index
-
-Definition:
-```luau
-function Minimenu.left_click_index(entries: { MenuEntry }?, alt: boolean?): number?
-```
-Index in `entries` (as `Minimenu.entries` gives them) of the line a left click runs: 1, since a closed menu is already in swapped order. With `alt`, the line a Shift-click runs, found in `Host.menu_shift`, and nil when the target has no Shift swap: Shift-click then depends on the game's shift-drop setting. Nil when `entries` is nil or empty, and when a promoted submenu option of the first line's subject that `Host.menu` couldn't place (see there) would come before that line: each option takes its key from the first swap that matches the subject and lists it, as in the client.
-
-Example:
-```luau
-print(Minimenu.left_click_index(Minimenu.entries()))
 ```
 
 ## Minimenu.left_click
@@ -170,7 +131,7 @@ Definition:
 ```luau
 function Minimenu.left_click(alt: boolean?): MenuEntry?
 ```
-The line a left click runs now (with `alt`, a Shift-click), by the same rules as `left_click_index`. `Interact.with` uses it so a swapped option is left-clicked instead of picked from the menu.
+The line a left click runs now: the first of `Minimenu.entries`, since a closed menu is already in swapped order. With `alt`, the line a Shift-click runs, and nil when its subject has no Shift swap: Shift-click then depends on the game's shift-drop setting.
 
 Example:
 ```luau
@@ -496,7 +457,7 @@ print(Minimenu.select_submenu("A Dark Disposition", nil, "Reminisce"))
 
 ## Edit mode
 
-The header's edit button turns the open menu into its editor, where the account's entry swaps are changed: one line per subject, whose submenu lists its options with buttons to move them first, move them down, hide them or promote them, then Reset. The client saves the swaps when the menu closes. `Host.menu_layout` describes the editor (`editing`, and `controls` on each submenu line). The helpers below right-click at the mouse, so hover the thing first; they click only inside the menu, checking it is still open right before each click, and confirm the result from the swaps the client holds (`Minimenu.swaps`, which fall back to the files only when the agent can't read them). The client changes those as soon as a button is clicked and writes the files when the menu closes.
+The header's edit button turns the open menu into its editor, where the account's entry swaps are changed: one line per subject, whose submenu lists its options with buttons to move them first, move them down, hide them or promote them, then Reset. The client saves the swaps when the menu closes. `Host.menu_layout` describes the editor (`editing`, and `controls` on each submenu line). The helpers below right-click at the mouse, so hover the thing first; they click only inside the menu, checking it is still open right before each click, and confirm the result from the swaps the client holds (`Minimenu.swaps`). The client changes those as soon as a button is clicked and writes the files when the menu closes.
 
 ## Minimenu.is_editing
 

@@ -370,7 +370,7 @@ pub use win::{
     item_container, item_containers, item_families, item_icons, item_names, item_params,
     item_placeholder, item_stackable, item_two_handed, last_script_run, list_clients, load,
     loc_model, loc_shown, locs, map_regions, memory_words, menu, menu_click, menu_layout,
-    menu_open, menu_shift, menu_swaps, movement, nav_plan, npc_actions, npc_hitsplats, npc_model,
+    menu_open, menu_shift, movement, nav_plan, npc_actions, npc_hitsplats, npc_model,
     npc_overhead_text, npc_sizes, npc_type_model, npc_words, npcs, packet_layouts, packets,
     player_hitsplats, player_model, player_overhead_text, player_plane, player_words, players,
     project, project_from, projectiles, proxy, raw_packet_layouts, reach_route, reach_tiles,

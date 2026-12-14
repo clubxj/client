@@ -18,7 +18,7 @@ pub struct Swap {
     pub options: Vec<SwapOption>,
 }
 
-pub fn untagged(text: &str) -> String {
+fn untagged(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
@@ -32,17 +32,13 @@ pub fn untagged(text: &str) -> String {
     out
 }
 
-pub fn subject_name(target: &str) -> String {
+fn subject_name(target: &str) -> String {
     let name = untagged(target);
     let name = match name.find("(level-") {
         Some(level) => &name[..level],
         None => &name,
     };
     name.trim().to_owned()
-}
-
-pub fn plain(name: &str) -> String {
-    subject_name(name).to_ascii_lowercase()
 }
 
 pub fn glob(pattern: &str, text: &str) -> bool {
@@ -74,10 +70,6 @@ pub fn subject_matches(swap: &Swap, target: &str, id: i32) -> bool {
             Some(swap_id) => swap_id == id,
             None => glob(&swap.target, &subject_name(target)),
         }
-}
-
-pub fn find<'a>(swaps: &'a [Swap], target: &str, id: i32) -> Option<&'a Swap> {
-    swaps.iter().find(|swap| subject_matches(swap, target, id))
 }
 
 fn keys(swap: &Swap) -> impl Iterator<Item = (&SwapOption, i32)> {
@@ -132,7 +124,7 @@ const MAX_RULES: u64 = 4096;
 const MAX_ITEMS: u64 = 256;
 const MAX_TEXT: u64 = 0x400;
 
-fn vector(memory: &impl Memory, at: u64, size: u64, max: u64) -> Option<Vec<u64>> {
+pub(crate) fn vector(memory: &impl Memory, at: u64, size: u64, max: u64) -> Option<Vec<u64>> {
     let (begin, end) = (memory.u64(at)?, memory.u64(at + 8)?);
     if end < begin || (end - begin) % size != 0 || (end - begin) / size > max {
         return None;
@@ -242,13 +234,13 @@ mod tests {
     }
 
     #[test]
-    fn plain_drops_the_level_tags_spaces_and_case() {
-        assert_eq!(plain(" Hellhound (level-122) "), "hellhound");
-        assert_eq!(plain("Man  (level-2) (Sweep)"), "man");
-        assert_eq!(plain("Man (level2)"), "man (level2)");
+    fn subject_name_drops_the_level_tags_and_spaces() {
+        assert_eq!(subject_name(" Hellhound (level-122) "), "Hellhound");
+        assert_eq!(subject_name("Man  (level-2) (Sweep)"), "Man");
+        assert_eq!(subject_name("Man (level2)"), "Man (level2)");
         assert_eq!(
-            plain("<col=ffff00>Book</col> (Volume 1)"),
-            "book (volume 1)"
+            subject_name("<col=ffff00>Book</col> (Volume 1)"),
+            "Book (Volume 1)"
         );
         assert_eq!(untagged("a < b"), "a < b");
         assert_eq!(untagged("é<br>ü"), "éü");

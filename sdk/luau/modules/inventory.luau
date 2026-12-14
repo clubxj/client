@@ -647,7 +647,8 @@ function Inventory.shift_interact_slot(slot: number, option: string): boolean
 	if index == nil then
 		return false
 	end
-	if index ~= Minimenu.left_click_index(Minimenu.entries(), true) then
+	local top = Minimenu.left_click(true)
+	if top == nil or not Minimenu.matches(top, option, matches) then
 		return Inventory.interact_slot(slot, option)
 	end
 	local before = Minimenu.clicked()

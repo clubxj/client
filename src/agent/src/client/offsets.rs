@@ -51,7 +51,7 @@ pub use menu::{
     find_menu_settings, find_selection, MenuLayout,
 };
 pub use menu_editor::{find_menu_editor, MenuEditor};
-pub use menu_filters::{find_entity_filter, find_follower_filter, find_menu_filters};
+pub use menu_filters::{find_follower_filter, find_menu_filters};
 pub use menu_swaps::find_menu_swaps;
 pub use minimap::{find_destination, find_minimap};
 pub use model::{

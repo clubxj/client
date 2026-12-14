@@ -21,21 +21,12 @@ export type Target = string | (MenuEntry) -> boolean
 Minimenu.MARGIN = 40
 
 function Minimenu.swaps(alt: boolean?): { Host.EntrySwap }
-	local held = Host.menu_swaps()
-	if held ~= nil then
-		return if alt then held.alt else held.swaps
-	end
-	local read, err = Host.entry_swaps()
-	if read == nil then
-		if err ~= nil then
-			error(`entry swaps: {err}`, 2)
-		end
+	local held = Host.entry_swaps()
+	if held == nil then
 		return {}
 	end
-	return if alt then read.alt else read.swaps
+	return if alt then held.alt else held.swaps
 end
-
-function Minimenu.reload_swaps() end
 
 local function untagged(text: string): string
 	return (string.gsub(text, "<[^>]*>", ""))
@@ -50,11 +41,7 @@ local function subject_name(target: string): string
 	return (string.gsub(name, "^%s*(.-)%s*$", "%1"))
 end
 
-local function plain(target: string): string
-	return string.lower(subject_name(target))
-end
-
-function Minimenu.glob(pattern: string, text: string): boolean
+local function glob(pattern: string, text: string): boolean
 	local p, t = string.lower(pattern), string.lower(untagged(text))
 	local pi, ti = 1, 1
 	local star, from = nil :: number?, 0
@@ -76,148 +63,28 @@ function Minimenu.glob(pattern: string, text: string): boolean
 	return string.find(string.sub(p, pi), "^%**$") ~= nil
 end
 
-local WALK_HERE = "walk here"
-
-function Minimenu.swap_for(subject: string | MenuEntry, alt: boolean?): Host.EntrySwap?
-	local target = if type(subject) == "string" then subject else subject.target
-	local id = if type(subject) == "string" then nil else subject.id
+function Minimenu.swap_for(target: string, id: number?, alt: boolean?): Host.EntrySwap?
 	local name = subject_name(target)
 	for _, swap in Minimenu.swaps(alt) do
-		if #swap.path == 0 then
-			if swap.id ~= nil then
-				if swap.id == id then
-					return swap
-				end
-			elseif Minimenu.glob(swap.target, name) then
-				return swap
-			end
-		end
-	end
-	return nil
-end
-
-local function matches(swap: Host.EntrySwap, entry: MenuEntry): boolean
-	if #swap.path > 0 then
-		return false
-	end
-	if swap.id ~= nil then
-		return swap.id == entry.id
-	end
-	return Minimenu.glob(swap.target, subject_name(entry.target))
-end
-
-local function same_path(rule: Host.EntrySwapOption, option: string, parents: { string }): boolean
-	if #rule.parents ~= #parents or not Minimenu.glob(rule.option, option) then
-		return false
-	end
-	for i, parent in rule.parents do
-		if not Minimenu.glob(parent, parents[i]) then
-			return false
-		end
-	end
-	return true
-end
-
-local function key_of(swaps: { Host.EntrySwap }, entry: MenuEntry, option: string, parents: { string }): number?
-	for _, swap in swaps do
-		if matches(swap, entry) then
-			local shown = {}
-			local above = 0
-			for _, rule in swap.options do
-				if not rule.hidden then
-					table.insert(shown, rule)
-					if not rule.below_walk then
-						above += 1
-					end
-				end
-			end
-			for i, rule in shown do
-				if same_path(rule, option, parents) then
-					return if i <= above then above - i + 1 else above - i
-				end
-			end
-		end
-	end
-	return nil
-end
-
-local function placed(entries: { MenuEntry }, top: MenuEntry, option: string): boolean
-	for _, entry in entries do
-		if
-			entry.kind == top.kind
-			and entry.id == top.id
-			and entry.index == top.index
-			and entry.target == top.target
-			and Minimenu.glob(option, entry.option)
-		then
-			return true
-		end
-	end
-	return false
-end
-
-local function left_click_of(entries: { MenuEntry }?, alt: boolean?): MenuEntry?
-	if entries == nil or entries[1] == nil then
-		return nil
-	end
-	local top = entries[1]
-	local swaps = Minimenu.swaps(alt)
-	local top_key = key_of(swaps, top, top.option, {}) or 0
-	local listed = false
-	for _, swap in swaps do
-		if matches(swap, top) then
-			listed = true
-			for _, rule in swap.options do
-				if #rule.parents > 0 and not rule.hidden and not placed(entries, top, rule.option) then
-					local key = key_of(swaps, top, rule.option, rule.parents)
-					if key ~= nil and key > top_key then
-						return nil
-					end
-				end
-			end
-		end
-	end
-	if alt and not listed then
-		return nil
-	end
-	return top
-end
-
-local function same(a: MenuEntry, b: MenuEntry): boolean
-	return a.option == b.option
-		and a.target == b.target
-		and a.id == b.id
-		and a.index == b.index
-		and a.action == b.action
-		and a.x == b.x
-		and a.y == b.y
-end
-
-function Minimenu.left_click_index(entries: { MenuEntry }?, alt: boolean?): number?
-	if entries == nil or entries[1] == nil then
-		return nil
-	end
-	if not alt then
-		return if left_click_of(entries) then 1 else nil
-	end
-	local top = left_click_of((Host.menu_shift()), true)
-	if top == nil then
-		return nil
-	end
-	for i, entry in entries do
-		if same(entry, top) then
-			return i
+		local keyed = if swap.id ~= nil then swap.id == id else glob(swap.target, name)
+		if keyed and #swap.path == 0 then
+			return swap
 		end
 	end
 	return nil
 end
 
 function Minimenu.left_click(alt: boolean?): MenuEntry?
-	return left_click_of(if alt then (Host.menu_shift()) else (menu()), alt)
+	local entries = if alt then Host.menu_shift() else menu()
+	local top = entries and entries[1]
+	if alt and top and Minimenu.swap_for(top.target, top.id, true) == nil then
+		return nil
+	end
+	return top
 end
 
 function Minimenu.entries(): { MenuEntry }?
-	return (menu())
+	return menu()
 end
 
 function Minimenu.first_entry(except: { string }): MenuEntry?
@@ -252,8 +119,7 @@ function Minimenu.uptext(): string?
 	if entries == nil then
 		return nil
 	end
-	local index = Minimenu.left_click_index(entries)
-	return if index then Minimenu.text(entries[index]) else ""
+	return if entries[1] then Minimenu.text(entries[1]) else ""
 end
 
 function Minimenu.matches(entry: MenuEntry, option: string, target: Target?): boolean
@@ -785,6 +651,7 @@ function Minimenu.open_editor(timeout_ms: number?): boolean
 end
 
 local RESET_KIND = -3
+local WALK_HERE = "walk here"
 
 local function edit_subject(target: string, alt: boolean): boolean
 	if Minimenu.is_open() then
@@ -821,9 +688,9 @@ local function edit_subject(target: string, alt: boolean): boolean
 		Log.log("Minimenu", "edit mode didn't open")
 		return false
 	end
-	local name = plain(target)
+	local name = string.lower(subject_name(target))
 	for i, entry in menu() or {} do
-		if entry.submenu and plain(entry.target) == name then
+		if entry.submenu and string.lower(subject_name(entry.target)) == name then
 			local row = Minimenu.row(i)
 			if row == nil then
 				return false
@@ -839,7 +706,7 @@ end
 local function wait_saved(target: string, alt: boolean, saved: (Host.EntrySwap?) -> boolean): boolean
 	local deadline = time() + Minimenu.SAVE_TIMEOUT
 	while true do
-		if saved(Minimenu.swap_for(target, alt)) then
+		if saved(Minimenu.swap_for(target, nil, alt)) then
 			return true
 		end
 		if time() >= deadline then
@@ -881,7 +748,7 @@ end
 function Minimenu.set_left_click(option: string, target: string, alt: boolean?): boolean
 	local shift = alt == true
 	local wanted = string.lower(option)
-	local before = Minimenu.swap_for(target, shift)
+	local before = Minimenu.swap_for(target, nil, shift)
 	if first(before) == wanted then
 		return true
 	end
@@ -926,7 +793,7 @@ end
 
 function Minimenu.reset_swap(target: string, alt: boolean?): boolean
 	local shift = alt == true
-	if Minimenu.swap_for(target, shift) == nil then
+	if Minimenu.swap_for(target, nil, shift) == nil then
 		return true
 	end
 	local done = editing(function(): boolean
@@ -947,7 +814,7 @@ function Minimenu.reset_swap(target: string, alt: boolean?): boolean
 		end
 		Mouse.click()
 		local deadline = time() + Minimenu.EDIT_TIMEOUT
-		while Minimenu.swap_for(target, shift) ~= nil do
+		while Minimenu.swap_for(target, nil, shift) ~= nil do
 			if time() >= deadline then
 				return false
 			end

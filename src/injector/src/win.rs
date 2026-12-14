@@ -3234,23 +3234,20 @@ const NO_MENU: &str = "agent didn't find the client's menu";
 
 fn menu_with(pid: u32, shift: bool) -> Result<Vec<crate::MenuEntry>, String> {
     let menu = menu_state(pid)?;
-    let (closed, held) = match (shift, menu.entries_alt) {
-        (true, Some(alt)) => (Some(alt), menu.swaps_alt),
-        _ => (menu.entries, menu.swaps),
+    let (closed, swaps) = if shift {
+        (menu.entries_alt, menu.swaps_alt)
+    } else {
+        (menu.entries, menu.swaps)
     };
     if let Some(closed) = closed {
-        let entries: Vec<_> = closed
+        let entries = closed
             .iter()
             .map(|e| (worker_entry(e), e.swap_key))
             .collect();
-        let swaps = match held {
-            Some(swaps) => swaps,
-            None => closed_swaps(pid, shift).ok().flatten().unwrap_or_default(),
-        };
         return Ok(crate::entry_swaps::place_promoted(
             entries,
-            &swaps,
-            |parent| submenu_options(pid, parent),
+            &swaps.unwrap_or_default(),
+            |opener| submenu_options(pid, opener),
         ));
     }
     menu.opened
@@ -3403,7 +3400,6 @@ pub fn menu_layout(pid: u32) -> Result<Option<crate::MenuLayout>, String> {
 }
 
 const HANDLE_SCAN_LIMIT: usize = 0x4000;
-static SWAP_FOLDER: Mutex<Option<(u32, Option<String>, PathBuf)>> = Mutex::new(None);
 
 fn find_open_file(pid: u32, pick: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let process = Handle::new(unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, pid) })?;
@@ -3439,82 +3435,12 @@ fn find_open_file(pid: u32, pick: impl Fn(&str) -> Option<PathBuf>) -> Option<Pa
     })
 }
 
-fn find_user_folder(pid: u32) -> Option<PathBuf> {
-    find_open_file(pid, |path| {
-        crate::entry_swaps::user_folder(path).map(PathBuf::from)
-    })
-}
-
-fn swap_folder(pid: u32, account: Option<String>) -> Result<PathBuf, String> {
-    let mut cached = lock(&SWAP_FOLDER);
-    if let Some((_, _, folder)) = cached
-        .as_ref()
-        .filter(|(p, a, folder)| *p == pid && *a == account && folder.is_dir())
-    {
-        return Ok(folder.clone());
-    }
-    let folder = find_user_folder(pid)
-        .ok_or_else(|| format!("Client {pid} has no account folder open (not logged in?)"))?;
-    *cached = Some((pid, account, folder.clone()));
-    Ok(folder)
-}
-
-const SWAPS_FILE: &str = "entryswaps.dat";
-const SHIFT_SWAPS_FILE: &str = "entryswapsalt.dat";
-
-type SwapFile = (
-    PathBuf,
-    Option<std::time::SystemTime>,
-    Vec<crate::entry_swaps::Swap>,
-);
-
-static SWAP_FILES: Mutex<Vec<SwapFile>> = Mutex::new(Vec::new());
-
-fn swap_file(
-    folder: &std::path::Path,
-    name: &str,
-) -> Result<Vec<crate::entry_swaps::Swap>, String> {
-    let path = folder.join(name);
-    let modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
-    let mut files = lock(&SWAP_FILES);
-    if let Some((_, _, swaps)) = files.iter().find(|(p, m, _)| *p == path && *m == modified) {
-        return Ok(swaps.clone());
-    }
-    let text = match modified {
-        Some(_) => fs::read_to_string(&path).map_err(|error| format!("{name}: {error}"))?,
-        None => String::new(),
-    };
-    let swaps = crate::entry_swaps::parse(&text).map_err(|error| format!("{name}: {error}"))?;
-    files.retain(|(p, _, _)| *p != path);
-    files.push((path, modified, swaps.clone()));
-    Ok(swaps)
-}
-
-fn closed_swaps(pid: u32, shift: bool) -> Result<Option<Vec<crate::entry_swaps::Swap>>, String> {
-    let account = game_state(pid)?.account_name;
-    let Ok(folder) = swap_folder(pid, account) else {
-        return Ok(None);
-    };
-    swap_file(&folder, if shift { SHIFT_SWAPS_FILE } else { SWAPS_FILE }).map(Some)
-}
-
-pub fn menu_swaps(pid: u32) -> Result<Option<crate::EntrySwaps>, String> {
-    let menu = menu_state(pid)?;
-    Ok(menu.swaps.map(|swaps| crate::EntrySwaps {
-        swaps,
-        alt: menu.swaps_alt.unwrap_or_default(),
-    }))
-}
-
 pub fn entry_swaps(pid: u32) -> Result<Option<crate::EntrySwaps>, String> {
-    let account = game_state(pid)?.account_name;
-    let Ok(folder) = swap_folder(pid, account) else {
-        return Ok(None);
-    };
-    Ok(Some(crate::EntrySwaps {
-        swaps: swap_file(&folder, SWAPS_FILE)?,
-        alt: swap_file(&folder, SHIFT_SWAPS_FILE)?,
-    }))
+    let menu = menu_state(pid)?;
+    Ok(menu
+        .swaps
+        .zip(menu.swaps_alt)
+        .map(|(swaps, alt)| crate::EntrySwaps { swaps, alt }))
 }
 
 pub fn menu_click(pid: u32) -> Result<Option<crate::MenuClick>, String> {

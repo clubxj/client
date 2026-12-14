@@ -701,9 +701,7 @@ local function option_list(option: string | { string }): { string }
 end
 
 local function left_click_is(options: { string }, target: Minimenu.Target?): boolean
-	local entries = Minimenu.entries()
-	local index = Minimenu.left_click_index(entries)
-	local entry = entries and index and entries[index]
+	local entry = Minimenu.left_click()
 	if entry == nil then
 		return false
 	end
@@ -737,21 +735,6 @@ Clickbox.ACT_TIMEOUT_MS = 3000
 Clickbox.LOAD_WAIT_MS = 5000
 Clickbox.ACT_NEAR_SHARE = 0.4
 Clickbox.ACT_NEAR_MIN = 3
-
-local function swapped(what: string, id: number?): boolean
-	if Minimenu.swap_for(what) ~= nil then
-		return true
-	end
-	if id == nil then
-		return false
-	end
-	for _, swap in Minimenu.swaps() do
-		if swap.id == id and #swap.path == 0 then
-			return true
-		end
-	end
-	return false
-end
 
 local function act_near(box: Clickbox): number
 	local b = bounds(box.polygon)
@@ -859,7 +842,7 @@ local function interact(
 		left = not menu and left_click_is(options, target)
 		return left or hovered()
 	end
-	local acting = act ~= nil and not menu and not swapped(what, act and act.entry.id)
+	local acting = act ~= nil and not menu and Minimenu.swap_for(what, act.entry.id) == nil
 	for _ = 1, Clickbox.MISCLICK_ATTEMPTS do
 		if act and acting then
 			local outcome, done = act_once(act, clickbox, what, options, target, tile, walk_timeout_ms, spam)

@@ -1,5 +1,7 @@
-use std::sync::RwLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU32, Ordering},
+};
 
 use ipc::state::{Layout, MenuEntryInfo, MenuStateLayout, menu_kind, part, text};
 use serde::{Deserialize, Serialize};
@@ -14,25 +16,11 @@ const TILE_X: u64 = 0x14;
 const TILE_Y: u64 = 0x18;
 
 static VECTOR: AtomicU32 = AtomicU32::new(0);
-static FILTERS: RwLock<Vec<Filter>> = RwLock::new(Vec::new());
-static FOLLOWERS: RwLock<Option<FollowerFilter>> = RwLock::new(None);
+static MINIMENU: AtomicU32 = AtomicU32::new(u32::MAX);
+static FILTERS: OnceLock<Vec<Filter>> = OnceLock::new();
+static FOLLOWERS: OnceLock<FollowerFilter> = OnceLock::new();
 const MAX_LOCAL_FOLLOWERS: u64 = 64;
 const FOLLOWER_SLOT: u64 = 4;
-static ENTITIES: RwLock<Option<EntityFilter>> = RwLock::new(None);
-const NO_ENTITY: i16 = -1;
-const MAIN_ENTITY: i16 = 0;
-const MASK_BUCKETS: u64 = 0x88;
-const MASK_COUNT: u64 = 0x90;
-const MASK_DEFAULT: u64 = 0xb0;
-const MASK_NODE_VALUE: u64 = 0x8;
-const MASK_NODE_NEXT: u64 = 0x10;
-const MAX_MASK_CHAIN: usize = 64;
-const VIEW_ENTITIES: u64 = 0xe0;
-const ENTITY_FLAG: u64 = 0xa8;
-const ENTITY_STATE: u64 = 0xa0;
-const STATE_BYTE: u64 = 0xc5;
-const STATE_SHOWN: u8 = 3;
-const STATE_EXAMINE_ONLY: u8 = 1;
 const NPC_ATTACK_HIDDEN: u8 = 3;
 const NPC_ATTACK: &[u8] = b"Attack";
 
@@ -90,12 +78,10 @@ pub struct Filter {
 }
 
 pub fn set_filters(filters: Vec<Filter>) {
-    if let Ok(mut set) = FILTERS.write() {
-        *set = filters;
-    }
+    let _ = FILTERS.set(filters);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FollowerFilter {
     pub type_flag: u16,
     pub local_list: u32,
@@ -103,62 +89,7 @@ pub struct FollowerFilter {
 }
 
 pub fn set_follower_filter(filter: FollowerFilter) {
-    if let Ok(mut set) = FOLLOWERS.write() {
-        *set = Some(filter);
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EntityFilter {
-    pub line_entity: u16,
-    pub masks: u32,
-    pub view: u32,
-    pub local_entity: u32,
-}
-
-pub fn set_entity_filter(filter: EntityFilter) {
-    if let Ok(mut set) = ENTITIES.write() {
-        *set = Some(filter);
-    }
-}
-
-fn kind_mask(kind: u8) -> Option<u64> {
-    Some(match kind {
-        menu_kind::OBJECT => 0x4,
-        menu_kind::GROUND_ITEM => 0x8,
-        menu_kind::NPC => 0xc,
-        menu_kind::PLAYER => 0x10,
-        _ => return None,
-    })
-}
-
-fn entity_mask_keeps(mask: u32, examine: bool, main: bool, local: bool, flagged: bool) -> bool {
-    let bits = if examine {
-        u32::from(local) << 8 | if flagged { 0x10 } else { 0x40 } | u32::from(main) << 1
-    } else {
-        (if flagged { 0x8 } else { 0x20 }) | u32::from(local) << 7 | u32::from(main)
-    };
-    mask & bits != 0
-}
-
-fn entity_masks(memory: &impl Memory, map: u64, entity: i16) -> Option<u64> {
-    let buckets = memory.ptr(map + MASK_BUCKETS)?;
-    let count = u64::from(memory.i32(map + MASK_COUNT)? as u32);
-    if count == 0 {
-        return memory.ptr(map + MASK_DEFAULT);
-    }
-    let end = memory.u64(buckets + count * 8)?;
-    let mut node = memory.u64(buckets + (i64::from(entity) as u64 % count) * 8)?;
-    for _ in 0..MAX_MASK_CHAIN {
-        if node == 0 || node == end {
-            break;
-        }
-        if memory.i32(node)? == i32::from(entity) {
-            return memory.ptr(node + MASK_NODE_VALUE);
-        }
-        node = memory.u64(node + MASK_NODE_NEXT)?;
-    }
-    memory.ptr(map + MASK_DEFAULT)
+    let _ = FOLLOWERS.set(filter);
 }
 
 fn all_hold(conditions: &[Condition], memory: &impl Memory, base: u64) -> bool {
@@ -166,7 +97,6 @@ fn all_hold(conditions: &[Condition], memory: &impl Memory, base: u64) -> bool {
         .iter()
         .all(|c| c.holds(memory, base) == Some(true))
 }
-static MINIMENU: AtomicU32 = AtomicU32::new(u32::MAX);
 
 #[derive(Debug, Clone, Copy)]
 pub struct MenuObject {
@@ -262,75 +192,46 @@ impl MenuObject {
         memory: &impl Memory,
         layout: &Layout,
     ) -> Option<Vec<MenuEntryInfo>> {
-        let entries = self.sorted_entries_with(memory, layout, SwapSet::Active)?;
+        let swaps = self.swaps(memory, layout, SwapSet::Active);
+        let entries = self
+            .lines(memory, layout)?
+            .sorted(&swaps.unwrap_or_default());
         Some(entries.into_iter().map(|(info, _)| info).collect())
     }
 
-    pub fn sorted_entries_with(
-        &self,
-        memory: &impl Memory,
-        layout: &Layout,
-        set: SwapSet,
-    ) -> Option<Vec<(MenuEntryInfo, i32)>> {
-        let swaps = self.swaps(memory, layout, set);
-        self.sorted_entries_from(memory, layout, swaps.as_deref())
-    }
-
-    fn sorted_entries_from(
-        &self,
-        memory: &impl Memory,
-        layout: &Layout,
-        swaps: Option<&[Swap]>,
-    ) -> Option<Vec<(MenuEntryInfo, i32)>> {
+    fn lines(&self, memory: &impl Memory, layout: &Layout) -> Option<Lines> {
         let settings = self.settings(memory, layout);
-        let mut entries = self.raw_entries(memory, layout, settings.is_some())?;
-        let begin = self.entries_begin(memory)?;
+        let filters: Vec<&Filter> = self
+            .minimenu(memory)
+            .zip(FILTERS.get())
+            .map(|(minimenu, filters)| {
+                filters
+                    .iter()
+                    .filter(|f| all_hold(&f.setting, memory, minimenu))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let no_npc_attack = settings
+            .as_ref()
+            .is_some_and(|s| s.npc_attack == NPC_ATTACK_HIDDEN);
+        let dropped = |e: u64, info: &MenuEntryInfo| {
+            filters.iter().any(|f| all_hold(&f.line, memory, e))
+                || (no_npc_attack
+                    && info.kind == menu_kind::NPC
+                    && text(&info.option) == NPC_ATTACK)
+                || self.foreign_follower(memory, layout, info)
+        };
+        let at = self.object + self.entries_offset(memory)?;
         let size = self.rules.entry_size as u64;
-        if let Some(swaps) = swaps {
-            let flag = self.rules.swap_flag as u64;
-            for (k, (info, extra)) in entries.iter_mut().enumerate() {
-                let flagged = byte(memory, begin + k as u64 * size + flag)? != 0;
-                swap_fields(swaps, info, extra, flagged);
+        let mut entries = Vec::new();
+        for e in menu_swaps::vector(memory, at, size, MAX_ENTRIES)? {
+            let info = self.entry(memory, e)?;
+            if !dropped(e, &info) {
+                let extra = self.extra(memory, layout, e, &info, settings.is_some())?;
+                entries.push((info, extra));
             }
         }
-        self.filter(memory, layout, &mut entries, begin);
-        Some(sorted(entries, settings.as_ref()))
-    }
-
-    fn filter(
-        &self,
-        memory: &impl Memory,
-        layout: &Layout,
-        entries: &mut [(MenuEntryInfo, Extra)],
-        begin: u64,
-    ) {
-        let size = self.rules.entry_size as u64;
-        for (k, (info, extra)) in entries.iter_mut().enumerate() {
-            extra.hidden |= self.foreign_follower(memory, layout, info)
-                || self.entity_hidden(memory, layout, info, begin + k as u64 * size);
-        }
-        let Ok(filters) = FILTERS.read() else {
-            return;
-        };
-        let Some(minimenu) = (!filters.is_empty())
-            .then(|| self.minimenu(memory))
-            .flatten()
-        else {
-            return;
-        };
-        let active: Vec<&Filter> = filters
-            .iter()
-            .filter(|f| all_hold(&f.setting, memory, minimenu))
-            .collect();
-        let hide_npc_attack = layout.has(part::MENU_SETTINGS)
-            && byte(memory, minimenu + self.rules.npc_attack as u64) == Some(NPC_ATTACK_HIDDEN);
-        for (k, (info, extra)) in entries.iter_mut().enumerate() {
-            let e = begin + k as u64 * size;
-            extra.hidden |= active.iter().any(|f| all_hold(&f.line, memory, e))
-                || (hide_npc_attack
-                    && info.kind == menu_kind::NPC
-                    && text(&info.option) == NPC_ATTACK);
-        }
+        Some(Lines { entries, settings })
     }
 
     pub fn swaps(&self, memory: &impl Memory, layout: &Layout, set: SwapSet) -> Option<Vec<Swap>> {
@@ -344,10 +245,6 @@ impl MenuObject {
             SwapSet::Active => memory.ptr(self.object + r.swaps_active as u64)?,
         };
         menu_swaps::read_set(memory, at)
-    }
-
-    fn entries_begin(&self, memory: &impl Memory) -> Option<u64> {
-        memory.u64(self.object + self.entries_offset(memory)?)
     }
 
     fn settings(&self, memory: &impl Memory, layout: &Layout) -> Option<Settings> {
@@ -416,76 +313,14 @@ impl MenuObject {
         layout: &Layout,
         info: &MenuEntryInfo,
     ) -> bool {
-        let Some(f) = FOLLOWERS.read().ok().and_then(|f| *f) else {
+        let Some(f) = FOLLOWERS.get() else {
             return false;
         };
         info.kind == menu_kind::NPC
             && Self::npc_definition(memory, layout, info.index)
                 .and_then(|d| byte(memory, d + u64::from(f.type_flag)))
                 .is_some_and(|flag| flag != 0)
-            && !self.local_follower(memory, layout, &f, info.index)
-    }
-
-    fn entity_hidden(
-        &self,
-        memory: &impl Memory,
-        layout: &Layout,
-        info: &MenuEntryInfo,
-        e: u64,
-    ) -> bool {
-        let Some(f) = ENTITIES.read().ok().and_then(|f| *f) else {
-            return false;
-        };
-        self.entity_hidden_by(memory, layout, &f, info, e)
-            .unwrap_or(false)
-    }
-
-    fn entity_hidden_by(
-        &self,
-        memory: &impl Memory,
-        layout: &Layout,
-        f: &EntityFilter,
-        info: &MenuEntryInfo,
-        e: u64,
-    ) -> Option<bool> {
-        let mut raw = [0u8; 2];
-        if !memory.read(e + u64::from(f.line_entity), &mut raw) {
-            return None;
-        }
-        let entity = i16::from_le_bytes(raw);
-        if entity == NO_ENTITY {
-            return Some(false);
-        }
-        let client = ipc::read::client(memory, layout)?;
-        let main = entity == MAIN_ENTITY;
-        let local = memory.i32(client + u64::from(f.local_entity))? == i32::from(entity);
-        let object = if main {
-            None
-        } else {
-            memory.ptr(client + u64::from(f.view)).and_then(|view| {
-                ipc::read::table_get(memory, view + VIEW_ENTITIES, i32::from(entity))
-            })
-        };
-        let flagged = object
-            .and_then(|o| memory.i32(o + ENTITY_FLAG))
-            .is_some_and(|v| v != 0);
-        let state = match object {
-            Some(o) if !local => memory
-                .ptr(o + ENTITY_STATE)
-                .and_then(|s| byte(memory, s + STATE_BYTE))
-                .unwrap_or(STATE_SHOWN),
-            _ => STATE_SHOWN,
-        };
-        let examine = info.priority == EXAMINE_PRIORITY;
-        if state != STATE_SHOWN && !(examine && state == STATE_EXAMINE_ONLY) {
-            return Some(true);
-        }
-        let Some(offset) = kind_mask(info.kind) else {
-            return Some(false);
-        };
-        let masks = entity_masks(memory, client + u64::from(f.masks), entity)?;
-        let mask = memory.i32(masks + offset)? as u32;
-        Some(!entity_mask_keeps(mask, examine, main, local, flagged))
+            && !self.local_follower(memory, layout, f, info.index)
     }
 
     fn npc_type(&self, memory: &impl Memory, layout: &Layout, index: i32) -> Option<(i32, bool)> {
@@ -510,9 +345,11 @@ impl MenuObject {
         } else {
             0
         };
+        let fixed = layout.has(part::MENU_SWAPS) && byte(memory, e + r.swap_flag as u64)? != 0;
         if !settings {
             return Some(Extra {
                 key,
+                fixed,
                 ..Extra::default()
             });
         }
@@ -530,33 +367,8 @@ impl MenuObject {
             flag: byte(memory, e + r.flag as u64)?,
             level,
             follower,
-            ..Extra::default()
+            fixed,
         })
-    }
-
-    fn raw_entries(
-        &self,
-        memory: &impl Memory,
-        layout: &Layout,
-        settings: bool,
-    ) -> Option<Vec<(MenuEntryInfo, Extra)>> {
-        let size = self.rules.entry_size as u64;
-        let vector = self.entries_offset(memory)?;
-        let (begin, end) = (
-            memory.u64(self.object + vector)?,
-            memory.u64(self.object + vector + 8)?,
-        );
-        if end < begin || (end - begin) % size != 0 || (end - begin) / size > MAX_ENTRIES {
-            return None;
-        }
-        (0..(end - begin) / size)
-            .map(|k| {
-                let e = begin + k * size;
-                let info = self.entry(memory, e)?;
-                let extra = self.extra(memory, layout, e, &info, settings)?;
-                Some((info, extra))
-            })
-            .collect()
     }
 
     pub fn open(&self, memory: &impl Memory, layout: &Layout) -> Option<bool> {
@@ -627,8 +439,7 @@ struct Extra {
     flag: u8,
     level: Option<i32>,
     follower: bool,
-    swap_key: i32,
-    hidden: bool,
+    fixed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -638,24 +449,23 @@ pub enum SwapSet {
     Alt,
 }
 
-fn swappable(entry: &MenuEntryInfo, flagged: bool) -> bool {
-    entry.priority != EXAMINE_PRIORITY
+fn swap_key(swaps: &[Swap], entry: &MenuEntryInfo, extra: &Extra) -> Option<i32> {
+    if swaps.is_empty() {
+        return Some(0);
+    }
+    let target = String::from_utf8_lossy(text(&entry.target));
+    let option = String::from_utf8_lossy(text(&entry.option));
+    if menu_swaps::hidden(swaps, &target, entry.id, &option) {
+        return None;
+    }
+    let moves = entry.priority != EXAMINE_PRIORITY
         && entry.priority != -1
         && entry.cancel == 0
         && entry.kind != menu_kind::TILE
         && entry.kind != menu_kind::PLAYER
-        && !flagged
-}
-
-fn swap_fields(swaps: &[Swap], entry: &MenuEntryInfo, extra: &mut Extra, flagged: bool) {
-    let target = String::from_utf8_lossy(text(&entry.target)).into_owned();
-    let option = String::from_utf8_lossy(text(&entry.option)).into_owned();
-    extra.hidden = menu_swaps::hidden(swaps, &target, entry.id, &option);
-    extra.swap_key = if swappable(entry, flagged) {
-        menu_swaps::option_key(swaps, &target, entry.id, &option, &[]).unwrap_or(0)
-    } else {
-        0
-    };
+        && !extra.fixed;
+    let key = moves.then(|| menu_swaps::option_key(swaps, &target, entry.id, &option, &[]));
+    Some(key.flatten().unwrap_or(0))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -704,7 +514,7 @@ fn npc_attack(entry: &MenuEntryInfo, extra: &Extra, settings: &Settings) -> u8 {
     }
 }
 
-fn rank(entry: &MenuEntryInfo, extra: &Extra, settings: Option<&Settings>) -> i8 {
+fn rank(entry: &MenuEntryInfo, extra: &Extra, swap_key: i32, settings: Option<&Settings>) -> i8 {
     if entry.cancel != 0 {
         return -4;
     }
@@ -714,7 +524,7 @@ fn rank(entry: &MenuEntryInfo, extra: &Extra, settings: Option<&Settings>) -> i8
     if settings.is_some_and(|s| s.follower != 0 && entry.kind == menu_kind::NPC && extra.follower) {
         return -2;
     }
-    let category = match extra.swap_key {
+    let category = match swap_key {
         0 => entry.category,
         key if key > 0 => 0,
         _ => 2,
@@ -738,33 +548,34 @@ fn rank(entry: &MenuEntryInfo, extra: &Extra, settings: Option<&Settings>) -> i8
     }
 }
 
-fn sorted(
+struct Lines {
     entries: Vec<(MenuEntryInfo, Extra)>,
-    settings: Option<&Settings>,
-) -> Vec<(MenuEntryInfo, i32)> {
-    let own = |e: &MenuEntryInfo| {
-        settings.is_some_and(|s| e.kind == menu_kind::PLAYER && e.index == s.local_index)
-    };
-    let mut entries: Vec<_> = entries
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (_, extra))| !extra.hidden)
-        .collect();
-    entries.sort_by(|(ia, (a, xa)), (ib, (b, xb))| {
-        rank(b, xb, settings)
-            .cmp(&rank(a, xa, settings))
-            .then(own(b).cmp(&own(a)))
-            .then(a.action.cmp(&b.action))
-            .then(xb.key.cmp(&xa.key))
-            .then(a.index.cmp(&b.index))
-            .then(xb.swap_key.cmp(&xa.swap_key))
-            .then(a.priority.cmp(&b.priority))
-            .then(ia.cmp(ib))
-    });
-    entries
-        .into_iter()
-        .map(|(_, (e, extra))| (e, extra.swap_key))
-        .collect()
+    settings: Option<Settings>,
+}
+
+impl Lines {
+    fn sorted(&self, swaps: &[Swap]) -> Vec<(MenuEntryInfo, i32)> {
+        let settings = self.settings.as_ref();
+        let own = |e: &MenuEntryInfo| {
+            settings.is_some_and(|s| e.kind == menu_kind::PLAYER && e.index == s.local_index)
+        };
+        let mut lines: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|(e, x)| swap_key(swaps, e, x).map(|key| (e, x, key)))
+            .collect();
+        lines.sort_by(|(a, xa, ka), (b, xb, kb)| {
+            rank(b, xb, *kb, settings)
+                .cmp(&rank(a, xa, *ka, settings))
+                .then(own(b).cmp(&own(a)))
+                .then(a.action.cmp(&b.action))
+                .then(xb.key.cmp(&xa.key))
+                .then(a.index.cmp(&b.index))
+                .then(kb.cmp(ka))
+                .then(a.priority.cmp(&b.priority))
+        });
+        lines.into_iter().map(|(e, _, key)| (*e, key)).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -856,7 +667,7 @@ pub struct Submenu {
     pub controls: Vec<Controls>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opened {
     pub entries: Vec<Entry>,
     pub geometry: Option<Geometry>,
@@ -885,25 +696,19 @@ pub fn menu(memory: &impl Memory, layout: &Layout) -> Menu {
     let open = menu.open(memory, layout);
     let swaps = menu.swaps(memory, layout, SwapSet::Normal);
     let swaps_alt = menu.swaps(memory, layout, SwapSet::Alt);
-    let closed = |set: Option<&[Swap]>| {
-        (open == Some(false))
-            .then(|| menu.sorted_entries_from(memory, layout, set))
-            .flatten()
-            .map(|entries| {
-                entries
-                    .iter()
-                    .map(|(info, key)| Entry {
-                        swap_key: *key,
-                        ..Entry::from(info)
-                    })
-                    .collect()
-            })
-    };
-    let entries = closed(swaps.as_deref());
-    let entries_alt = layout
-        .has(part::MENU_SWAPS)
-        .then(|| closed(swaps_alt.as_deref()))
+    let lines = (open == Some(false))
+        .then(|| menu.lines(memory, layout))
         .flatten();
+    let closed = |swaps: &Option<Vec<Swap>>| {
+        let sorted = lines.as_ref()?.sorted(swaps.as_deref().unwrap_or_default());
+        let entry = |(info, swap_key): &(MenuEntryInfo, i32)| Entry {
+            swap_key: *swap_key,
+            ..Entry::from(info)
+        };
+        Some(sorted.iter().map(entry).collect())
+    };
+    let entries = closed(&swaps);
+    let entries_alt = closed(&swaps_alt);
     Menu {
         open,
         entries,
@@ -1104,21 +909,21 @@ mod tests {
         let by_level = settings(1, 0, 0);
         let s = Some(&by_level);
         let npc = entry("Attack", menu_kind::NPC, 4, 30, 1);
-        assert_eq!(rank(&npc, &level(100), s), -2);
-        assert_eq!(rank(&npc, &level(50), s), 0);
+        assert_eq!(rank(&npc, &level(100), 0, s), -2);
+        assert_eq!(rank(&npc, &level(50), 0, s), 0);
         let player = entry("Attack", menu_kind::PLAYER, 3, 9, 1);
-        assert_eq!(rank(&player, &level(3), s), -2);
+        assert_eq!(rank(&player, &level(3), 0, s), -2);
         let left = settings(2, 1, 0);
-        assert_eq!(rank(&player, &level(126), Some(&left)), 0);
-        assert_eq!(rank(&npc, &level(1), Some(&left)), -2);
+        assert_eq!(rank(&player, &level(126), 0, Some(&left)), 0);
+        assert_eq!(rank(&npc, &level(1), 0, Some(&left)), -2);
         let flagged = Extra {
             flag: 1,
             ..level(1)
         };
         let unreachable = settings(4, 4, 0);
-        assert_eq!(rank(&npc, &flagged, Some(&unreachable)), -2);
-        assert_eq!(rank(&npc, &level(1), Some(&unreachable)), 0);
-        assert_eq!(rank(&npc, &level(100), None), 0);
+        assert_eq!(rank(&npc, &flagged, 0, Some(&unreachable)), -2);
+        assert_eq!(rank(&npc, &level(1), 0, Some(&unreachable)), 0);
+        assert_eq!(rank(&npc, &level(100), 0, None), 0);
     }
 
     #[test]
@@ -1130,8 +935,8 @@ mod tests {
             level: Some(126),
             ..Extra::default()
         };
-        assert_eq!(rank(&player, &team(5), Some(&s)), -2);
-        assert_eq!(rank(&player, &team(6), Some(&s)), 0);
+        assert_eq!(rank(&player, &team(5), 0, Some(&s)), -2);
+        assert_eq!(rank(&player, &team(6), 0, Some(&s)), 0);
     }
 
     #[test]
@@ -1142,15 +947,21 @@ mod tests {
             ..Extra::default()
         };
         let walk = entry("Walk here", menu_kind::TILE, 0, -1, WALK);
-        assert_eq!(rank(&walk, &Extra::default(), Some(&s)), 0);
+        assert_eq!(rank(&walk, &Extra::default(), 0, Some(&s)), 0);
         assert_eq!(
-            rank(&entry("Pick-up", menu_kind::NPC, 0, 40, 1), &pet, Some(&s)),
+            rank(
+                &entry("Pick-up", menu_kind::NPC, 0, 40, 1),
+                &pet,
+                0,
+                Some(&s)
+            ),
             -2
         );
         assert_eq!(
             rank(
                 &entry("Follow", menu_kind::PLAYER, 1, 9, 3),
                 &Extra::default(),
+                0,
                 Some(&s)
             ),
             -1
@@ -1159,6 +970,7 @@ mod tests {
             rank(
                 &entry("Use", menu_kind::WIDGET, 0, 0, 0),
                 &Extra::default(),
+                0,
                 Some(&s)
             ),
             1
@@ -1168,8 +980,8 @@ mod tests {
     #[test]
     fn your_own_player_comes_first_among_equals() {
         let s = settings(0, 0, 0);
-        let read: Vec<i32> = sorted(
-            vec![
+        let lines = Lines {
+            entries: vec![
                 (
                     entry("Follow", menu_kind::PLAYER, 1, 9, 3),
                     Extra::default(),
@@ -1179,11 +991,9 @@ mod tests {
                     Extra::default(),
                 ),
             ],
-            Some(&s),
-        )
-        .iter()
-        .map(|(e, _)| e.index)
-        .collect();
+            settings: Some(s),
+        };
+        let read: Vec<i32> = lines.sorted(&[]).iter().map(|(e, _)| e.index).collect();
         assert_eq!(read, [7, 9]);
     }
 
@@ -1211,15 +1021,12 @@ mod tests {
                 ..Swap::default()
             })
             .collect();
-        let read = entries
-            .iter()
-            .map(|e| {
-                let mut extra = Extra::default();
-                swap_fields(&swaps, e, &mut extra, false);
-                (*e, extra)
-            })
-            .collect();
-        sorted(read, None)
+        let lines = Lines {
+            entries: entries.iter().map(|e| (*e, Extra::default())).collect(),
+            settings: None,
+        };
+        lines
+            .sorted(&swaps)
             .iter()
             .map(|(e, _)| {
                 format!(
@@ -1244,32 +1051,6 @@ mod tests {
             named("Talk-to", "Imp", menu_kind::NPC, 2, 1),
             walk,
         ]
-    }
-
-    #[test]
-    fn world_entity_masks_pick_their_bit_like_the_client() {
-        for (examine, main, local, flagged) in [
-            (false, false, false, false),
-            (false, true, false, true),
-            (true, false, true, false),
-            (true, true, false, true),
-        ] {
-            assert!(entity_mask_keeps(0x1fb, examine, main, local, flagged));
-            assert!(!entity_mask_keeps(0, examine, main, local, flagged));
-        }
-        assert!(entity_mask_keeps(0x20, false, false, false, false));
-        assert!(!entity_mask_keeps(0x20, false, false, false, true));
-        assert!(entity_mask_keeps(0x8, false, false, false, true));
-        assert!(entity_mask_keeps(0x80, false, false, true, true));
-        assert!(entity_mask_keeps(0x1, false, true, false, true));
-        assert!(!entity_mask_keeps(0x1, true, true, false, true));
-        assert!(entity_mask_keeps(0x2, true, true, false, true));
-        assert!(entity_mask_keeps(0x100, true, false, true, true));
-        assert!(entity_mask_keeps(0x40, true, false, false, false));
-        assert!(!entity_mask_keeps(0x4, false, true, true, true));
-        assert!(!entity_mask_keeps(0x4, true, true, true, true));
-        assert_eq!(kind_mask(menu_kind::TILE), None);
-        assert_eq!(kind_mask(menu_kind::PLAYER), Some(0x10));
     }
 
     #[test]

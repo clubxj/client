@@ -304,7 +304,7 @@ pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
             op @ 35..=39 => {
                 let name = r.string()?;
                 def.drinkable |= name == "Drink";
-                def.inventory_ops[(op - 35) as usize] = Some(name);
+                def.inventory_ops[usize::from(op - 35)] = Some(name);
             }
             3 | 9 | 30..=34 => {
                 r.string()?;

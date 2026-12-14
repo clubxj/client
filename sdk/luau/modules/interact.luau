@@ -73,7 +73,7 @@ function Interact.with(
 		return false, nil
 	end
 	local before = Minimenu.clicked()
-	local left = index == Minimenu.left_click_index(Minimenu.entries())
+	local left = index == 1
 	if left and not menu then
 		Mouse.click()
 	else
@@ -94,8 +94,7 @@ function Interact.with(
 	end
 	if left and not menu then
 		Interact.spam_click(spam, function(): boolean
-			local at = Minimenu.find(option, target)
-			return at ~= nil and at == Minimenu.left_click_index(Minimenu.entries())
+			return (Minimenu.find(option, target)) == 1
 		end)
 	end
 	return arrive(walk_timeout_ms), nil

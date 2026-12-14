@@ -1,4 +1,4 @@
-use decode::menu::{Condition, EntityFilter, Filter, FollowerFilter, Test};
+use decode::menu::{Condition, Filter, FollowerFilter, Test};
 use iced_x86::{ConditionCode, MemorySize};
 
 use super::*;
@@ -173,52 +173,6 @@ fn past_thunk(pe: &Pe, start: u32) -> u32 {
     }
 }
 
-fn client_offset(
-    i: &Instruction,
-    client: Register,
-    mnemonic: Mnemonic,
-    size: MemorySize,
-) -> Option<u32> {
-    (i.mnemonic() == mnemonic
-        && i.op1_kind() == OpKind::Memory
-        && i.memory_base() == client
-        && i.memory_index() == Register::None
-        && (mnemonic == Mnemonic::Lea || i.memory_size() == size))
-        .then(|| i.memory_displacement64() as u32)
-}
-
-pub(super) fn entity_predicate(pe: &Pe, start: u32) -> Option<EntityFilter> {
-    let instrs = decode_at(pe, past_thunk(pe, start), MAX_FOLLOWER_PREDICATE);
-    let first = instrs.iter().find(|i| i.op1_kind() == OpKind::Memory)?;
-    let line_entity = (first.mnemonic() == Mnemonic::Movsx
-        && first.memory_base() == Register::RDX
-        && first.memory_size() == MemorySize::Int16)
-        .then(|| first.memory_displacement64())?;
-    let client = instrs
-        .iter()
-        .find(|i| i.mnemonic() == Mnemonic::Mov && i.is_ip_rel_memory_operand())?
-        .op0_register();
-    let masks = instrs.windows(2).find_map(|pair| {
-        let [lea, call] = pair else { return None };
-        call_target(call)?;
-        client_offset(lea, client, Mnemonic::Lea, MemorySize::Unknown)
-    })?;
-    let view = instrs
-        .iter()
-        .find_map(|i| client_offset(i, client, Mnemonic::Mov, MemorySize::UInt64))?;
-    let local_entity = instrs.iter().find_map(|i| {
-        (i.op0_kind() == OpKind::Register)
-            .then(|| client_offset(i, client, Mnemonic::Cmp, MemorySize::UInt32))
-            .flatten()
-    })?;
-    Some(EntityFilter {
-        line_entity: u16::try_from(line_entity).ok()?,
-        masks,
-        view,
-        local_entity,
-    })
-}
-
 pub(super) fn follower_predicate(pe: &Pe, start: u32) -> Option<FollowerFilter> {
     let instrs = decode_at(pe, past_thunk(pe, start), MAX_FOLLOWER_PREDICATE);
     let npc = u64::from(ipc::state::menu_kind::NPC);
@@ -272,28 +226,11 @@ pub fn find_menu_filters(pe: &Pe) -> Result<Vec<Filter>, ScanError> {
         .collect())
 }
 
-fn one_predicate<T: PartialEq + Copy>(
-    pe: &Pe,
-    parse: impl Fn(&Pe, u32) -> Option<T>,
-) -> Result<T, ScanError> {
-    let mut found: Vec<T> = filter_list(pe)?
-        .into_iter()
-        .filter_map(|target| parse(pe, target))
-        .collect();
-    found.dedup();
-    match found.len() {
-        0 => Err(ScanError::NotFound),
-        1 => Ok(found[0]),
-        n => Err(ScanError::Ambiguous(n)),
-    }
-}
-
 pub fn find_follower_filter(pe: &Pe) -> Result<FollowerFilter, ScanError> {
-    one_predicate(pe, follower_predicate)
-}
-
-pub fn find_entity_filter(pe: &Pe) -> Result<EntityFilter, ScanError> {
-    one_predicate(pe, entity_predicate)
+    one(filter_list(pe)?
+        .into_iter()
+        .filter_map(|target| follower_predicate(pe, target))
+        .collect())
 }
 
 #[cfg(test)]
@@ -348,28 +285,6 @@ mod tests {
                 build.display()
             );
             assert_eq!(filters.len(), 17, "{}: {filters:?}", build.display());
-        });
-    }
-
-    #[test]
-    fn finds_the_world_entity_filter_in_archived_builds() {
-        for_each_archived_build(|build, pe| {
-            if string_rvas(pe, "Edit Options").is_empty() {
-                return;
-            }
-            let entity = found("world entity filter", build, find_entity_filter(pe));
-            assert_eq!(entity.line_entity, 0x144, "{}", build.display());
-            if build.ends_with("osclient-243.2.exe") {
-                assert_eq!(
-                    entity,
-                    EntityFilter {
-                        line_entity: 0x144,
-                        masks: 0xca08,
-                        view: 0xcad0,
-                        local_entity: 0xcca0,
-                    }
-                );
-            }
         });
     }
 
