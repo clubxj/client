@@ -67,6 +67,10 @@ impl<'a> Reader<'a> {
         Some(u32::from(self.u16()?) << 16 | u32::from(self.u16()?))
     }
 
+    pub fn i32(&mut self) -> Option<i32> {
+        self.u32().map(|v| v as i32)
+    }
+
     pub fn skip(&mut self, n: usize) -> Option<()> {
         (self.at + n <= self.data.len()).then(|| self.at += n)
     }
@@ -128,6 +132,69 @@ pub struct LocText {
     pub name: String,
     pub actions: [String; 5],
     pub transforms: Option<Transforms>,
+    pub submenus: Submenus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VarRange {
+    pub varbit: Option<u16>,
+    pub varp: Option<u16>,
+    pub min: i32,
+    pub max: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Submenus {
+    pub children: Vec<(u8, u16, String)>,
+    pub texts: Vec<(u8, u16, VarRange, String)>,
+}
+
+impl Submenus {
+    pub fn read_child(&mut self, r: &mut Reader) -> Option<()> {
+        let op = r.u8()?;
+        let child = r.u8()?;
+        let text = r.text()?;
+        self.children.push((op, u16::from(child), text));
+        Some(())
+    }
+
+    pub fn read_text(&mut self, r: &mut Reader) -> Option<()> {
+        let op = r.u8()?;
+        let child = r.u16()?;
+        let id = |v: u16| (v != 0xffff).then_some(v);
+        let range = VarRange {
+            varbit: id(r.u16()?),
+            varp: id(r.u16()?),
+            min: r.i32()?,
+            max: r.i32()?,
+        };
+        let text = r.text()?;
+        self.texts.push((op, child, range, text));
+        Some(())
+    }
+
+    pub fn has(&self, op: u8) -> bool {
+        self.children.iter().any(|(o, _, _)| *o == op)
+    }
+
+    pub fn options(&self, op: u8, value: impl Fn(&VarRange) -> Option<i32>) -> Vec<String> {
+        self.children
+            .iter()
+            .filter(|(o, _, _)| *o == op)
+            .filter_map(|(_, child, base)| {
+                let text = self
+                    .texts
+                    .iter()
+                    .find(|(o, c, range, _)| {
+                        *o == op
+                            && c == child
+                            && value(range).is_some_and(|v| (range.min..=range.max).contains(&v))
+                    })
+                    .map_or(base, |(_, _, _, text)| text);
+                (!text.is_empty()).then(|| text.clone())
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -182,6 +249,7 @@ pub fn decode_loc_text(data: &[u8]) -> Option<(LocDef, LocText)> {
 fn decode_loc_with(data: &[u8], mut text: Option<&mut LocText>) -> Option<LocDef> {
     let mut def = LocDef::default();
     let mut r = Reader::new(data);
+    let mut submenus = Submenus::default();
     let mut int1: Option<u8> = None;
     let mut models: Option<Option<u8>> = None;
     let mut options = [false; 5];
@@ -197,6 +265,9 @@ fn decode_loc_with(data: &[u8], mut text: Option<&mut LocText>) -> Option<LocDef
                     }
                 };
                 def.door = interactive && opens;
+                if let Some(text) = text {
+                    text.submenus = submenus;
+                }
                 return Some(def);
             }
             1 => {
@@ -262,18 +333,12 @@ fn decode_loc_with(data: &[u8], mut text: Option<&mut LocText>) -> Option<LocDef
                 r.skip(n * 2)?;
             }
             93 => r.skip(6)?,
-            100 => {
-                r.skip(2)?;
-                r.string()?;
-            }
+            100 => submenus.read_child(&mut r)?,
             101 => {
                 r.skip(13)?;
                 r.string()?;
             }
-            102 => {
-                r.skip(15)?;
-                r.string()?;
-            }
+            102 => submenus.read_text(&mut r)?,
             249 => {
                 let n = r.u8()? as usize;
                 for _ in 0..n {
@@ -329,6 +394,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_a_locs_submenu_children_with_their_text_from_a_var() {
+        let mut data = vec![33];
+        data.extend_from_slice(b"Favourites\0");
+        data.extend_from_slice(&[100, 3, 1]);
+        data.extend_from_slice(b"Favourite 1\0");
+        data.extend_from_slice(&[
+            102, 3, 0, 1, 0xff, 0xff, 0x4f, 0x10, 0, 0, 0, 0, 0, 0, 0, 63, 0,
+        ]);
+        data.extend_from_slice(&[
+            102, 3, 0, 1, 0xff, 0xff, 0x4f, 0x10, 0, 0, 0, 64, 0, 0, 0, 64,
+        ]);
+        data.extend_from_slice(b"AIP\0");
+        data.push(0);
+        let (_, text) = decode_loc_text(&data).unwrap();
+        assert_eq!(text.actions[3], "Favourites");
+        let options = |value: i32| text.submenus.options(3, |_| Some(value));
+        assert!(options(0).is_empty());
+        assert_eq!(options(64), ["AIP"]);
+        assert_eq!(options(200), ["Favourite 1"]);
+        assert!(decode_loc(&data).is_some());
+    }
+
+    #[test]
     fn decodes_loc_collision_fields() {
         let mut data = vec![2];
         data.extend_from_slice(b"Door\0");
@@ -359,7 +447,8 @@ mod tests {
                     String::new(),
                     String::new()
                 ],
-                transforms: None
+                transforms: None,
+                submenus: Submenus::default()
             }
         );
         assert_eq!(

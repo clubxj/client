@@ -39,6 +39,7 @@ pub mod part {
     pub const MENU_ORDER: u64 = 1 << 25;
     pub const MENU_SETTINGS: u64 = 1 << 26;
     pub const GROUND_ITEM_OWNERSHIP: u64 = 1 << 27;
+    pub const MENU_SWAPS: u64 = 1 << 28;
 }
 
 pub mod varp {
@@ -403,6 +404,9 @@ pub struct MenuStateLayout {
     pub selection_item: u32,
     pub selection_flags: u32,
     pub selection_selected: u32,
+    pub swaps_alt: u32,
+    pub swaps_active: u32,
+    pub swap_flag: u32,
 }
 
 #[repr(C)]
@@ -568,6 +572,8 @@ const MENU_TARGET_SIZE: usize = 256;
 pub mod menu_kind {
     pub const TILE: u8 = 1;
     pub const NPC: u8 = 2;
+    pub const OBJECT: u8 = 3;
+    pub const GROUND_ITEM: u8 = 4;
     pub const PLAYER: u8 = 6;
     pub const WIDGET: u8 = 7;
 }
@@ -1156,10 +1162,10 @@ mod tests {
         assert_eq!(size_of::<ProjectileLayout>(), 24 * 4);
         assert_eq!(size_of::<SpotAnimLayout>(), 8 * 4);
         assert_eq!(size_of::<PathLayout>(), 4 * 4);
-        assert_eq!(size_of::<MenuStateLayout>(), 33 * 4);
+        assert_eq!(size_of::<MenuStateLayout>(), 36 * 4);
         assert_eq!(
             offset_of!(LayoutMemory, request_sequence),
-            8 + 104 + 96 + 128 + 104 + 28 + 96 + 36 + 40 + 8 + 4 + 96 + 32 + 16 + 132
+            8 + 104 + 96 + 128 + 104 + 28 + 96 + 36 + 40 + 8 + 4 + 96 + 32 + 16 + 144 + 4
         );
         let entry = MENU_OPTION_SIZE + MENU_TARGET_SIZE + 28;
         assert_eq!(size_of::<MenuEntryInfo>(), entry);

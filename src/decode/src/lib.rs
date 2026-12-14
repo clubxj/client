@@ -12,6 +12,7 @@ pub mod js5;
 pub mod locs;
 pub mod memory;
 pub mod menu;
+pub mod menu_swaps;
 pub mod model;
 pub mod model_data;
 pub mod npc_types;

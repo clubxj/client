@@ -31,13 +31,13 @@ use crate::{
     client_cycle, connection, draw, draw_batch, draw_lines, entry_swaps, enum_def, find_path,
     game_state, game_val_names, ground_items, in_instance, item_container, item_names, item_params,
     item_placeholder, item_stackable, item_two_handed, last_script_run, loc_model, loc_shown, locs,
-    map_regions, menu, menu_click, menu_layout, menu_open, movement, nav_plan, npc_actions,
-    npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model, npcs, player_hitsplats,
-    player_model, player_overhead_text, player_plane, players, project_from, projectiles,
-    raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route, sea_room,
-    sea_route, selected_widget, send_input, send_input_with, server_tile, spot_anims,
-    sub_interfaces, varbit, varc, varp_value, varps, wait_watchers, widget, widget_children,
-    widget_model, world_reach, world_route, world_select,
+    map_regions, menu, menu_click, menu_layout, menu_open, menu_shift, menu_swaps, movement,
+    nav_plan, npc_actions, npc_hitsplats, npc_model, npc_overhead_text, npc_sizes, npc_type_model,
+    npcs, player_hitsplats, player_model, player_overhead_text, player_plane, players,
+    project_from, projectiles, raw_packet_layouts, reach_route, reach_tiles, scene_collision,
+    scene_route, sea_room, sea_route, selected_widget, send_input, send_input_with, server_tile,
+    spot_anims, sub_interfaces, varbit, varc, varp_value, varps, wait_watchers, widget,
+    widget_children, widget_model, world_reach, world_route, world_select,
 };
 #[cfg(not(windows))]
 use offline::*;
@@ -130,9 +130,11 @@ mod offline {
         fn widget(u32, u16, u16) -> Option<Widget>;
         fn sub_interfaces(u32) -> Option<Vec<SubInterface>>;
         fn menu(u32) -> Vec<MenuEntry>;
+        fn menu_shift(u32) -> Vec<MenuEntry>;
         fn menu_open(u32) -> bool;
         fn menu_click(u32) -> Option<MenuClick>;
-        fn entry_swaps(u32) -> crate::EntrySwaps;
+        fn entry_swaps(u32) -> Option<crate::EntrySwaps>;
+        fn menu_swaps(u32) -> Option<crate::EntrySwaps>;
         fn menu_layout(u32) -> Option<MenuLayout>;
         fn selected_widget(u32) -> Option<crate::SelectedWidget>;
         fn project_from(u32, &[crate::projection::Point], crate::projection::Viewpoint)
@@ -1897,8 +1899,10 @@ pub fn run_with_modules(
         })?,
     )?;
     s.menu_query("menu", menu)?;
+    s.menu_query("menu_shift", menu_shift)?;
     s.read("menu_click", menu_click)?;
     s.read("entry_swaps", entry_swaps)?;
+    s.read("menu_swaps", menu_swaps)?;
     s.menu_query("menu_open", menu_open)?;
     s.menu_query("menu_layout", menu_layout)?;
     s.read("selected_widget", selected_widget)?;

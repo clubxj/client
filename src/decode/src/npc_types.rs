@@ -1,4 +1,4 @@
-use crate::definitions::{Reader, Transforms};
+use crate::definitions::{Reader, Submenus, Transforms};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpcType {
@@ -9,6 +9,7 @@ pub struct NpcType {
     pub height_scale: i32,
     pub transforms: Option<Transforms>,
     pub actions: Vec<String>,
+    pub submenus: Submenus,
 }
 
 impl Default for NpcType {
@@ -21,6 +22,7 @@ impl Default for NpcType {
             height_scale: 128,
             transforms: None,
             actions: Vec::new(),
+            submenus: Submenus::default(),
         }
     }
 }
@@ -104,18 +106,12 @@ fn decode_npc_with_idle(data: &[u8]) -> Option<(NpcType, Option<u16>)> {
                 r.skip(n * 2)?;
             }
             249 => params(&mut r)?,
-            251 => {
-                r.skip(2)?;
-                r.string()?;
-            }
+            251 => npc.submenus.read_child(&mut r)?,
             252 => {
                 r.skip(13)?;
                 r.string()?;
             }
-            253 => {
-                r.skip(15)?;
-                r.string()?;
-            }
+            253 => npc.submenus.read_text(&mut r)?,
             _ => return None,
         }
     }
@@ -174,6 +170,36 @@ mod tests {
         }
         data.push(0);
         assert_eq!(decode_npc(&data).unwrap().actions, ["Talk-to", "Charter"]);
+    }
+
+    #[test]
+    fn reads_submenu_children_and_their_conditional_text() {
+        let mut data = vec![30];
+        data.extend_from_slice(b"Talk-to\0");
+        data.push(32);
+        data.extend_from_slice(b"Decant\0");
+        data.extend_from_slice(&[251, 2, 1]);
+        data.extend_from_slice(b"Decant-potions\0");
+        data.extend_from_slice(&[251, 2, 2]);
+        data.extend_from_slice(b"Decant-coconut-milk\0");
+        data.extend_from_slice(&[
+            253, 2, 0, 2, 0xff, 0xff, 0x4f, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]);
+        data.push(0);
+        let npc = decode_npc(&data).unwrap();
+        assert_eq!(npc.actions, ["Talk-to", "Decant"]);
+        assert!(npc.submenus.has(2));
+        assert!(!npc.submenus.has(0));
+        let options = |value: Option<i32>| {
+            npc.submenus.options(2, |range| {
+                assert_eq!((range.varbit, range.varp), (None, Some(0x4f10)));
+                value
+            })
+        };
+        assert_eq!(options(Some(0)), ["Decant-potions"]);
+        assert_eq!(options(Some(1)), ["Decant-potions", "Decant-coconut-milk"]);
+        assert_eq!(options(None), ["Decant-potions", "Decant-coconut-milk"]);
+        assert!(npc.submenus.options(0, |_| None).is_empty());
     }
 
     #[test]

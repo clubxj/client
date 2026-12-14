@@ -3232,12 +3232,88 @@ fn menu_state(pid: u32) -> Result<decode::menu::Menu, String> {
 
 const NO_MENU: &str = "agent didn't find the client's menu";
 
-pub fn menu(pid: u32) -> Result<Vec<crate::MenuEntry>, String> {
+fn menu_with(pid: u32, shift: bool) -> Result<Vec<crate::MenuEntry>, String> {
     let menu = menu_state(pid)?;
-    menu.entries
-        .or(menu.opened.map(|opened| opened.entries))
-        .map(|entries| entries.iter().map(worker_entry).collect())
+    let (closed, held) = match (shift, menu.entries_alt) {
+        (true, Some(alt)) => (Some(alt), menu.swaps_alt),
+        _ => (menu.entries, menu.swaps),
+    };
+    if let Some(closed) = closed {
+        let entries: Vec<_> = closed
+            .iter()
+            .map(|e| (worker_entry(e), e.swap_key))
+            .collect();
+        let swaps = match held {
+            Some(swaps) => swaps,
+            None => closed_swaps(pid, shift).ok().flatten().unwrap_or_default(),
+        };
+        return Ok(crate::entry_swaps::place_promoted(
+            entries,
+            &swaps,
+            |parent| submenu_options(pid, parent),
+        ));
+    }
+    menu.opened
+        .map(|opened| opened.entries.iter().map(worker_entry).collect())
         .ok_or_else(|| NO_MENU.into())
+}
+
+fn widget_item(pid: u32, entry: &crate::MenuEntry) -> Option<i32> {
+    let (group, child) = ((entry.id >> 16) as u16, (entry.id & 0xffff) as u16);
+    let slot = widget_children(pid, group, child)
+        .ok()
+        .flatten()
+        .and_then(|children| children.into_iter().find(|w| w.index == entry.index))
+        .map(|w| w.item_id);
+    slot.or_else(|| widget(pid, group, child).ok().flatten().map(|w| w.item_id))
+        .filter(|&item| item >= 0)
+}
+
+fn submenu_options(pid: u32, opener: &crate::MenuEntry) -> Option<Vec<String>> {
+    use ipc::state::menu_kind;
+    let submenus = match opener.kind {
+        menu_kind::WIDGET => {
+            let item = widget_item(pid, opener)?;
+            let def = item_defs(pid, &[item], crate::config::decode_obj)
+                .ok()?
+                .pop()
+                .flatten()?;
+            return def.submenu(&opener.option);
+        }
+        menu_kind::NPC => {
+            let disk = disk(pid).ok()?;
+            npc_type(pid, &disk, opener.id).ok().flatten()?.submenus
+        }
+        menu_kind::OBJECT => {
+            let id = u32::try_from(opener.id).ok()?;
+            shown_locs(pid, &[id]).ok()?.remove(&id)?.1.submenus
+        }
+        _ => return None,
+    };
+    let op = opener
+        .priority
+        .checked_sub(1)
+        .and_then(|op| u8::try_from(op).ok())
+        .filter(|&op| op < 5)?;
+    submenus
+        .has(op)
+        .then(|| submenus.options(op, |range| var_value(pid, range)))
+}
+
+fn var_value(pid: u32, range: &decode::definitions::VarRange) -> Option<i32> {
+    match (range.varbit, range.varp) {
+        (Some(id), _) => varbit(pid, i32::from(id)).ok().flatten(),
+        (None, Some(id)) => varp_value(pid, usize::from(id)).ok().flatten(),
+        (None, None) => None,
+    }
+}
+
+pub fn menu(pid: u32) -> Result<Vec<crate::MenuEntry>, String> {
+    menu_with(pid, false)
+}
+
+pub fn menu_shift(pid: u32) -> Result<Vec<crate::MenuEntry>, String> {
+    menu_with(pid, true)
 }
 
 fn menu_rows(g: &decode::menu::Geometry) -> crate::MenuRect {
@@ -3246,6 +3322,25 @@ fn menu_rows(g: &decode::menu::Geometry) -> crate::MenuRect {
         y: g.rows_y,
         width: g.rows_width,
         height: g.rows_height,
+    }
+}
+
+fn menu_rect(r: decode::menu::Rect) -> crate::MenuRect {
+    crate::MenuRect {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    }
+}
+
+fn menu_controls(c: &decode::menu::Controls) -> crate::MenuControls {
+    crate::MenuControls {
+        edit_kind: c.edit_kind,
+        move_first: c.move_first.map(menu_rect),
+        move_down: c.move_down.map(menu_rect),
+        toggle_hidden: c.toggle_hidden.map(menu_rect),
+        toggle_promoted: c.toggle_promoted.map(menu_rect),
     }
 }
 
@@ -3264,9 +3359,11 @@ pub fn menu_layout(pid: u32) -> Result<Option<crate::MenuLayout>, String> {
         return Ok(None);
     }
     let opened = menu.opened.ok_or(NO_MENU)?;
-    let g = opened
-        .geometry
-        .ok_or("agent doesn't know how the client lays out the menu")?;
+    let g = opened.geometry.ok_or(if opened.editing {
+        "agent doesn't know how the client lays out the menu's edit mode"
+    } else {
+        "agent doesn't know how the client lays out the menu"
+    })?;
     let submenus = opened
         .submenus
         .iter()
@@ -3284,6 +3381,7 @@ pub fn menu_layout(pid: u32) -> Result<Option<crate::MenuLayout>, String> {
                 row_height: s.row_height,
                 scroll: s.scroll,
                 margin: s.margin,
+                controls: sub.controls.iter().map(menu_controls).collect(),
             }
         })
         .collect();
@@ -3298,6 +3396,9 @@ pub fn menu_layout(pid: u32) -> Result<Option<crate::MenuLayout>, String> {
         scroll: g.scroll,
         margin: g.margin,
         submenus,
+        edit_button: opened.edit_button.map(menu_rect),
+        alt: opened.alt,
+        editing: opened.editing,
     }))
 }
 
@@ -3358,14 +3459,62 @@ fn swap_folder(pid: u32, account: Option<String>) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-pub fn entry_swaps(pid: u32) -> Result<crate::EntrySwaps, String> {
+const SWAPS_FILE: &str = "entryswaps.dat";
+const SHIFT_SWAPS_FILE: &str = "entryswapsalt.dat";
+
+type SwapFile = (
+    PathBuf,
+    Option<std::time::SystemTime>,
+    Vec<crate::entry_swaps::Swap>,
+);
+
+static SWAP_FILES: Mutex<Vec<SwapFile>> = Mutex::new(Vec::new());
+
+fn swap_file(
+    folder: &std::path::Path,
+    name: &str,
+) -> Result<Vec<crate::entry_swaps::Swap>, String> {
+    let path = folder.join(name);
+    let modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let mut files = lock(&SWAP_FILES);
+    if let Some((_, _, swaps)) = files.iter().find(|(p, m, _)| *p == path && *m == modified) {
+        return Ok(swaps.clone());
+    }
+    let text = match modified {
+        Some(_) => fs::read_to_string(&path).map_err(|error| format!("{name}: {error}"))?,
+        None => String::new(),
+    };
+    let swaps = crate::entry_swaps::parse(&text).map_err(|error| format!("{name}: {error}"))?;
+    files.retain(|(p, _, _)| *p != path);
+    files.push((path, modified, swaps.clone()));
+    Ok(swaps)
+}
+
+fn closed_swaps(pid: u32, shift: bool) -> Result<Option<Vec<crate::entry_swaps::Swap>>, String> {
     let account = game_state(pid)?.account_name;
-    let folder = swap_folder(pid, account)?;
-    let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap_or_default();
-    Ok(crate::EntrySwaps {
-        swaps: crate::entry_swaps::parse(&read("entryswaps.dat")),
-        alt: crate::entry_swaps::parse(&read("entryswapsalt.dat")),
-    })
+    let Ok(folder) = swap_folder(pid, account) else {
+        return Ok(None);
+    };
+    swap_file(&folder, if shift { SHIFT_SWAPS_FILE } else { SWAPS_FILE }).map(Some)
+}
+
+pub fn menu_swaps(pid: u32) -> Result<Option<crate::EntrySwaps>, String> {
+    let menu = menu_state(pid)?;
+    Ok(menu.swaps.map(|swaps| crate::EntrySwaps {
+        swaps,
+        alt: menu.swaps_alt.unwrap_or_default(),
+    }))
+}
+
+pub fn entry_swaps(pid: u32) -> Result<Option<crate::EntrySwaps>, String> {
+    let account = game_state(pid)?.account_name;
+    let Ok(folder) = swap_folder(pid, account) else {
+        return Ok(None);
+    };
+    Ok(Some(crate::EntrySwaps {
+        swaps: swap_file(&folder, SWAPS_FILE)?,
+        alt: swap_file(&folder, SHIFT_SWAPS_FILE)?,
+    }))
 }
 
 pub fn menu_click(pid: u32) -> Result<Option<crate::MenuClick>, String> {

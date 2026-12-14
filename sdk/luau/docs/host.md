@@ -33,8 +33,8 @@ All are plain tables; see `host.luau` for every field.
 | `SpotAnim` | Graphic `id`, tile, `plane`, start. See [Spot animations](spot_anims.md). |
 | `ChatMessage` | `uid` (increasing), `kind`, `name`, `sender`, `text`, `time` (ms since 1970), `age` (ms), `cycle`, `time_utc`/`time_local` ("HH:MM"). |
 | `MenuEntry` / `MenuClick` | A right-click line (`submenu` true if it opens one; `x`, `y` the loc's origin world tile on loc entries); the line the client last acted on. |
-| `MenuLayout` / `MenuSubmenu` / `MenuRect` | Open menu geometry (`Host.menu_layout`). |
-| `EntrySwaps` / `EntrySwap` | The client's entry swaps (`Host.entry_swaps`). |
+| `MenuLayout` / `MenuSubmenu` / `MenuRect` / `MenuControls` | Open menu geometry and its edit mode's controls (`Host.menu_layout`). |
+| `EntrySwaps` / `EntrySwap` / `EntrySwapOption` | The client's entry swaps (`Host.entry_swaps`, `Host.menu_swaps`). |
 | `SelectedWidget` | A selected spell or item awaiting a target: `verb`, `name`, component, `item`, `targets` bitmask (1 ground items, 2 NPCs, 4 objects, 8 players, 16 self, 32 components). |
 | `EnumDef` / `CacheValue` | A cache enum and one value (number or string). |
 | `SubInterface` | An interface opened inside another. |
@@ -434,15 +434,29 @@ end
 
 Definition:
 ```luau
-Host.menu: () -> { MenuEntry }?
+Host.menu: () -> ({ MenuEntry }?, string?)
 ```
-Right-click menu lines. Open: the rows shown, top to bottom, without client-hidden entries. Closed: what hovering offers, first being the left-click action, as of the last frame drawn, returned at once. Input takes the client a few frames to show (up to about 40 ms), so after a click or move, wait for the menu you expect instead of reading once. Submenu lines are in `Host.menu_layout().submenus`. Cancels async input.
+Right-click menu lines. Open: the rows shown, top to bottom, without client-hidden entries; in edit mode, the edit menu's rows (one per subject, then Cancel). Closed: what hovering offers, as of the last frame drawn, returned at once, in the order the client will show it and without the lines the client's menu settings hide (such as the Examine of NPCs and objects, or hidden attack options) and without other players' followers, which the client never offers, so the first line is the left-click action. The account's entry swaps (`Host.entry_swaps`) are applied as the client holds them, read from the client itself, so a change shows as soon as the client makes it. As in the client, each line takes the key of the first swap that matches its own subject and lists its option: swaps reorder a subject's lines among themselves, a listed option moves its line up to the top group and one below Walk here moves it under Walk here, but the order between subjects is the client's own. Hidden options are left out. Walk here, players' lines, Cancel and the Examine of an NPC or object never move. A promoted submenu option (`parents` in the swap) isn't among the client's closed lines: for an item in an interface (an inventory or bank slot), an NPC or an object it is placed from the cache definition, which lists each option's submenu (an NPC's or object's under the varbit or varp conditions it gives), as a copy of its opener's line named after it, next to its subject's lines by its key, using the swaps the client holds (`Host.menu_swaps`; the files when those can't be read). Elsewhere (ground items, players) it is left out, and `Minimenu.left_click` returns nil when it would be first. Where the agent can't find the client's swaps, the closed order is the client's own without them. Input takes the client a few frames to show (up to about 40 ms), so after a click or move, wait for the menu you expect instead of reading once. Submenu lines are in `Host.menu_layout().submenus`. Cancels async input.
 
 Example:
 ```luau
 for _, entry in ipairs(Host.menu() or {}) do
 	print(entry.option, entry.target)
 end
+```
+
+## Host.menu_shift
+
+Definition:
+```luau
+Host.menu_shift: () -> ({ MenuEntry }?, string?)
+```
+`Host.menu` with the Shift swaps (`entryswapsalt.dat`) applied to a closed menu instead of the plain ones, the order the client shows when the menu opens with Shift held, so the first line is what a Shift-click runs. The plain swaps don't apply while Shift is held. An open menu's rows are the same as `Host.menu`'s. Cancels async input.
+
+Example:
+```luau
+local lines = Host.menu_shift()
+print(lines and lines[1] and lines[1].option)
 ```
 
 ## Host.menu_click
@@ -465,15 +479,31 @@ end
 
 Definition:
 ```luau
-Host.entry_swaps: () -> EntrySwaps?
+Host.entry_swaps: () -> (EntrySwaps?, string?)
 ```
-The account's client entry swaps from `entryswaps.dat` and `entryswapsalt.dat`: `swaps` and `alt` (alternate key held), each `{ target, options }` with options best first. The client applies them on left click without changing the menu, so `Host.menu` shows the unswapped order. Nil when not logged in. Files are reread each call.
+The account's client entry swaps from `entryswaps.dat` and `entryswapsalt.dat`: `swaps`, and `alt` for menus opened with Shift held. Each is `{ target, id, path, options }`, one per line of the file. The edit mode writes one per subject it changed, keyed by name: `target` is the name without colour tags or level, and may hold `*` wildcards (see `Minimenu.glob`). Hand-edited files can key a subject by id: `#<id>` matches a line whose `id` is that, for every kind of line (an interface item's `id` is its component, so `#9764864` matches every inventory slot), and the name after it (`#22>Ring`) is kept in `target` but not compared. `path` is empty except for a swap that orders a submenu's own list (`Book of the Dead>Reminisce`), which names the options leading to it. `options` lists the subject's options in order, then its hidden ones: a listed option comes before the options not listed, `below_walk` puts it below Walk here, `hidden` removes it from the menu, and `parents` names the submenu options it was promoted from. The client applies them when it builds the menu and saves them when the menu closes; `Host.menu` and `Host.menu_shift` read the client's own copy instead of these files, so they follow an edit before it is saved. Nil when not logged in. Nil and an error when a file can't be read or has a version line other than `1`, which the client refuses too. A file is parsed again whenever its modified time changes.
 
 Example:
 ```luau
 for _, swap in ipairs((Host.entry_swaps() or { swaps = {} }).swaps) do
-	print(swap.target, table.concat(swap.options, ", "))
+	for _, option in swap.options do
+		print(swap.target, option.option, option.below_walk, option.hidden)
+	end
 end
+```
+
+## Host.menu_swaps
+
+Definition:
+```luau
+Host.menu_swaps: () -> (EntrySwaps?, string?)
+```
+The entry swaps the client holds in memory, in the shape of `Host.entry_swaps`: `swaps` for plain menus and `alt` for menus opened with Shift held, read with the menu each frame. These are what the client and `Host.menu` apply, so an edit shows here at once, before the client saves it to the files; a file the client refused is empty here. Hand-edited rules keep their `id`. Nil when not logged in or when the agent can't find the client's swaps (use `Host.entry_swaps` then).
+
+Example:
+```luau
+local held = Host.menu_swaps()
+print(held and #held.swaps)
 ```
 
 ## Host.menu_open
@@ -496,6 +526,8 @@ Definition:
 Host.menu_layout: () -> MenuLayout?
 ```
 The open menu as the client's own layout routine places it, in interface units (multiply by `game_state().ui_scale` for pixels): menu `x`, `y`, `width`, `height`, line area `rows`, `header_height`, `row_height`, `scroll`, and `margin` (how far outside the mouse may go before it closes). `submenus` (up to 4 deep, outermost first) have the same fields plus `row` (1-based opener line) and `entries`. Nil when closed. Cancels async input.
+
+`edit_button` is the header's edit button, which switches the menu into edit mode (`editing` true). `alt` is true when the menu was opened with Shift held, so edit mode changes the Shift swaps. In edit mode the menu and its submenus are the edit menu: the top lines are the subjects, a subject's submenu lists its options in their current order then Reset, and an option with a submenu of its own opens one more level. Each submenu line has `controls`, the boxes the client draws on it, nil where it draws none: `move_first` puts the option first, `move_down` moves it below the next line, `toggle_hidden` hides or shows it, and `toggle_promoted` (the star) promotes a submenu option into its parent menu or demotes it. `edit_kind` is the client's number for the line: -3 Reset, 999 Walk here, else the option's own number (0 or more). Outside edit mode `controls` is empty.
 
 Example:
 ```luau

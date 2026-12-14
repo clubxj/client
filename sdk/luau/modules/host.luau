@@ -363,9 +363,18 @@ export type MenuEntry = {
 	submenu: boolean,
 }
 
+export type EntrySwapOption = {
+	option: string,
+	parents: { string },
+	below_walk: boolean,
+	hidden: boolean,
+}
+
 export type EntrySwap = {
 	target: string,
-	options: { string },
+	id: number?,
+	path: { string },
+	options: { EntrySwapOption },
 }
 
 export type EntrySwaps = {
@@ -398,6 +407,17 @@ export type MenuLayout = {
 	scroll: number,
 	margin: number,
 	submenus: { MenuSubmenu },
+	edit_button: MenuRect?,
+	alt: boolean?,
+	editing: boolean,
+}
+
+export type MenuControls = {
+	edit_kind: number,
+	move_first: MenuRect?,
+	move_down: MenuRect?,
+	toggle_hidden: MenuRect?,
+	toggle_promoted: MenuRect?,
 }
 
 export type MenuSubmenu = {
@@ -412,6 +432,7 @@ export type MenuSubmenu = {
 	row_height: number,
 	scroll: number,
 	margin: number,
+	controls: { MenuControls },
 }
 
 export type SelectedWidget = {
@@ -1010,9 +1031,11 @@ return {
 	finish_requested = g.finish_requested :: () -> boolean,
 	script_debugging = g.script_debugging :: () -> boolean,
 	form_update = g.form_update :: () -> { [string]: any }?,
-	menu = g.menu :: () -> { MenuEntry }?,
+	menu = g.menu :: () -> ({ MenuEntry }?, string?),
+	menu_shift = g.menu_shift :: () -> ({ MenuEntry }?, string?),
 	menu_click = g.menu_click :: () -> MenuClick?,
-	entry_swaps = g.entry_swaps :: () -> EntrySwaps?,
+	entry_swaps = g.entry_swaps :: () -> (EntrySwaps?, string?),
+	menu_swaps = g.menu_swaps :: () -> (EntrySwaps?, string?),
 	menu_open = g.menu_open :: () -> boolean,
 	menu_layout = g.menu_layout :: () -> MenuLayout?,
 	sub_interfaces = g.sub_interfaces :: () -> { SubInterface }?,

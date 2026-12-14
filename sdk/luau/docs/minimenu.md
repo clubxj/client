@@ -13,14 +13,20 @@ A line has an `option` ("Talk-to") and a `target` ("Man"). A `Target` argument i
 Definition:
 ```luau
 Minimenu.MARGIN = 40
-Minimenu.SWAPS_TTL_MS = 1000
 Minimenu.CLICK_TIMEOUT = 600
 Minimenu.SUBMENU_TIMEOUT = 600
+Minimenu.CLOSE_ATTEMPTS = 3
+Minimenu.EDIT_TIMEOUT = 600
+Minimenu.SAVE_TIMEOUT = 2000
+Minimenu.SHIFT_MS = { 60, 140 }
 ```
 - `MARGIN`: interface units `Minimenu.close` keeps the mouse away from the menu.
-- `SWAPS_TTL_MS`: how long `Minimenu.swaps` caches the entry swaps.
 - `CLICK_TIMEOUT`: default ms `Minimenu.wait_click` waits.
 - `SUBMENU_TIMEOUT`: default ms `Minimenu.open_submenu` waits.
+- `CLOSE_ATTEMPTS`: how many times `Minimenu.close` moves away, rereading the menu each time, since the way out can open another submenu under the mouse.
+- `EDIT_TIMEOUT`: default ms `Minimenu.open_editor` waits for edit mode, and the edit helpers wait for a click to show.
+- `SAVE_TIMEOUT`: ms the edit helpers wait for the client to save the swaps after closing the menu.
+- `SHIFT_MS`: ms range the edit helpers wait between pressing Shift and right-clicking, so the client sees Shift held when the menu opens.
 
 ## Minimenu.entries
 
@@ -28,7 +34,7 @@ Definition:
 ```luau
 function Minimenu.entries(): { MenuEntry }?
 ```
-All menu lines, top first. While open, exactly the rows shown, so indices match `Minimenu.row`; while closed, line 1 is the default left click.
+All menu lines, top first. While open, exactly the rows shown, so indices match `Minimenu.row`; while closed, in the order the client will show them, with the account's entry swaps applied, so line 1 is the left click (see `Host.menu`).
 
 Example:
 ```luau
@@ -85,7 +91,7 @@ Definition:
 ```luau
 function Minimenu.uptext(): string?
 ```
-Text of what a left click does, with the account's entry swaps applied (the game's own up-text ignores them). Empty when nothing is under the mouse.
+Text of what a left click does, with the account's entry swaps applied, as the game's own up-text shows it. Empty when nothing is under the mouse.
 
 Example:
 ```luau
@@ -98,7 +104,7 @@ Definition:
 ```luau
 function Minimenu.swaps(alt: boolean?): { Host.EntrySwap }
 ```
-The account's entry swaps from `Host.entry_swaps`: the plain ones, or with `alt` the ones applied while Shift is held. Both are cached together for `SWAPS_TTL_MS`. Empty when they can't be read.
+The account's entry swaps as the client holds them (`Host.menu_swaps`): the plain ones, or with `alt` the ones applied while Shift is held, so an edit counts as soon as the client makes it, before it is saved. Where the agent can't read them it falls back to the files (`Host.entry_swaps`), and then raises when a swap file can't be read or has a version the client would refuse, since left-click predictions would be wrong. Empty while logged out.
 
 Example:
 ```luau
@@ -111,11 +117,38 @@ Definition:
 ```luau
 function Minimenu.reload_swaps()
 ```
-Expires the swap cache so the next `Minimenu.swaps` reads them again.
+Does nothing: the host rereads a swap file whenever it changes. Kept so older scripts still run.
 
 Example:
 ```luau
 Minimenu.reload_swaps()
+```
+
+## Minimenu.swap_for
+
+Definition:
+```luau
+function Minimenu.swap_for(subject: string | MenuEntry, alt: boolean?): Host.EntrySwap?
+```
+The first swap from `Minimenu.swaps(alt)` for a subject, given as a name or a menu line, matched as the client matches it. A swap keyed by id matches a line with that `id`, whatever its name; a name never matches it. Other swaps match the name with `Minimenu.glob`, after colour tags and anything from `(level-` on are cut and surrounding spaces trimmed. A swap with a `path` orders a submenu's own list, so it never matches. Nil when the subject has none. The client takes each option from the first swap that matches the subject and lists it, so a later swap can still place options this one doesn't list.
+
+Example:
+```luau
+local swap = Minimenu.swap_for("Hellhound")
+print(swap and #swap.options)
+```
+
+## Minimenu.glob
+
+Definition:
+```luau
+function Minimenu.glob(pattern: string, text: string): boolean
+```
+Whether `text` matches a name or option from a swap file the way the client compares them: case-insensitive for ASCII, colour tags in `text` skipped, and `*` in `pattern` matching any run of characters (`Rune*`, `*bones`, `D*n axe`).
+
+Example:
+```luau
+print(Minimenu.glob("*bones", "Big bones"))
 ```
 
 ## Minimenu.left_click_index
@@ -124,7 +157,7 @@ Definition:
 ```luau
 function Minimenu.left_click_index(entries: { MenuEntry }?, alt: boolean?): number?
 ```
-Index of the line a left click runs: for the top line's target (a `(level-N)` suffix ignored), the first swapped option the menu offers, else 1. With `alt`, the line a Shift-click runs from the alternate-key swaps, and nil when none applies: Shift-click then depends on the game's shift-drop setting. Nil when `entries` is nil or empty.
+Index in `entries` (as `Minimenu.entries` gives them) of the line a left click runs: 1, since a closed menu is already in swapped order. With `alt`, the line a Shift-click runs, found in `Host.menu_shift`, and nil when the target has no Shift swap: Shift-click then depends on the game's shift-drop setting. Nil when `entries` is nil or empty, and when a promoted submenu option of the first line's subject that `Host.menu` couldn't place (see there) would come before that line: each option takes its key from the first swap that matches the subject and lists it, as in the client.
 
 Example:
 ```luau
@@ -135,9 +168,9 @@ print(Minimenu.left_click_index(Minimenu.entries()))
 
 Definition:
 ```luau
-function Minimenu.left_click(): MenuEntry?
+function Minimenu.left_click(alt: boolean?): MenuEntry?
 ```
-The line a left click runs now, via `left_click_index`. `Interact.with` uses it so a swapped option is left-clicked instead of picked from the menu.
+The line a left click runs now (with `alt`, a Shift-click), by the same rules as `left_click_index`. `Interact.with` uses it so a swapped option is left-clicked instead of picked from the menu.
 
 Example:
 ```luau
@@ -459,4 +492,74 @@ local Inventory = require("@volcren/inventory")
 
 Inventory.hover_slot(0)
 print(Minimenu.select_submenu("A Dark Disposition", nil, "Reminisce"))
+```
+
+## Edit mode
+
+The header's edit button turns the open menu into its editor, where the account's entry swaps are changed: one line per subject, whose submenu lists its options with buttons to move them first, move them down, hide them or promote them, then Reset. The client saves the swaps when the menu closes. `Host.menu_layout` describes the editor (`editing`, and `controls` on each submenu line). The helpers below right-click at the mouse, so hover the thing first; they click only inside the menu, checking it is still open right before each click, and confirm the result from the swaps the client holds (`Minimenu.swaps`, which fall back to the files only when the agent can't read them). The client changes those as soon as a button is clicked and writes the files when the menu closes.
+
+## Minimenu.is_editing
+
+Definition:
+```luau
+function Minimenu.is_editing(): boolean
+```
+True while the open menu is in edit mode.
+
+Example:
+```luau
+print(Minimenu.is_editing())
+```
+
+## Minimenu.open_editor
+
+Definition:
+```luau
+function Minimenu.open_editor(timeout_ms: number?): boolean
+```
+Clicks the open menu's edit button and waits up to `timeout_ms` (default `EDIT_TIMEOUT`) for edit mode. `true` at once when already in it; `false` when the menu is closed.
+
+Example:
+```luau
+if Minimenu.open() then
+	print(Minimenu.open_editor())
+end
+```
+
+## Minimenu.set_left_click
+
+Definition:
+```luau
+function Minimenu.set_left_click(option: string, target: string, alt: boolean?): boolean
+```
+Makes `option` the left click on `target` (the subject's name, like "Hellhound"): right-clicks at the mouse (holding Shift with `alt`, for the Shift swaps), opens edit mode, opens the subject and moves `option` first, then closes the menu. `true` once the client's swaps put `option` first (or drop the line, when that order is the client's own), and at once when they already do or the client's order already has `option` first. `false` when the menu doesn't offer the subject or option, or the change doesn't show within `SAVE_TIMEOUT`.
+
+Example:
+```luau
+local Host = require("@volcren/host")
+local Npcs = require("@volcren/npcs")
+
+local guard = Npcs.nearest("Sergeant Strongstack", Host.players()[1])
+if guard and Npcs.hover(guard) then
+	print(Minimenu.set_left_click("Walk here", "Sergeant Strongstack"))
+end
+```
+
+## Minimenu.reset_swap
+
+Definition:
+```luau
+function Minimenu.reset_swap(target: string, alt: boolean?): boolean
+```
+Resets `target`'s swaps to the client's order: right-clicks at the mouse (holding Shift with `alt`), opens edit mode and the subject, clicks Reset, waits up to `EDIT_TIMEOUT` for the client to drop the swap, and closes the menu. `true` once the client's swaps have none for `target`, or at once when they had none.
+
+Example:
+```luau
+local Host = require("@volcren/host")
+local Npcs = require("@volcren/npcs")
+
+local guard = Npcs.nearest("Sergeant Strongstack", Host.players()[1])
+if guard and Npcs.hover(guard) then
+	print(Minimenu.reset_swap("Sergeant Strongstack"))
+end
 ```

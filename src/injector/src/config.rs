@@ -138,6 +138,21 @@ pub struct ObjDef {
     pub tradeable: bool,
     pub drinkable: bool,
     pub named_after: Option<u16>,
+    pub inventory_ops: [Option<String>; 5],
+    pub submenus: decode::definitions::Submenus,
+}
+
+impl ObjDef {
+    pub fn submenu(&self, op: &str) -> Option<Vec<String>> {
+        let index = self
+            .inventory_ops
+            .iter()
+            .position(|name| name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(op)))?;
+        let index = index as u8;
+        self.submenus
+            .has(index)
+            .then(|| self.submenus.options(index, |_| None))
+    }
 }
 
 pub fn dose_of(name: &str) -> Option<(&str, u32)> {
@@ -286,10 +301,14 @@ pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
                 def.placeholder |= copy && op == 149;
             }
             1 | 4..=8 | 24 | 26 | 75 | 78 | 79 | 90..=95 | 99 | 110..=112 => r.skip(2)?,
+            op @ 35..=39 => {
+                let name = r.string()?;
+                def.drinkable |= name == "Drink";
+                def.inventory_ops[(op - 35) as usize] = Some(name);
+            }
             3 | 9 | 30..=34 => {
                 r.string()?;
             }
-            35..=39 => def.drinkable |= r.string()? == "Drink",
             65 => def.tradeable = true,
             15 | 16 | 160 | 251 => {}
             12 | 44 | 46 | 47 | 49..=54 | 100..=109 => r.skip(4)?,
@@ -301,9 +320,15 @@ pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
                 r.skip(4 * n)?;
             }
             43 => {
-                r.u8()?;
-                while r.u8()? != 0 {
-                    r.string()?;
+                let op = r.u8()?;
+                loop {
+                    match r.u8()? {
+                        0 => break,
+                        child => {
+                            let text = r.string()?;
+                            def.submenus.children.push((op, u16::from(child), text));
+                        }
+                    }
                 }
             }
             161 => {
@@ -418,6 +443,29 @@ mod tests {
         let params = decode_obj_params(&data).unwrap();
         assert_eq!(params.get(&601), Some(&Value::Str("Wind Bolt".into())));
         assert_eq!(params.get(&596), Some(&Value::Int(14286869)));
+    }
+
+    #[test]
+    fn reads_an_items_submenu_options() {
+        let mut data = vec![35];
+        data.extend(b"Wield\0");
+        data.push(36);
+        data.extend(b"Reminisce\0");
+        data.extend([43, 1, 1]);
+        data.extend(b"Lunch by the Lancalliums\0");
+        data.push(2);
+        data.extend(b"History and Hearsay\0");
+        data.extend([0, 0]);
+        let def = decode_obj(&data).unwrap();
+        assert_eq!(
+            def.submenu("reminisce"),
+            Some(vec![
+                "Lunch by the Lancalliums".to_owned(),
+                "History and Hearsay".to_owned()
+            ])
+        );
+        assert_eq!(def.submenu("Wield"), None);
+        assert_eq!(def.submenu("Use"), None);
     }
 
     #[test]

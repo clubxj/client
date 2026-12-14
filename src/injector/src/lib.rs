@@ -16,7 +16,7 @@ use ipc::{Header, Incompatible};
 pub use ipc::{PROTOCOL_VERSION, state::varp};
 use serde::{Deserialize, Serialize};
 
-pub const HOST_API: u32 = 29;
+pub const HOST_API: u32 = 30;
 pub const HOST_API_MIN: u32 = 22;
 
 pub mod account;
@@ -75,6 +75,9 @@ pub struct MenuLayout {
     pub scroll: i32,
     pub margin: i32,
     pub submenus: Vec<MenuSubmenu>,
+    pub edit_button: Option<MenuRect>,
+    pub alt: Option<bool>,
+    pub editing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +93,16 @@ pub struct MenuSubmenu {
     pub row_height: i32,
     pub scroll: i32,
     pub margin: i32,
+    pub controls: Vec<MenuControls>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuControls {
+    pub edit_kind: i32,
+    pub move_first: Option<MenuRect>,
+    pub move_down: Option<MenuRect>,
+    pub toggle_hidden: Option<MenuRect>,
+    pub toggle_promoted: Option<MenuRect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,16 +370,16 @@ pub use win::{
     item_container, item_containers, item_families, item_icons, item_names, item_params,
     item_placeholder, item_stackable, item_two_handed, last_script_run, list_clients, load,
     loc_model, loc_shown, locs, map_regions, memory_words, menu, menu_click, menu_layout,
-    menu_open, movement, nav_plan, npc_actions, npc_hitsplats, npc_model, npc_overhead_text,
-    npc_sizes, npc_type_model, npc_words, npcs, packet_layouts, packets, player_hitsplats,
-    player_model, player_overhead_text, player_plane, player_words, players, project, project_from,
-    projectiles, proxy, raw_packet_layouts, reach_route, reach_tiles, scene_collision, scene_route,
-    scene_tiles, scene_tiles_next_frame, screenshot, script_runs, sea_room, sea_route,
-    selected_widget, server_tile, set_cursor, set_display_name, set_hider, set_proxy, set_total_xp,
-    spot_anims, sprites, sub_interfaces, unload, varbit, varbits_of, varc, varc_changes,
-    varp_value, varps, wait_watchers, watch_client, widget, widget_children, widget_dump,
-    widget_model, widget_tree, widget_words, world_debug, world_entities, world_reach, world_route,
-    world_select,
+    menu_open, menu_shift, menu_swaps, movement, nav_plan, npc_actions, npc_hitsplats, npc_model,
+    npc_overhead_text, npc_sizes, npc_type_model, npc_words, npcs, packet_layouts, packets,
+    player_hitsplats, player_model, player_overhead_text, player_plane, player_words, players,
+    project, project_from, projectiles, proxy, raw_packet_layouts, reach_route, reach_tiles,
+    scene_collision, scene_route, scene_tiles, scene_tiles_next_frame, screenshot, script_runs,
+    sea_room, sea_route, selected_widget, server_tile, set_cursor, set_display_name, set_hider,
+    set_proxy, set_total_xp, spot_anims, sprites, sub_interfaces, unload, varbit, varbits_of, varc,
+    varc_changes, varp_value, varps, wait_watchers, watch_client, widget, widget_children,
+    widget_dump, widget_model, widget_tree, widget_words, world_debug, world_entities, world_reach,
+    world_route, world_select,
 };
 
 pub const HIDER_NAMES: [(&str, u64); 22] = [
