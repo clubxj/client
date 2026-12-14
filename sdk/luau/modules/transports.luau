@@ -3405,6 +3405,12 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 	local clicked_at = 0
 	local Minimenu = lib("@volcren/minimenu")
 	local options, nested = item_options(module, slot)
+	if #options == 0 then
+		local top = (Minimenu.entries() or {})[1]
+		local shown = if top then Minimenu.text(top) else "nothing"
+		Log.log("Transports", `{t.name}: couldn't read the menu of slot {slot}, it showed "{shown}"`)
+		return false, nil
+	end
 	local direct = pinned_option(options, t.name) or direct_option(options, label)
 	if direct ~= nil then
 		Log.log("Transports", `{t.name}: "{direct}", saves about {math.floor(choice.saved)} ticks`)
