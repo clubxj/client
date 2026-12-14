@@ -236,7 +236,7 @@ pub fn find_follower_filter(pe: &Pe) -> Result<FollowerFilter, ScanError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::offsets::tests::{for_each_archived_build, found};
+    use crate::client::offsets::tests::{for_each_build_with_menu_editor, found};
 
     fn condition(field: u16, size: u8, test: Test, value: i32) -> Condition {
         Condition {
@@ -248,11 +248,8 @@ mod tests {
     }
 
     #[test]
-    fn finds_menu_filters_in_archived_builds() {
-        for_each_archived_build(|build, pe| {
-            if string_rvas(pe, "Edit Options").is_empty() {
-                return;
-            }
+    fn finds_menu_filters_in_builds_with_the_menu_editor() {
+        for_each_build_with_menu_editor(|build, pe| {
             let filters = found("menu filters", build, find_menu_filters(pe));
             let examine = Filter {
                 setting: vec![condition(0x286, 1, Test::Ne, 0)],
@@ -289,11 +286,8 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_follower_filter_in_archived_builds() {
-        for_each_archived_build(|build, pe| {
-            if string_rvas(pe, "Edit Options").is_empty() {
-                return;
-            }
+    fn finds_the_follower_filter_in_builds_with_the_menu_editor() {
+        for_each_build_with_menu_editor(|build, pe| {
             let follower = found("follower filter", build, find_follower_filter(pe));
             assert_eq!(follower.type_flag, 0x15a, "{}", build.display());
             if build.ends_with("osclient-243.2.exe") {

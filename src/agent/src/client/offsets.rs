@@ -2129,6 +2129,16 @@ mod tests {
         for_each_build_in("archive/legacy", check);
     }
 
+    pub(super) fn for_each_build_with_menu_editor(mut check: impl FnMut(&std::path::Path, &Pe)) {
+        for dir in ["archive", "archive/legacy"] {
+            for_each_build_in(dir, |build, pe| {
+                if !string_rvas(pe, "Edit Options").is_empty() {
+                    check(build, pe);
+                }
+            });
+        }
+    }
+
     #[test]
     fn finds_npc_head_icons_in_archived_builds() {
         for_each_archived_build(|build, pe| {
@@ -2532,11 +2542,17 @@ mod no_panics {
             );
             let projection = client.map(|c| guard(|| find_projection(pe, c)));
             put("projection", projection.as_ref().map_or_else(skip, r));
+            put("menu filters", r(&guard(|| find_menu_filters(pe))));
+            put(
+                "menu follower filter",
+                r(&guard(|| find_follower_filter(pe))),
+            );
             let menu = guard(|| find_menu(pe));
             put("menu", r(&menu));
             if let Ok(m) = &menu {
                 put("menu order", r(&guard(|| find_menu_order(pe, m))));
                 put("menu settings", r(&guard(|| find_menu_settings(pe, m))));
+                put("menu swaps", r(&guard(|| find_menu_swaps(pe, m))));
                 put("selection", r(&guard(|| find_selection(pe, m))));
                 let click = guard(|| find_menu_click(pe, m));
                 put("menu click", r(&click));

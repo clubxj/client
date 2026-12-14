@@ -100,21 +100,20 @@ pub fn find_menu_swaps(pe: &Pe, menu: &Menu) -> Result<MenuSwaps, ScanError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::offsets::tests::{for_each_archived_build, found};
+    use crate::client::offsets::tests::{for_each_build_with_menu_editor, found};
 
     #[test]
-    fn finds_menu_swaps_in_archived_builds() {
-        for_each_archived_build(|build, pe| {
-            if string_rvas(pe, "Edit Options").is_empty() {
-                return;
-            }
+    fn finds_menu_swaps_in_builds_with_the_menu_editor() {
+        for_each_build_with_menu_editor(|build, pe| {
             let menu = found("menu", build, find_menu(pe));
+            let click = found("menu click", build, find_menu_click(pe, &menu));
+            let open = found("menu open", build, find_menu_open(pe, &click));
             let swaps = found("menu swaps", build, find_menu_swaps(pe, &menu));
             assert_eq!(
                 swaps,
                 MenuSwaps {
                     alt: 0x30,
-                    active: 0x808,
+                    active: open + 8,
                     flag: 0x14e,
                 },
                 "{}",
