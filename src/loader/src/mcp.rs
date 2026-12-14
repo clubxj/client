@@ -34,10 +34,11 @@ Workflow:
 1. clients lists the game clients. load_agent injects the agent into one that isn't loaded or is outdated.
 2. game_state reads the game. Ask only for the sections you need (include), and narrow NPCs, objects and items with name and radius.
 3. For a single action, use the built-in actions: they act at once, with no script to write. interact picks an option on an NPC, object, ground item or inventory item; use_item_on uses an inventory item on one; talk talks to an NPC and returns the dialogue, so use it at once for a random event NPC interacting with the player (they leave within about a minute); open_bank opens the nearest bank; travel walks or teleports to a tile, and travel_plan shows how it would get there without moving, and with the bank open what to withdraw for a quicker way.
-4. For anything longer, write a script. Before using an SDK module, find it with sdk_docs (search, then read the page). Don't guess function names or signatures.
-5. check_luau a script before running it.
-6. run_luau runs it on one client and returns its output. A run that outlasts the wait keeps going: read it with run_output (match filters its lines) and end it with stop_run. One script or action runs per client at a time.
-7. For a whole activity, the store may already have a script: store_scripts lists them and shows one script's settings, and run_store_script runs it. It starts with the script's default settings, so pass only the settings the user asked to change.
+4. Before you write a script for a whole activity (training a skill, killing a boss, running a minigame, gathering or making items), check whether the store already covers it: store_scripts lists every official script. Do the same when single requests add up to one: after a few actions, ask yourself what the user is building towards, like chopping, banking and walking back, or going through a boss fight step by step. If a script fits, read its page with store_scripts, then tell the user its name, what it does and its price, and let them choose between it and carrying on your way. Suggest a script once; if they pass on it or want their own, carry on without bringing it up again. Don't check for a lone action or a question.
+5. For anything longer that the store doesn't cover, or that the user wants their own script for, write one. Before using an SDK module, find it with sdk_docs (search, then read the page). Don't guess function names or signatures.
+6. check_luau a script before running it.
+7. run_luau runs it on one client and returns its output. A run that outlasts the wait keeps going: read it with run_output (match filters its lines) and end it with stop_run. One script or action runs per client at a time.
+8. run_store_script runs a store script the user picked. It starts with the script's default settings, so pass only the settings the user asked to change.
 
 Scripts:
 - Start with --!strict and require SDK modules by name: docs/walker.md documents require(\"@volcren/walker\"), docs/host.md documents require(\"@volcren/host\").
@@ -45,7 +46,7 @@ Scripts:
 - print() output comes back to you. Keep scripts small, check the result, then continue.
 - Bank PINs: never type a PIN or click the keypad. The loader keeps each account's PIN (its Accounts page) and enters it for any run: Bankmain.open and open_bank enter it when the keypad shows, and BankpinKeypad.enter does it for a keypad already open. If it says no PIN is saved, ask the user to save it there.
 - Travel: Walker.walk (and the travel action) picks teleports, ships, doors and shortcuts the account can use and the user hasn't turned off on the account's Transportation tab in the loader. Plan first with travel_plan, or Transports.choose and Walker.plan in a script.
-- Store scripts: a premium one, or a second script running at once, spends the user's credits, so the loader shows the user a window to approve it. Run one only when the user asked for it, tell them to look for the window, and if they decline don't try again.
+- Store scripts: a premium one, or a second script running at once, spends the user's credits, so the loader shows the user a window to approve it. Run one only when the user asked for it or picked it from your suggestion, tell them to look for the window, and if they decline don't try again.
 - Runs act on the user's real account. Ask the user before anything that spends coins, trades, uses the Grand Exchange, drops or alchs valuable items, or is otherwise risky. Stop runs you no longer need; all runs stop when you exit.";
 
 struct Saved {
@@ -251,7 +252,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "run_luau",
-            "Runs a Luau script on a client with the VOLCREN SDK and returns its output once it ends or the wait runs out. It keeps running after that; use run_output and stop_run.",
+            "Runs a Luau script on a client with the VOLCREN SDK and returns its output once it ends or the wait runs out. It keeps running after that; use run_output and stop_run. Before writing a script for a whole activity, or once several runs and actions add up to one, check store_scripts and suggest a script that already does it.",
             json!({
                 "pid": pid,
                 "source": source,
@@ -332,7 +333,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "store_scripts",
-            "Lists the store's official scripts with what they do, their price and why one can't run now (`blocked`). With `script`, shows that script's settings, their defaults, the saved layouts they can name and what starting it would cost.",
+            "Lists the store's official scripts with what they do, their price and why one can't run now (`blocked`). Check it before writing a script for a whole activity, and when the user's single requests add up to one, so you can suggest a script that already does it. Without `query` it lists them all, which is the surest way to find a match. With `script`, shows that script's store page (`about`), its settings, their defaults, the saved layouts they can name and what starting it would cost.",
             json!({
                 "query": { "type": "string", "description": "Words the title, description or categories must contain." },
                 "script": { "type": "string", "description": "A script's id from the list, to see its settings and cost." },

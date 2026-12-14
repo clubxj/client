@@ -94,10 +94,12 @@ fn details(api: &Api, id: &str) -> Result<Value, String> {
     let manifest = manifest(api, &script)?;
     let me = api.me().map_err(|e| e.to_string())?;
     let quote = api.quote(&script.id).map_err(|e| e.to_string())?;
+    let about = api.content(&script.id).map_err(|e| e.to_string())?.content;
     let mut out = json!({
         "id": script.id,
         "title": script.title,
         "description": script.description,
+        "about": about,
         "price": price(quote.price as f64),
         "extra_session_fee": price(fee_per_hour(quote.fee, me.minutes_per_month)),
         "blocked": session::start_block(&script, &quote, me.microcredits),
