@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant, SystemTime},
@@ -224,7 +224,11 @@ fn matches_at(text: &[char], at: usize, key: &[char]) -> Option<usize> {
     Some(i - at)
 }
 
-pub fn snapshot(state: &GameState, containers: &[(i32, Vec<Item>)]) -> Value {
+pub fn snapshot(
+    state: &GameState,
+    containers: &[(i32, Vec<Item>)],
+    item_names: &HashMap<i32, String>,
+) -> Value {
     let mut state = state.clone();
     state.account_name = None;
     state.player_name = None;
@@ -245,7 +249,14 @@ pub fn snapshot(state: &GameState, containers: &[(i32, Vec<Item>)]) -> Value {
                 items
                     .iter()
                     .filter(|item| item.id >= 0)
-                    .map(|item| json!({ "slot": item.slot, "id": item.id, "quantity": item.quantity }))
+                    .map(|item| {
+                        json!({
+                            "slot": item.slot,
+                            "id": item.id,
+                            "name": item_names.get(&item.id),
+                            "quantity": item.quantity,
+                        })
+                    })
                     .collect::<Vec<_>>()
             })
     };
@@ -263,7 +274,32 @@ pub fn read_snapshot(
     let state = backend::state(target, settings).ok()?;
     names.extend(names_of(&state));
     let containers = backend::item_containers(target, settings).unwrap_or_default();
-    Some(snapshot(&state, &containers))
+    let item_names = carried_item_names(target, settings, &containers);
+    Some(snapshot(&state, &containers, &item_names))
+}
+
+fn carried_item_names(
+    target: &Target,
+    settings: &Settings,
+    containers: &[(i32, Vec<Item>)],
+) -> HashMap<i32, String> {
+    let ids: Vec<i32> = containers
+        .iter()
+        .filter(|(container, _)| [INVENTORY, EQUIPMENT].contains(container))
+        .flat_map(|(_, items)| items)
+        .map(|item| item.id)
+        .filter(|&id| id >= 0)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ids.is_empty() {
+        return HashMap::new();
+    }
+    let names = backend::item_names(target, settings, &ids).unwrap_or_default();
+    ids.into_iter()
+        .zip(names)
+        .filter_map(|(id, name)| Some((id, name?)))
+        .collect()
 }
 
 pub fn read_agent_log(targets: &[Target], settings: &Settings, names: &[String]) -> Option<String> {
@@ -963,7 +999,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_drops_the_names_and_xp_and_adds_the_containers() {
+    fn snapshot_drops_the_account_names_and_xp_and_adds_the_containers_with_item_names() {
         let state = GameState {
             account_name: Some("zezima".into()),
             player_name: Some("Zezima".into()),
@@ -1001,7 +1037,8 @@ mod tests {
                 }],
             ),
         ];
-        let value = snapshot(&state, &containers);
+        let item_names = HashMap::from([(995, "Coins".to_owned())]);
+        let value = snapshot(&state, &containers, &item_names);
         assert!(value.get("account_name").is_none_or(Value::is_null));
         assert!(value.get("player_name").is_none_or(Value::is_null));
         assert_eq!(value["run_energy"], 57);
@@ -1011,13 +1048,13 @@ mod tests {
         );
         assert_eq!(
             value["inventory"],
-            json!([{ "slot": 0, "id": 995, "quantity": 100 }])
+            json!([{ "slot": 0, "id": 995, "name": "Coins", "quantity": 100 }])
         );
         assert_eq!(
             value["equipment"],
-            json!([{ "slot": 3, "id": 1333, "quantity": 1 }])
+            json!([{ "slot": 3, "id": 1333, "name": null, "quantity": 1 }])
         );
-        assert!(snapshot(&state, &[])["inventory"].is_null());
+        assert!(snapshot(&state, &[], &item_names)["inventory"].is_null());
     }
 
     #[test]
