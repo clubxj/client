@@ -102,6 +102,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - Settings come from the script's `manifest.json`: the store's live revision through `GET /launcher/scripts/:id/manifest`, cached by script and revision, or the file beside an editor script. A script with settings opens a **configuring** run (no process, no session) whose Start quotes, starts the session and launches it, so nothing is billed while the form is open. Values are remembered per script title; layouts resolve to their contents when Start is pressed.
 - The cursor preference is passed to `injector load`, which leaves it in an `AGENT_CURSOR_<pid>` mapping the agent reads.
 - Every load runs `injector.exe load`, on Windows too, and the outdated check compares clients against `injector.exe agent-version`. Under Wine the long-lived `serve` processes are restarted when `injector.exe` changes on disk, or a rebuilt injector would keep loading the old agent.
+- `injector load` returns after 5 seconds even if the agent is still scanning, so the loader then follows the scan in the background until it can log how it ended. An agent that was unloaded or replaced meanwhile, as a store start does, ends that wait without a message.
 
 ## Loot tables
 

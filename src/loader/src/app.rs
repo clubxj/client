@@ -18,7 +18,7 @@ use gpui_kit::{
     Styled, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, canvas, div,
     img, point, prelude::FluentBuilder, px, relative, size,
 };
-use injector::{Cursor, CursorStyle, DisplayName, GameState, LoadReport, varp};
+use injector::{Connection, Cursor, CursorStyle, DisplayName, GameState, LoadReport, varp};
 use serde::{Deserialize, Serialize};
 
 use loader::backend::{self, Scan, Settings, Target};
@@ -69,6 +69,10 @@ enum Event {
     Loaded {
         pid: u32,
         result: Result<LoadReport, String>,
+    },
+    AgentReady {
+        pid: u32,
+        result: Result<Option<bool>, String>,
     },
     Unloaded {
         pid: u32,
@@ -3235,6 +3239,7 @@ impl LoaderApp {
                     | Event::Widgets { .. }
                     | Event::WidgetMouse { .. }
                     | Event::Scanned(_)
+                    | Event::AgentReady { .. }
                     | Event::Hider { .. }
                     | Event::Proxy { .. }
             ) {
@@ -3266,6 +3271,11 @@ impl LoaderApp {
                     }
                     self.scan();
                 }
+                Event::AgentReady { pid, result } => match result {
+                    Ok(Some(found)) => self.report_ready(pid, found),
+                    Ok(None) => {}
+                    Err(error) => self.error(error),
+                },
                 Event::Unloaded { pid, result } => {
                     match result {
                         Ok(()) => self.info(format!("Unloaded agent from {pid}.")),
@@ -3673,14 +3683,14 @@ impl LoaderApp {
             )),
             Some(c) if c.width > 0 => {
                 self.info(format!("Connected to agent {} in {pid} ({}x{}).", c.version, c.width, c.height));
-                self.report_offsets(pid, c.offsets_found);
+                self.follow_scan(pid, c);
             }
             Some(c) => {
                 self.info(format!(
                     "Connected to agent {} in {pid}, waiting for the client to render a frame.",
                     c.version
                 ));
-                self.report_offsets(pid, c.offsets_found);
+                self.follow_scan(pid, c);
             }
             None => self.error(format!(
                 "Loaded into {pid}, but agent's shared memory never appeared. It may have failed to start."
@@ -3763,13 +3773,30 @@ impl LoaderApp {
         self.info(format!("{pid}: {text}"));
     }
 
-    fn report_offsets(&mut self, pid: u32, found: Option<bool>) {
-        match found {
-            Some(true) => self.info(format!("Game state offsets found in {pid}.")),
-            Some(false) => self.error(format!(
-                "Game state offsets were not found in {pid}: this client build isn't supported yet."
-            )),
-            None => self.info(format!("Still looking for game state offsets in {pid}.")),
+    fn follow_scan(&mut self, pid: u32, connection: Connection) {
+        if let Some(found) = connection.offsets_found {
+            self.report_ready(pid, found);
+            return;
+        }
+        let Some(target) = self.target_of(pid).cloned() else {
+            return;
+        };
+        self.info(format!(
+            "Getting the agent ready in {pid}, this can take up to a minute…"
+        ));
+        self.background(move |settings| Event::AgentReady {
+            pid,
+            result: backend::wait_for_loaded_agent(&target, &settings, &connection.version),
+        });
+    }
+
+    fn report_ready(&mut self, pid: u32, found: bool) {
+        if found {
+            self.info(format!("Agent ready in {pid}. You can start a script."));
+        } else {
+            self.error(format!(
+                "This game version isn't supported yet ({pid}). Scripts won't work until we update."
+            ));
         }
     }
 

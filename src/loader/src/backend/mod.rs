@@ -35,6 +35,18 @@ const AGENT_READY_POLL: Duration = Duration::from_millis(500);
 pub fn wait_for_agent(target: &Target, settings: &Settings) -> Result<(), String> {
     wait_until_scanned(AGENT_READY_TIMEOUT, AGENT_READY_POLL, || {
         agent_status(target, settings)
+    })?
+    .map(drop)
+    .ok_or_else(|| "The client closed or its agent failed to start.".into())
+}
+
+pub fn wait_for_loaded_agent(
+    target: &Target,
+    settings: &Settings,
+    version: &str,
+) -> Result<Option<bool>, String> {
+    wait_until_scanned(AGENT_READY_TIMEOUT, AGENT_READY_POLL, || {
+        Ok(connection(target, settings)?.filter(|c| c.version == version))
     })
 }
 
@@ -42,12 +54,14 @@ fn wait_until_scanned(
     timeout: Duration,
     poll: Duration,
     mut status: impl FnMut() -> Result<Option<Connection>, String>,
-) -> Result<(), String> {
+) -> Result<Option<bool>, String> {
     let start = Instant::now();
     loop {
-        let connection = status()?.ok_or("The client closed or its agent failed to start.")?;
+        let Some(connection) = status()? else {
+            return Ok(None);
+        };
         if connection.offsets_found.is_some() {
-            return Ok(());
+            return Ok(connection.offsets_found);
         }
         if start.elapsed() >= timeout {
             return Err(format!(
@@ -199,24 +213,24 @@ mod tests {
     }
 
     #[test]
-    fn a_start_waits_until_the_agent_finished_its_scan() {
+    fn a_wait_lasts_until_the_agent_finished_its_scan() {
         for done in [true, false] {
             let mut answers = [None, None, Some(done)].into_iter();
             let waited = wait_until_scanned(Duration::from_secs(60), Duration::ZERO, || {
                 status(answers.next().expect("polled after the scan ended"))
             });
-            assert_eq!(waited, Ok(()));
+            assert_eq!(waited, Ok(Some(done)));
             assert_eq!(answers.next(), None);
         }
     }
 
     #[test]
-    fn a_start_gives_up_on_an_agent_that_is_gone_or_never_ready() {
+    fn a_wait_gives_up_on_an_agent_that_is_gone_or_never_ready() {
         let wait = |answer: fn() -> Result<Option<Connection>, String>| {
             wait_until_scanned(Duration::ZERO, Duration::ZERO, answer)
         };
         assert!(wait(|| status(None)).unwrap_err().contains("wasn't ready"));
-        assert!(wait(|| Ok(None)).unwrap_err().contains("closed"));
+        assert_eq!(wait(|| Ok(None)), Ok(None));
         assert_eq!(wait(|| Err("no helper".into())), Err("no helper".into()));
     }
 
