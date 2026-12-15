@@ -546,7 +546,9 @@ impl LoaderApp {
                 .ok();
             })
         });
-        form.render(ui, layouts, window, cx)
+        let shown = form.render(ui, layouts, &mut self.icons, window, cx);
+        self.wake_for_icons();
+        shown
     }
 
     fn render_stats(&self) -> Div {
@@ -1145,7 +1147,13 @@ mod fakes {
     ) -> crate::form::Form {
         let spec = serde_json::json!({ "fields": [{
             "kind": "loot_table", "id": "loot", "label": "Loot",
-            "npc": 101, "default": 100_000, "items": ["Item G"]
+            "npc": 101, "items": ["Item G"],
+            "columns": [
+                { "id": "take", "label": "Take" },
+                { "id": "leave", "label": "Leave", "color": "#f7768e" },
+                { "id": "other", "label": "Other", "color": "#7aa2f7" }
+            ],
+            "default": { "worth": 100_000, "above": "take", "below": "leave" }
         }] });
         let mut form = crate::form::Form::new(spec, None);
         let prices = crate::loot::Prices::of(&[

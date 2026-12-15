@@ -631,32 +631,7 @@ fn parse_color(text: &str) -> Option<u32> {
 
 impl Grid {
     pub fn parse(field: &Value) -> Result<Self, String> {
-        let colored = match field.get("colors") {
-            None | Some(Value::Null) => true,
-            Some(Value::Bool(on)) => *on,
-            Some(_) => return Err("`colors` is true or false".into()),
-        };
-        let Some(columns) = field.get("columns").and_then(Value::as_array) else {
-            return Err("a grid needs `columns`".into());
-        };
-        if !GRID_COLUMNS.contains(&columns.len()) {
-            return Err(format!(
-                "a grid has {} to {} columns",
-                GRID_COLUMNS.start(),
-                GRID_COLUMNS.end()
-            ));
-        }
-        let columns = columns
-            .iter()
-            .enumerate()
-            .map(|(i, column)| {
-                Self::parse_column(column, colored, GRID_COLORS[i])
-                    .map_err(|e| format!("column {}: {e}", i + 1))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if has_repeats(columns.iter().map(|c| &c.id).collect()) {
-            return Err("two columns share an id".into());
-        }
+        let columns = Self::parse_columns(field)?;
         let column_of = |id: &str| columns.iter().position(|c| c.id == id);
         let fallback = match text_of(field, "default")? {
             None => 0,
@@ -713,6 +688,36 @@ impl Grid {
             return Err("the defaults put more items in a column than its `max`".into());
         }
         Ok(grid)
+    }
+
+    fn parse_columns(field: &Value) -> Result<Vec<GridColumn>, String> {
+        let colored = match field.get("colors") {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(on)) => *on,
+            Some(_) => return Err("`colors` is true or false".into()),
+        };
+        let Some(columns) = field.get("columns").and_then(Value::as_array) else {
+            return Err("it needs `columns`".into());
+        };
+        if !GRID_COLUMNS.contains(&columns.len()) {
+            return Err(format!(
+                "it has {} to {} columns",
+                GRID_COLUMNS.start(),
+                GRID_COLUMNS.end()
+            ));
+        }
+        let columns = columns
+            .iter()
+            .enumerate()
+            .map(|(i, column)| {
+                Self::parse_column(column, colored, GRID_COLORS[i])
+                    .map_err(|e| format!("column {}: {e}", i + 1))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if has_repeats(columns.iter().map(|c| &c.id).collect()) {
+            return Err("two columns share an id".into());
+        }
+        Ok(columns)
     }
 
     fn parse_allowed(
@@ -831,7 +836,10 @@ pub fn loot_row_id(name: &str) -> String {
 pub struct LootTable {
     pub npcs: Vec<u32>,
     pub items: Vec<String>,
-    pub default: u64,
+    pub columns: Vec<GridColumn>,
+    pub worth: u64,
+    pub above: usize,
+    pub below: usize,
 }
 
 impl LootTable {
@@ -885,17 +893,54 @@ impl LootTable {
         if npcs.is_empty() && items.is_empty() {
             return Err("a loot table needs `npc`, `items` or both".into());
         }
-        let default = match field.get("default") {
-            Some(value) => value.as_u64().ok_or_else(|| {
-                format!("`default` {value} is not a GE value in coins, 0 or more")
-            })?,
-            None => return Err("a loot table needs a `default` GE value in coins".into()),
+        let columns = Grid::parse_columns(field)?;
+        if let Some(column) = columns.iter().find(|c| c.max.is_some()) {
+            return Err(format!(
+                "column \"{}\": a loot table's columns don't take `max`",
+                column.id
+            ));
+        }
+        let Some(default) = field.get("default").filter(|d| d.is_object()) else {
+            return Err("a loot table needs a `default` with `worth`, `above` and `below`".into());
         };
+        let worth = default
+            .get("worth")
+            .and_then(Value::as_u64)
+            .ok_or("`default` needs a `worth` in coins, a whole number from 0")?;
+        let column = |key: &str| {
+            let id = text_of(default, key)?.ok_or_else(|| format!("`default` needs `{key}`"))?;
+            columns
+                .iter()
+                .position(|c| c.id == id)
+                .ok_or_else(|| format!("`{key}` \"{id}\" is not a column"))
+        };
+        let (above, below) = (column("above")?, column("below")?);
         Ok(Self {
             npcs,
             items,
-            default,
+            columns,
+            worth,
+            above,
+            below,
         })
+    }
+
+    pub fn grid(&self, rows: impl IntoIterator<Item = (String, String, usize)>) -> Grid {
+        Grid {
+            columns: self.columns.clone(),
+            items: rows
+                .into_iter()
+                .map(|(id, label, column)| GridItem {
+                    id,
+                    label,
+                    detail: None,
+                    column,
+                    allowed: vec![true; self.columns.len()],
+                })
+                .collect(),
+            search: "Search items".into(),
+            note: None,
+        }
     }
 }
 
@@ -1836,7 +1881,11 @@ mod tests {
     #[test]
     fn checks_loot_tables_and_names_the_bad_entry() {
         let spec = |field: Value| {
-            let mut full = json!({ "id": "loot", "kind": "loot_table", "default": 100_000 });
+            let mut full = json!({
+                "id": "loot", "kind": "loot_table",
+                "columns": [{ "id": "take" }, { "id": "leave" }],
+                "default": { "worth": 100_000, "above": "take", "below": "leave" }
+            });
             full.as_object_mut()
                 .unwrap()
                 .extend(field.as_object().unwrap().clone());
@@ -1846,12 +1895,13 @@ mod tests {
             json!({ "npc": 101 }),
             json!({ "npc": [101, 102, 201] }),
             json!({ "npc": 101, "items": ["Item S"] }),
-            json!({ "items": ["Item A", "Item K"], "default": 0 }),
+            json!({ "items": ["Item A", "Item K"] }),
         ] {
             assert_eq!(validate(&spec(good.clone())), Ok(()), "{good}");
         }
         let parsed = LootTable::parse(&fields(&spec(json!({ "npc": [8, 11] })))[0]).unwrap();
-        assert_eq!((parsed.npcs, parsed.default), (vec![8, 11], 100_000));
+        assert_eq!(parsed.npcs, [8, 11]);
+        assert_eq!((parsed.worth, parsed.above, parsed.below), (100_000, 0, 1));
         let error = |field: Value| validate(&spec(field)).unwrap_err();
         assert!(error(json!({})).contains("needs `npc`, `items` or both"));
         assert!(error(json!({ "npc": (1..=21).collect::<Vec<u32>>() })).contains("1 to 20"));
@@ -1863,7 +1913,21 @@ mod tests {
             error(json!({ "items": ["Item 2h sword", "item 2h-sword"] }))
                 .contains("\"item 2h-sword\"")
         );
-        assert!(error(json!({ "npc": 1, "default": -1 })).contains("`default` -1"));
+        let default = |worth: i64, above: &str| json!({ "npc": 1, "default": { "worth": worth, "above": above, "below": "leave" } });
+        assert!(error(default(-1, "take")).contains("needs a `worth`"));
+        assert!(error(default(1, "keep")).contains("`above` \"keep\" is not a column"));
+        assert!(
+            error(json!({ "npc": 1, "default": { "worth": 1, "above": "take" } }))
+                .contains("needs `below`")
+        );
+        assert!(error(json!({ "npc": 1, "default": 1000 })).contains("needs a `default`"));
+        assert!(
+            error(json!({ "npc": 1, "columns": [{ "id": "take" }] })).contains("2 to 5 columns")
+        );
+        assert!(
+            error(json!({ "npc": 1, "columns": [{ "id": "take", "max": 2 }, { "id": "leave" }] }))
+                .contains("don't take `max`")
+        );
         let mut missing = spec(json!({ "npc": 1 }));
         missing["fields"][0]
             .as_object_mut()

@@ -47,6 +47,7 @@ enum Entry {
 pub struct Batch {
     pub items: Vec<ItemIconRequest>,
     pub sprites: Vec<i32>,
+    pub names: Vec<String>,
 }
 
 #[derive(Default)]
@@ -54,6 +55,9 @@ pub struct Icons {
     known: HashMap<Key, Entry>,
     wanted: BTreeSet<Key>,
     in_flight: Vec<Key>,
+    ids: HashMap<String, Option<i32>>,
+    wanted_names: BTreeSet<String>,
+    names_in_flight: Vec<String>,
     retry_at: Option<Instant>,
     loaded_file: bool,
     pub error: Option<String>,
@@ -190,14 +194,31 @@ impl Icons {
         }
     }
 
+    pub fn named(&mut self, name: &str) -> Option<Arc<RenderImage>> {
+        match self.ids.get(name) {
+            Some(id) => self.image(Key::item((*id)?, 1, false)),
+            None => {
+                if !self.names_in_flight.iter().any(|asked| asked == name) {
+                    self.wanted_names.insert(name.to_owned());
+                }
+                None
+            }
+        }
+    }
+
+    fn wants(&self) -> bool {
+        !(self.wanted.is_empty() && self.wanted_names.is_empty())
+    }
+
     pub fn due(&self, now: Instant) -> bool {
-        !self.wanted.is_empty()
+        self.wants()
             && self.in_flight.is_empty()
+            && self.names_in_flight.is_empty()
             && self.retry_at.is_none_or(|at| now >= at)
     }
 
     pub fn retry_in(&self, now: Instant) -> Option<Duration> {
-        let at = self.retry_at.filter(|_| !self.wanted.is_empty())?;
+        let at = self.retry_at.filter(|_| self.wants())?;
         Some(at.saturating_duration_since(now))
     }
 
@@ -212,6 +233,11 @@ impl Icons {
             }
         }
         self.in_flight = keys;
+        batch.names = std::mem::take(&mut self.wanted_names)
+            .into_iter()
+            .take(BATCH)
+            .collect();
+        self.names_in_flight.clone_from(&batch.names);
         batch
     }
 
@@ -219,9 +245,12 @@ impl Icons {
         &mut self,
         now: Instant,
         pictures: Vec<(Key, Option<Image>)>,
+        ids: Vec<(String, Option<i32>)>,
         error: Option<String>,
     ) {
         let keys = std::mem::take(&mut self.in_flight);
+        self.names_in_flight.clear();
+        self.ids.extend(ids);
         let mut records = Vec::new();
         for (key, image) in pictures {
             let entry = match image
@@ -292,6 +321,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn names_are_asked_once_and_become_item_pictures() {
+        let now = Instant::now();
+        let mut icons = Icons {
+            loaded_file: true,
+            ..Default::default()
+        };
+        assert!(icons.named("Item A").is_none() && icons.named("Item B").is_none());
+        assert!(icons.due(now));
+        let batch = icons.start();
+        assert_eq!(batch.names, ["Item A", "Item B"]);
+        icons.named("Item A");
+        assert!(!icons.due(now), "they are on the way");
+        icons.finish(
+            now,
+            vec![],
+            vec![("Item A".into(), Some(7)), ("Item B".into(), None)],
+            None,
+        );
+        assert!(icons.named("Item B").is_none() && !icons.due(now));
+        icons.named("Item A");
+        assert_eq!(
+            icons.start().items,
+            [ItemIconRequest {
+                id: 7,
+                quantity: 1,
+                show_count: false
+            }]
+        );
+    }
+
+    #[test]
     fn records_round_trip_and_a_short_file_is_cut() {
         let item = Key::item(995, 1000, true);
         let sprite = Key::Sprite(115);
@@ -337,7 +397,7 @@ mod tests {
         icons.wanted.insert(sprite);
         let now = Instant::now();
         icons.start();
-        icons.finish(now, vec![(item, None)], Some("no answer".into()));
+        icons.finish(now, vec![(item, None)], vec![], Some("no answer".into()));
         assert!(icons.known.contains_key(&item));
         assert!(!icons.known.contains_key(&sprite), "it is asked for again");
 
@@ -347,7 +407,7 @@ mod tests {
         assert!(icons.due(now + RETRY_AFTER));
 
         icons.start();
-        icons.finish(now + RETRY_AFTER, vec![(sprite, None)], None);
+        icons.finish(now + RETRY_AFTER, vec![(sprite, None)], vec![], None);
         assert_eq!(icons.retry_in(now + RETRY_AFTER), None);
         assert!(icons.error.is_none());
     }

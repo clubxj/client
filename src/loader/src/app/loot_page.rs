@@ -180,9 +180,7 @@ impl LoaderApp {
             .child(total("Net", net, time, net_color));
         let earned = self.loot_section("Earned", theme::GREEN, "Nothing earned.", &earnings.earned);
         let spent = self.loot_section("Spent", theme::RED, "Nothing spent.", &earnings.spent);
-        if self.icons.due(Instant::now()) {
-            self.wake.wake();
-        }
+        self.wake_for_icons();
         div()
             .flex()
             .flex_col()

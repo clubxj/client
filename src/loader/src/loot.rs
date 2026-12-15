@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const WIKI_API: &str = "https://oldschool.runescape.wiki/api.php";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BODY: u64 = 32 * 1024 * 1024;
@@ -196,6 +196,10 @@ pub struct Line {
     value: u64,
 }
 
+fn item_name(listed: &str) -> &str {
+    listed.split('#').next().unwrap_or(listed).trim()
+}
+
 pub fn lines(rows: &[Value]) -> Result<Vec<Line>, String> {
     rows.iter()
         .map(|row| {
@@ -215,7 +219,7 @@ pub fn lines(rows: &[Value]) -> Result<Vec<Line>, String> {
             let low = number("Quantity Low").unwrap_or(1);
             Ok(Line {
                 page: text("page_name")?,
-                item: text("item_name")?,
+                item: item_name(&text("item_name")?).to_owned(),
                 rarity: drop
                     .get("Rarity")
                     .and_then(Value::as_str)
@@ -458,10 +462,6 @@ pub fn worth(row: &Row, prices: Option<&Prices>) -> Option<u64> {
     Some((each as f64 * row.mean_qty()).round() as u64)
 }
 
-pub fn takes(row: &Row, prices: Option<&Prices>, threshold: u64) -> bool {
-    worth(row, prices).is_none_or(|value| value >= threshold)
-}
-
 static PRICES: Mutex<Option<(Instant, Arc<Prices>)>> = Mutex::new(None);
 
 pub fn prices() -> Result<Arc<Prices>, String> {
@@ -485,14 +485,11 @@ pub fn prices() -> Result<Arc<Prices>, String> {
     Ok(prices)
 }
 
-pub const TAKE: &str = "take";
-pub const LEAVE: &str = "leave";
-
-pub fn pick(row: &Row, prices: Option<&Prices>, threshold: u64) -> &'static str {
-    if takes(row, prices, threshold) {
-        TAKE
+pub fn column(row: &Row, prices: Option<&Prices>, spec: &injector::form::LootTable) -> usize {
+    if worth(row, prices).is_none_or(|value| value >= spec.worth) {
+        spec.above
     } else {
-        LEAVE
+        spec.below
     }
 }
 
@@ -506,8 +503,11 @@ pub fn picks(spec: &injector::form::LootTable) -> Result<Value, String> {
         with_items(&rows, &spec.items)
             .iter()
             .map(|row| {
-                let pick = pick(row, prices.as_deref(), spec.default);
-                (row.id.clone(), Value::from(pick))
+                let column = column(row, prices.as_deref(), spec);
+                (
+                    row.id.clone(),
+                    Value::from(spec.columns[column].id.as_str()),
+                )
             })
             .collect(),
     ))
@@ -640,7 +640,7 @@ mod tests {
         assert_ne!(file_name(&[8, 11]), file_name(&[8, 11, 301]));
         let hash = Sha256::digest(b"8,11");
         let hex: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(file_name(&[11, 8]), format!("1-8-{hex}.json"));
+        assert_eq!(file_name(&[11, 8]), format!("{FORMAT}-8-{hex}.json"));
     }
 
     #[test]
@@ -784,6 +784,29 @@ mod tests {
     }
 
     #[test]
+    fn variants_the_wiki_lists_apart_are_the_item_the_client_names() {
+        let rows = rows_of(&[
+            line("Monster A", "Item A#Old", "Always", Some(1), 1, 1),
+            line("Monster A", "Item A", "1/64", Some(1), 1, 1),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].name.as_str(), rows[0].id.as_str()),
+            ("Item A", "item_a")
+        );
+    }
+
+    fn above(row: &Row, prices: Option<&Prices>, worth: u64) -> bool {
+        let field = serde_json::json!({
+            "npc": 1,
+            "columns": [{ "id": "leave" }, { "id": "take" }],
+            "default": { "worth": worth, "above": "take", "below": "leave" }
+        });
+        let spec = injector::form::LootTable::parse(&field).unwrap();
+        column(row, prices, &spec) == spec.above
+    }
+
+    #[test]
     fn untradeable_items_take_and_tradeable_ones_use_the_ge_or_high_alch() {
         let rows = rows_of(&[page_a(), page_b()].concat());
         let prices = Prices::of(&[
@@ -793,13 +816,13 @@ mod tests {
         ]);
         let untradeable = row(&rows, "Item A");
         assert_eq!(worth(untradeable, Some(&prices)), None);
-        assert!(takes(untradeable, Some(&prices), u64::MAX));
+        assert!(above(untradeable, Some(&prices), u64::MAX));
         assert_eq!(worth(untradeable, None), Some(2));
         let mut b = row(&rows, "Item B").clone();
         assert_eq!(worth(&b, Some(&prices)), Some(120_000));
-        assert!(takes(&b, Some(&prices), 100_000));
+        assert!(above(&b, Some(&prices), 100_000));
         (b.qty_low, b.qty_high) = (10, 20);
-        assert!(!takes(&b, Some(&prices), 100_000));
+        assert!(!above(&b, Some(&prices), 100_000));
         let untraded = row(&rows, "Item C");
         assert_eq!(worth(untraded, Some(&prices)), Some(900));
         assert_eq!(worth(row(&rows, "Item E"), Some(&prices)), Some(500));
@@ -810,8 +833,8 @@ mod tests {
         let rows = rows_of(&page_b());
         let e = row(&rows, "Item E");
         assert_eq!(worth(e, None), Some(2_000));
-        assert!(takes(e, None, 2_000));
-        assert!(!takes(e, None, 2_001));
+        assert!(above(e, None, 2_000));
+        assert!(!above(e, None, 2_001));
     }
 
     #[test]
@@ -820,7 +843,7 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(row(&rows, "item e").monsters, ["Monster B"]);
         let z = row(&rows, "Item Z");
-        assert!(z.is_custom() && takes(z, None, u64::MAX));
+        assert!(z.is_custom() && above(z, None, u64::MAX));
     }
 
     #[test]

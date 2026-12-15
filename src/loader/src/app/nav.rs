@@ -169,6 +169,12 @@ impl LoaderApp {
             .map(|r| r.id)
     }
 
+    pub(super) fn wake_for_icons(&self) {
+        if self.icons.due(Instant::now()) && self.icon_target().is_some() {
+            self.wake.wake();
+        }
+    }
+
     pub(super) fn icon_target(&self) -> Option<&Target> {
         loaded_in(&self.targets, self.focus_client)
             .or_else(|| self.targets.iter().find(|t| t.client.loaded.is_some()))

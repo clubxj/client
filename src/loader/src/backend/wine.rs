@@ -474,6 +474,14 @@ pub fn item_names(
     call_ids(target, settings, "item-names", &[], ids)
 }
 
+pub fn item_ids(
+    target: &Target,
+    settings: &Settings,
+    names: &[String],
+) -> Result<Vec<Option<i32>>, String> {
+    call(target, settings, "item-ids", &strs(names))
+}
+
 pub fn npcs(target: &Target, settings: &Settings) -> Result<Vec<injector::Npc>, String> {
     call(target, settings, "npcs", &[])
 }

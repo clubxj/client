@@ -151,6 +151,7 @@ enum Event {
     },
     Icons {
         pictures: Vec<(crate::icons::Key, Option<injector::Image>)>,
+        ids: Vec<(String, Option<i32>)>,
         error: Option<String>,
     },
     LayoutRead {
@@ -2991,7 +2992,7 @@ impl LoaderApp {
         };
         let batch = self.icons.start();
         self.background(move |settings| {
-            let mut pictures = Vec::new();
+            let (mut pictures, mut ids) = (Vec::new(), Vec::new());
             let mut read = || -> Result<(), String> {
                 if !batch.items.is_empty() {
                     let images = backend::item_icons(&target, &settings, &batch.items)?;
@@ -3013,10 +3014,18 @@ impl LoaderApp {
                             .zip(images),
                     );
                 }
+                if !batch.names.is_empty() {
+                    let found = backend::item_ids(&target, &settings, &batch.names)?;
+                    ids.extend(batch.names.iter().cloned().zip(found));
+                }
                 Ok(())
             };
             let error = read().err();
-            Event::Icons { pictures, error }
+            Event::Icons {
+                pictures,
+                ids,
+                error,
+            }
         });
     }
 
@@ -3596,7 +3605,11 @@ impl LoaderApp {
                         dev.inventory.finish(pid, Instant::now(), result);
                     }
                 }
-                Event::Icons { pictures, error } => self.icons.finish(Instant::now(), pictures, error),
+                Event::Icons {
+                    pictures,
+                    ids,
+                    error,
+                } => self.icons.finish(Instant::now(), pictures, ids, error),
                 Event::Prices(result) => self.prices.finish(Instant::now(), result),
                 Event::LayoutRead { run, kind, result } => {
                     if let Some(editors) = editors_of(&mut self.runs, Some(run)) {

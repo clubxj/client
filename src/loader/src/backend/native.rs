@@ -263,6 +263,14 @@ pub fn item_names(
     injector::item_names(target.client.pid, ids)
 }
 
+pub fn item_ids(
+    target: &Target,
+    _settings: &Settings,
+    names: &[String],
+) -> Result<Vec<Option<i32>>, String> {
+    injector::item_ids(target.client.pid, names)
+}
+
 pub fn npcs(target: &Target, _settings: &Settings) -> Result<Vec<injector::Npc>, String> {
     injector::npcs(target.client.pid)
 }

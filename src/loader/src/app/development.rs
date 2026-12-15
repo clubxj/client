@@ -1317,9 +1317,7 @@ impl LoaderApp {
             }
             None => widgets::weak("Pick a tick to see the items."),
         };
-        if self.icons.due(Instant::now()) {
-            self.wake.wake();
-        }
+        self.wake_for_icons();
         div()
             .flex()
             .flex_col()

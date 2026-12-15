@@ -12,6 +12,7 @@ use gpui_kit::{
 use injector::form::{self as spec_form};
 use serde_json::{Map, Value, json};
 
+use crate::icons::{self, Icons};
 use crate::layouts::{self, Kind, Known, Layouts, Rules};
 use crate::loot;
 use crate::ui::fields::{self, NumberField, Range, TextField};
@@ -28,6 +29,8 @@ const LIST_HEIGHT: f32 = 240.0;
 const GRID_HEIGHT: f32 = 320.0;
 
 const GRID_CELL_WIDTH: f32 = 64.0;
+
+const GRID_ICON_ROW: f32 = icons::SLOT_SIZE.height + 4.0;
 
 const GRID_RADIO: f32 = 12.0;
 
@@ -133,36 +136,17 @@ impl LootValue {
             &self.spec.items,
         );
         let prices = self.prices.as_deref();
-        let items: Vec<Value> = rows
-            .iter()
-            .map(|row| {
-                json!({
-                    "id": row.id,
-                    "label": row.name,
-                    "default": loot::pick(row, prices, self.spec.default),
-                })
-            })
-            .collect();
-        let field = json!({
-            "columns": [
-                { "id": loot::TAKE, "label": "Take", "color": "#9ece6a" },
-                { "id": loot::LEAVE, "label": "Leave", "color": "#f7768e" }
-            ],
-            "items": items,
-            "search": "Search items",
+        let grid = self.spec.grid(rows.into_iter().map(|row| {
+            let column = loot::column(&row, prices, &self.spec);
+            (row.id, row.name, column)
+        }));
+        let saved = self.value();
+        let query = self.grid.take().map(|g| g.query).unwrap_or_default();
+        self.grid = Some(GridValue {
+            picked: grid.picked(Some(&saved)),
+            grid,
+            query,
         });
-        let saved = Some(self.value());
-        match spec_form::Grid::parse(&field) {
-            Ok(grid) => {
-                let query = self.grid.take().map(|g| g.query).unwrap_or_default();
-                self.grid = Some(GridValue {
-                    picked: grid.picked(saved.as_ref()),
-                    grid,
-                    query,
-                });
-            }
-            Err(error) => self.error = Some(error),
-        }
     }
 
     fn arrived(&mut self, (table, prices): Loaded) {
@@ -423,6 +407,7 @@ impl Form {
         &mut self,
         ui: &mut FormUi,
         layouts: &Layouts,
+        icons: &mut Icons,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -445,6 +430,7 @@ impl Form {
             spec,
             ui,
             layouts,
+            icons,
             rules,
             gaps,
             in_task: false,
@@ -525,6 +511,7 @@ struct Place<'a> {
     spec: &'a Value,
     ui: &'a mut FormUi,
     layouts: &'a Layouts,
+    icons: &'a mut Icons,
     rules: &'a KindRules,
     gaps: Gaps,
     in_task: bool,
@@ -685,9 +672,9 @@ fn field_ui(
                 )
                 .into_any_element()
         }
-        ("grid", Some(FieldValue::Grid(value))) => {
-            grid_ui(&id, label, value, None, usable, change, place, window, cx)
-        }
+        ("grid", Some(FieldValue::Grid(value))) => grid_ui(
+            &id, label, value, false, None, usable, change, place, window, cx,
+        ),
         ("loot_table", Some(FieldValue::Loot(value))) => {
             loot_ui(&id, label, value, usable, change, place, window, cx)
         }
@@ -881,6 +868,7 @@ fn grid_ui(
     id: &str,
     label: &str,
     value: &GridValue,
+    pictures: bool,
     footer: Option<AnyElement>,
     usable: bool,
     change: Change,
@@ -991,6 +979,11 @@ fn grid_ui(
             )
         },
     );
+    let row_height = if pictures {
+        px(GRID_ICON_ROW)
+    } else {
+        theme::ROW_HEIGHT
+    };
     let rows = shown
         .iter()
         .enumerate()
@@ -1013,11 +1006,17 @@ fn grid_ui(
                     .id(format!("form-grid-row-{id}-{i}"))
                     .flex()
                     .items_center()
-                    .h(theme::ROW_HEIGHT)
+                    .h(row_height)
                     .px(px(6.0))
                     .when(n % 2 == 1, |this| this.bg(theme::BG_FLOAT))
                     .when(usable, |this| this.hover(|style| style.bg(theme::BG_HL)))
                     .when(!usable, |this| this.text_color(theme::COMMENT))
+                    .when(pictures, |this| {
+                        this.child(
+                            icons::slot(place.icons.named(&item.label), &item.label)
+                                .mr(theme::ITEM_GAP),
+                        )
+                    })
                     .child(name),
                 |row, (c, column)| {
                     let selected = picked[i] == c;
@@ -1032,7 +1031,7 @@ fn grid_ui(
                             .items_center()
                             .justify_center()
                             .w(px(GRID_CELL_WIDTH))
-                            .h(theme::ROW_HEIGHT - px(4.0))
+                            .h(row_height - px(4.0))
                             .border_1()
                             .border_color(theme::alpha(theme::BLUE, 0.0))
                             .when(selected, |this| this.bg(theme::BG_HL))
@@ -1240,7 +1239,9 @@ fn loot_ui(
             .children(failure)
             .into_any_element()
     });
-    grid_ui(id, label, grid, footer, usable, change, place, window, cx)
+    grid_ui(
+        id, label, grid, true, footer, usable, change, place, window, cx,
+    )
 }
 
 type EditTasks = Rc<dyn Fn(&mut App, &dyn Fn(&spec_form::Tasks, &mut Vec<spec_form::Task>))>;
@@ -1559,7 +1560,11 @@ mod tests {
     }
 
     fn loot_spec(field: Value) -> Value {
-        let mut full = json!({ "id": "loot", "kind": "loot_table", "default": 100_000 });
+        let mut full = json!({
+            "id": "loot", "kind": "loot_table",
+            "columns": [{ "id": "take" }, { "id": "leave" }, { "id": "other" }],
+            "default": { "worth": 100_000, "above": "take", "below": "leave" }
+        });
         full.as_object_mut()
             .unwrap()
             .extend(field.as_object().unwrap().clone());
@@ -1653,6 +1658,32 @@ mod tests {
         assert_eq!(
             picks(&form),
             json!({ "item_o": "take", "item_w": "leave", "item_a": "take", "item_s": "take" })
+        );
+    }
+
+    #[test]
+    fn a_table_starts_in_the_columns_the_manifest_names() {
+        let spec = loot_spec(json!({
+            "npc": 101,
+            "columns": [{ "id": "skip" }, { "id": "sell", "label": "Sell" }, { "id": "keep" }],
+            "default": { "worth": 1_000, "above": "keep", "below": "skip" }
+        }));
+        let saved = json!({ "loot": { "item_c": "sell", "item_b": "gone" } });
+        let mut form = Form::new(spec, saved.as_object());
+        let value = loot(&mut form);
+        value.arrived((
+            Ok(table(vec![
+                row("Item A", 1, 5_000),
+                row("Item B", 1, 5),
+                row("Item C", 1, 5),
+            ])),
+            None,
+        ));
+        let columns = &value.grid.as_ref().unwrap().grid.columns;
+        assert_eq!(columns[1].label, "Sell");
+        assert_eq!(
+            picks(&form),
+            json!({ "item_a": "keep", "item_b": "skip", "item_c": "sell" })
         );
     }
 

@@ -2177,7 +2177,9 @@ impl LoaderApp {
         let Some((_, form_ui)) = ui.form.as_mut() else {
             return div().into_any_element();
         };
-        form.render(form_ui, &self.layouts, window, cx)
+        let shown = form.render(form_ui, &self.layouts, &mut self.icons, window, cx);
+        self.wake_for_icons();
+        shown
     }
 
     fn render_queue_prompt(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {

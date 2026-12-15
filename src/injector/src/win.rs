@@ -993,6 +993,20 @@ pub fn item_names(pid: u32, ids: &[i32]) -> Result<Vec<Option<String>>, String> 
     Ok(ids.iter().map(|id| names.get(id).cloned()).collect())
 }
 
+pub fn item_ids(pid: u32, names: &[String]) -> Result<Vec<Option<i32>>, String> {
+    let known = disk(pid)?.item_names()?;
+    let mut ids: HashMap<String, i32> = HashMap::with_capacity(known.len());
+    for (&id, name) in known.iter() {
+        ids.entry(name.to_lowercase())
+            .and_modify(|lowest| *lowest = (*lowest).min(id))
+            .or_insert(id);
+    }
+    Ok(names
+        .iter()
+        .map(|name| ids.get(&name.to_lowercase()).copied())
+        .collect())
+}
+
 pub fn game_val_names(pid: u32, kind: u32, ids: &[i32]) -> Result<Vec<Option<String>>, String> {
     let group = disk(pid)?.group(crate::cache::GAME_VALS_INDEX, kind)?;
     Ok(ids
