@@ -26,6 +26,7 @@
 - [Pinball](pinball.md)
 - [Player](player.md)
 - [Position](position.md)
+- [PrayerFlick](prayer_flick.md)
 - [PrayerLayout](prayer_layout.md)
 - [Quests](quests.md)
 - [Safespot](safespot.md)
