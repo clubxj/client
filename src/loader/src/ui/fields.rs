@@ -97,7 +97,10 @@ impl NumberField {
         let state = {
             let range = range.clone();
             cx.new(|cx| {
-                InputState::new(window, cx).validate(move |text, _| range.get().allows(text))
+                let mut state =
+                    InputState::new(window, cx).validate(move |text, _| range.get().allows(text));
+                state.set_step(None, window, cx);
+                state
             })
         };
         let shown = Rc::new(Cell::new(f64::NAN));
@@ -323,59 +326,115 @@ pub fn small_button(
 mod tests {
     use std::cell::RefCell;
 
-    use gpui_kit::{Context, Render, TestAppContext, VisualTestContext};
+    use gpui_kit::test::{TestEventExt, TestWindowExt};
+    use gpui_kit::{
+        Bounds, Context, FocusHandle, MouseButton, Point, Render, TestAppContext, WindowBounds,
+        WindowOptions, point, px, size,
+    };
 
     use super::*;
 
+    type Act<'a> = &'a dyn Fn(&mut Window, &mut App);
+
     struct Probe {
         field: Option<NumberField>,
-        seen: Rc<RefCell<Vec<f64>>>,
+        saved: Rc<RefCell<f64>>,
+        home: FocusHandle,
     }
 
     impl Render for Probe {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let seen = self.seen.clone();
+            let saved = self.saved.clone();
             let field = self.field.get_or_insert_with(|| {
                 NumberField::new(
-                    Range::new(0.0..=10.0).integer(),
-                    move |value, _, _| seen.borrow_mut().push(value),
+                    Range::new(3.0..=25.0).integer(),
+                    move |value, _, _| *saved.borrow_mut() = value,
                     window,
                     cx,
                 )
             });
-            let value = self.seen.borrow().last().copied().unwrap_or(9.0);
-            field.sync(value, window, cx);
-            div().child(field.input(true))
+            field.sync(*self.saved.borrow(), window, cx);
+            div()
+                .size_full()
+                .track_focus(&self.home)
+                .child(field.input(true).w(px(100.0)))
         }
     }
 
     #[gpui_kit::test]
-    fn a_step_shows_and_reports_the_clamped_value(cx: &mut TestAppContext) {
+    fn a_number_box_never_settles_outside_its_limits(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        let (probe, cx) = cx.add_window_view(|_, _| Probe {
-            field: None,
-            seen: seen.clone(),
+        let saved = Rc::new(RefCell::new(5.0));
+        let (window, probe) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(400.0), px(300.0)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| {
+                    cx.new(|cx| Probe {
+                        field: None,
+                        saved: saved.clone(),
+                        home: cx.focus_handle(),
+                    })
+                },
+            )
+            .unwrap()
         });
-        let cx: &mut VisualTestContext = cx;
-        cx.run_until_parked();
-        let state = probe.read_with(cx, |probe, _| probe.field.as_ref().unwrap().state.clone());
-        assert_eq!(
-            state.read_with(cx, |state, _| state.value().to_string()),
-            "9"
-        );
-        cx.update(|window, cx| state.update(cx, |state, cx| state.focus(window, cx)));
-        for _ in 0..2 {
-            state.update(cx, |_, cx| {
-                cx.emit(NumberInputEvent::Step(StepAction::Increment))
-            });
+        let act = |cx: &mut TestAppContext, act: Act| {
+            cx.update_window(window, |_, window, cx| act(window, cx))
+                .unwrap();
             cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        };
+        let shown = |cx: &mut TestAppContext| {
+            probe.read_with(cx, |probe, cx| {
+                let field = probe.field.as_ref().unwrap();
+                field.state.read(cx).value().to_string()
+            })
+        };
+        let enter = |window: &mut Window, cx: &mut App| window.press("enter", cx);
+        let click_away = |window: &mut Window, cx: &mut App| {
+            let empty = point(px(300.0), px(200.0));
+            window.pointer_down(empty, MouseButton::Left, cx);
+            window.pointer_up(empty, MouseButton::Left, cx);
+        };
+        act(cx, &|_, _| {});
+
+        for expected in ["4", "3", "3", "3"] {
+            act(cx, &|window, cx| window.click("decrement", cx));
+            assert_eq!(shown(cx), expected);
         }
-        cx.update(|window, cx| assert!(state.focus_handle(cx).is_focused(window)));
-        assert_eq!(*seen.borrow(), [10.0, 10.0]);
-        assert_eq!(
-            state.read_with(cx, |state, _| state.value().to_string()),
-            "10"
-        );
+        assert_eq!(*saved.borrow(), 3.0);
+
+        let edits: [(&str, Act, &str); 5] = [
+            ("12", &click_away, "12"),
+            ("0", &enter, "3"),
+            ("1", &click_away, "3"),
+            ("99", &enter, "25"),
+            ("99", &click_away, "25"),
+        ];
+        for (typed, leave, expected) in edits {
+            act(cx, &|window, cx| {
+                let state = probe.read(cx).field.as_ref().unwrap().state.clone();
+                state.update(cx, |state, cx| state.focus(window, cx));
+            });
+            act(cx, &|window, cx| {
+                window.press("ctrl-a", cx);
+                window.input(typed, cx);
+            });
+            assert_eq!(shown(cx), typed);
+            act(cx, leave);
+            assert_eq!(shown(cx), expected);
+            assert_eq!(saved.borrow().to_string(), expected);
+        }
+
+        act(cx, &|window, cx| window.click("increment", cx));
+        assert_eq!(shown(cx), "25");
     }
 }
