@@ -393,7 +393,6 @@ local function load_nexus_names(): { [number]: string }
 	end
 	if next(names) == nil then
 		Log.log("House", "couldn't read the Nexus's teleport names")
-		return names
 	end
 	nexus_names = names
 	return names

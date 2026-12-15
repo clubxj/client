@@ -4019,10 +4019,10 @@ stage.rows = { tablet, barrows, chest, beast, glory }
 stage.inventory = { { id = 8013, quantity = 1, slot = 0 } }
 local vars = {}
 Host.varbit = function(id) return vars[id] or 0 end
-assert(T.choose(home, far) == nil, 'nothing says a Nexus is built')
-assert(T.choose(home, tile(3000, 500)) == nil, 'and nothing can say a glory is, before a visit')
 Host.enum_def = function(id) return if id == House.NEXUS_ENUM then { entries = { { key = 10, value = 500 } } } else nil end
 Host.cache_files = function() return { '\249\1\1' .. string.pack('>I3', House.NEXUS_NAME_PARAM) .. 'Barrows\0' } end
+assert(T.choose(home, far) == nil, 'nothing says a Nexus is built')
+assert(T.choose(home, tile(3000, 500)) == nil, 'and nothing can say a glory is, before a visit')
 vars[House.NEXUS_SLOT_VARBITS[1]] = 10
 local c = T.choose(home, far)
 assert(c and c.kind == 'item', 'the tablet first')

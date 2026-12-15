@@ -19,12 +19,10 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::{
-            CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ALREADY_EXISTS,
-            ERROR_BAD_LENGTH, GetLastError, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, POINT,
-            WAIT_ABANDONED, WAIT_OBJECT_0,
+            CloseHandle, ERROR_ALREADY_EXISTS, ERROR_BAD_LENGTH, GetLastError, HANDLE, HWND,
+            INVALID_HANDLE_VALUE, LPARAM, POINT, WAIT_ABANDONED, WAIT_OBJECT_0,
         },
         Graphics::Gdi::ClientToScreen,
-        Storage::FileSystem::{FILE_TYPE_DISK, GetFileType, GetFinalPathNameByHandleW},
         System::{
             Diagnostics::{
                 Debug::{ReadProcessMemory, WriteProcessMemory},
@@ -40,11 +38,10 @@ use windows_sys::{
                 OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile, VirtualAllocEx, VirtualFreeEx,
             },
             Threading::{
-                CreateEventW, CreateMutexW, CreateRemoteThread, EVENT_MODIFY_STATE,
-                GetCurrentProcess, IsWow64Process, OpenEventW, OpenProcess, PROCESS_CREATE_THREAD,
-                PROCESS_DUP_HANDLE, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION,
-                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
-                PROCESS_VM_WRITE, QueryFullProcessImageNameW, ReleaseMutex,
+                CreateEventW, CreateMutexW, CreateRemoteThread, EVENT_MODIFY_STATE, IsWow64Process,
+                OpenEventW, OpenProcess, PROCESS_CREATE_THREAD, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
+                PROCESS_VM_READ, PROCESS_VM_WRITE, QueryFullProcessImageNameW, ReleaseMutex,
                 SYNCHRONIZATION_ACCESS_RIGHTS, SYNCHRONIZATION_SYNCHRONIZE, SetEvent,
                 WaitForMultipleObjects, WaitForSingleObject,
             },
@@ -1453,13 +1450,6 @@ const CACHED_GROUPS: usize = 64;
 
 static DISK: Mutex<Option<(u32, Arc<DiskCache>)>> = Mutex::new(None);
 
-fn cache_folder(path: &str) -> Option<PathBuf> {
-    let path = Path::new(path.trim_start_matches("\\\\?\\"));
-    (path.file_name()? == decode::js5::DATA_FILE)
-        .then(|| path.parent().map(PathBuf::from))
-        .flatten()
-}
-
 fn disk(pid: u32) -> Result<Arc<DiskCache>, String> {
     let mut slot = lock(&DISK);
     if let Some((cached, disk)) = slot.as_ref()
@@ -1467,18 +1457,21 @@ fn disk(pid: u32) -> Result<Arc<DiskCache>, String> {
     {
         return Ok(disk.clone());
     }
-    let folder = find_open_file(pid, cache_folder)
-        .ok_or_else(|| format!("Client {pid} has no cache open"))?;
-    let store = decode::js5::Store::open(&folder)
-        .ok_or_else(|| format!("couldn't open the cache in {}", folder.display()))?;
     let disk = Arc::new(DiskCache {
-        store,
+        store: decode::client_cache::open(pid)?,
         references: Mutex::new(HashMap::new()),
         groups: Mutex::new(HashMap::new()),
         item_names: OnceLock::new(),
     });
     *slot = Some((pid, disk.clone()));
     Ok(disk)
+}
+
+pub fn check_cache(pid: u32) -> Result<(), String> {
+    let disk = disk(pid)?;
+    disk.item_names()
+        .map(drop)
+        .map_err(|error| format!("{error} in {}", disk.store.location()))
 }
 
 fn index_of(index: u32) -> Result<u8, String> {
@@ -3397,42 +3390,6 @@ pub fn menu_layout(pid: u32) -> Result<Option<crate::MenuLayout>, String> {
         alt: opened.alt,
         editing: opened.editing,
     }))
-}
-
-const HANDLE_SCAN_LIMIT: usize = 0x4000;
-
-fn find_open_file(pid: u32, pick: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let process = Handle::new(unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, pid) })?;
-    let current = unsafe { GetCurrentProcess() };
-    let mut buffer = [0u16; 1024];
-    (4..HANDLE_SCAN_LIMIT).step_by(4).find_map(|value| {
-        let mut copy: HANDLE = null_mut();
-        let duplicated = unsafe {
-            DuplicateHandle(
-                process.0,
-                value as HANDLE,
-                current,
-                &mut copy,
-                0,
-                0,
-                DUPLICATE_SAME_ACCESS,
-            )
-        };
-        if duplicated == 0 {
-            return None;
-        }
-        let copy = Handle(copy);
-        if unsafe { GetFileType(copy.0) } != FILE_TYPE_DISK {
-            return None;
-        }
-        let len = unsafe {
-            GetFinalPathNameByHandleW(copy.0, buffer.as_mut_ptr(), buffer.len() as u32, 0)
-        } as usize;
-        if len == 0 || len >= buffer.len() {
-            return None;
-        }
-        pick(&String::from_utf16_lossy(&buffer[..len]))
-    })
 }
 
 pub fn entry_swaps(pid: u32) -> Result<Option<crate::EntrySwaps>, String> {

@@ -1,27 +1,19 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{Mutex, OnceLock},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
 use decode::{
+    client_cache,
     definitions::{decode_loc_text, decode_varbit, Transforms, VarbitDef},
-    js5::{Store, DATA_FILE},
     locs::Unavailable,
-};
-use windows::Win32::{
-    Foundation::HANDLE,
-    Storage::FileSystem::{
-        GetFileType, GetFinalPathNameByHandleW, FILE_NAME_NORMALIZED, FILE_TYPE_DISK,
-    },
 };
 
 const CONFIG_INDEX: u8 = 2;
 const LOC_GROUP: u32 = 6;
 const VARBIT_GROUP: u32 = 14;
-const HANDLE_SCAN_LIMIT: usize = 0x4000;
 const NULL_NAME: &str = "null";
 const RETRY: Duration = Duration::from_secs(30);
 
@@ -68,31 +60,13 @@ fn set_failed(at: Option<Instant>) {
     }
 }
 
-fn cache_dir() -> Option<PathBuf> {
-    let mut buffer = [0u16; 1024];
-    (4..HANDLE_SCAN_LIMIT).step_by(4).find_map(|value| {
-        let handle = HANDLE(value as *mut _);
-        if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
-            return None;
-        }
-        let len = unsafe { GetFinalPathNameByHandleW(handle, &mut buffer, FILE_NAME_NORMALIZED) }
-            as usize;
-        if len == 0 || len >= buffer.len() {
-            return None;
-        }
-        let path = String::from_utf16_lossy(&buffer[..len]);
-        let path = PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(&path));
-        (path.file_name()? == DATA_FILE)
-            .then(|| path.parent().map(PathBuf::from))
-            .flatten()
-    })
-}
-
-fn load() -> Option<Definitions> {
-    let dir = cache_dir()?;
-    let store = Store::open(&dir)?;
+fn load() -> Result<Definitions, String> {
+    let store = client_cache::open(std::process::id())?;
+    let unreadable =
+        |what: &str| format!("the cache in {} has no readable {what}", store.location());
     let locs = store
-        .files(CONFIG_INDEX, LOC_GROUP)?
+        .files(CONFIG_INDEX, LOC_GROUP)
+        .ok_or_else(|| unreadable("loc definitions"))?
         .into_iter()
         .filter_map(|(id, data)| {
             let (def, text) = decode_loc_text(&data)?;
@@ -108,11 +82,12 @@ fn load() -> Option<Definitions> {
         })
         .collect();
     let varbits = store
-        .files(CONFIG_INDEX, VARBIT_GROUP)?
+        .files(CONFIG_INDEX, VARBIT_GROUP)
+        .ok_or_else(|| unreadable("varbit definitions"))?
         .into_iter()
         .filter_map(|(id, data)| Some((id, decode_varbit(&data)?)))
         .collect();
-    Some(Definitions { locs, varbits })
+    Ok(Definitions { locs, varbits })
 }
 
 pub fn start() {
@@ -128,8 +103,9 @@ pub fn start() {
     set_failed(None);
     loader.thread = Some(std::thread::spawn(|| {
         let started = Instant::now();
-        match std::panic::catch_unwind(load).ok().flatten() {
-            Some(definitions) => {
+        match std::panic::catch_unwind(load).unwrap_or_else(|_| Err("the decoder panicked".into()))
+        {
+            Ok(definitions) => {
                 agent_log!(
                     "Read {} loc and {} varbit definitions from the cache in {:?}.",
                     definitions.locs.len(),
@@ -138,8 +114,8 @@ pub fn start() {
                 );
                 let _ = DEFINITIONS.set(definitions);
             }
-            None => {
-                agent_log!("Cannot read loc definitions from the cache.");
+            Err(error) => {
+                agent_log!("Cannot read loc definitions from the cache: {error}.");
                 set_failed(Some(Instant::now()));
             }
         }

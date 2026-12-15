@@ -808,6 +808,17 @@ fn run_script(args: &[&str]) -> ExitCode {
         }
     };
 
+    #[cfg(windows)]
+    if let Some(pid) = pid
+        && let Err(error) = injector::check_cache(pid)
+    {
+        eprintln!(
+            "{}Couldn't read the game's cache, which every script needs: {error}. Restart the game client and try again. If it keeps happening, report it as a bug.",
+            form::FAILED_PREFIX
+        );
+        return ExitCode::FAILURE;
+    }
+
     let name = script_path
         .as_deref()
         .and_then(std::path::Path::file_name)

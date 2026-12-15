@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod camera;
 pub mod chat;
+#[cfg(windows)]
+pub mod client_cache;
 pub mod definitions;
 pub mod font;
 pub mod interface_mask;

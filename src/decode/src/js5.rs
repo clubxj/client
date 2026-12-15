@@ -38,16 +38,39 @@ fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> Option<()> {
     Some(())
 }
 
+fn shown(dir: &Path) -> String {
+    let path = dir.to_string_lossy();
+    without_profile(&path, std::env::var("USERPROFILE").ok().as_deref())
+}
+
+fn without_profile(path: &str, profile: Option<&str>) -> String {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    profile
+        .filter(|profile| !profile.is_empty())
+        .and_then(|profile| {
+            let (start, rest) = path.split_at_checked(profile.len())?;
+            (start.eq_ignore_ascii_case(profile) && (rest.is_empty() || rest.starts_with('\\')))
+                .then(|| format!("%USERPROFILE%{rest}"))
+        })
+        .unwrap_or_else(|| path.to_owned())
+}
+
 fn be(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0, |value, &b| value << 8 | b as u32)
 }
 
 impl Store {
-    pub fn open(dir: &Path) -> Option<Self> {
-        Some(Self {
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let data = File::open(dir.join(DATA_FILE))
+            .map_err(|error| format!("couldn't open the cache in {}: {error}", shown(dir)))?;
+        Ok(Self {
             dir: dir.to_path_buf(),
-            data: File::open(dir.join(DATA_FILE)).ok()?,
+            data,
         })
+    }
+
+    pub fn location(&self) -> String {
+        shown(&self.dir)
     }
 
     fn raw(&self, index: u8, group: u32) -> Option<Vec<u8>> {
@@ -250,6 +273,20 @@ pub fn split(data: &[u8], ids: &[u32]) -> Option<Vec<(u32, Vec<u8>)>> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn shows_a_folder_without_the_user_name() {
+        let profile = Some(r"C:\Users\Jane");
+        assert_eq!(
+            without_profile(r"\\?\c:\users\jane\AppData\data", profile),
+            r"%USERPROFILE%\AppData\data"
+        );
+        assert_eq!(
+            without_profile(r"\\?\C:\Users\Janette\data", profile),
+            r"C:\Users\Janette\data"
+        );
+        assert_eq!(without_profile(r"\\?\D:\data", None), r"D:\data");
+    }
 
     #[test]
     fn unpacks_every_compression() {
