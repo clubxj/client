@@ -441,10 +441,22 @@ pub enum Action {
     },
 }
 
-pub fn sent(session: &RecentSession, kind: ReportKind) -> bool {
-    match kind {
-        ReportKind::Bug => session.bug_reported,
-        ReportKind::Feature => session.feature_requested,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    No,
+    Yes,
+    Answered,
+}
+
+pub fn sent(session: &RecentSession, kind: ReportKind) -> Sent {
+    let (reported, answered) = match kind {
+        ReportKind::Bug => (session.bug_reported, session.bug_answered),
+        ReportKind::Feature => (session.feature_requested, session.feature_answered),
+    };
+    match (reported, answered) {
+        (false, _) => Sent::No,
+        (true, false) => Sent::Yes,
+        (true, true) => Sent::Answered,
     }
 }
 
@@ -509,7 +521,7 @@ impl Page {
             .sessions
             .iter_mut()
             .find(|s| s.session_id == session_id);
-        let replaced = session.as_ref().is_some_and(|s| sent(s, kind));
+        let replaced = session.as_ref().is_some_and(|s| sent(s, kind) != Sent::No);
         if result.is_ok()
             && let Some(session) = session
         {
@@ -589,7 +601,7 @@ impl Page {
     ) -> Div {
         let empty = Draft::default();
         let draft = |id: &str| self.drafts.get(&(kind, id.to_owned())).unwrap_or(&empty);
-        let form = |id: &str, run_sent: Option<bool>| {
+        let form = |id: &str, run_sent: Option<Sent>| {
             descriptions.get(&(kind, id.to_owned())).map(|description| {
                 report_form(id, kind, draft(id), description, &on_click(id), run_sent)
             })
@@ -835,13 +847,31 @@ fn audience(target: ReportTarget) -> &'static str {
     }
 }
 
+fn resend_warning(sent: Sent, bug: bool) -> Option<&'static str> {
+    match (sent, bug) {
+        (Sent::No, _) => None,
+        (Sent::Yes, true) => Some(
+            "You already sent a bug report from this run. Sending again replaces it: describe the whole problem, not only what's new.",
+        ),
+        (Sent::Yes, false) => Some(
+            "You already requested a feature from this run. Sending again replaces that request.",
+        ),
+        (Sent::Answered, true) => Some(
+            "You already sent a bug report from this run and it has replies on the website. Sending again adds your text to its conversation and replaces its logs.",
+        ),
+        (Sent::Answered, false) => Some(
+            "You already requested a feature from this run and it has replies on the website. Sending again adds your text to its conversation.",
+        ),
+    }
+}
+
 fn report_form(
     id: &str,
     kind: ReportKind,
     draft: &Draft,
     description: &Entity<TextareaState>,
     on_click: &OnClick,
-    run_sent: Option<bool>,
+    run_sent: Option<Sent>,
 ) -> Stateful<Div> {
     let run = run_sent.is_some();
     let bug = kind == ReportKind::Bug;
@@ -878,13 +908,7 @@ fn report_form(
                     )),
             )
         })
-        .when(run_sent == Some(true), |this| {
-            this.child(widgets::warning(if bug {
-                "You already sent a bug report from this run. Sending again replaces it: describe the whole problem, not only what's new."
-            } else {
-                "You already requested a feature from this run. Sending again replaces that request."
-            }))
-        })
+        .children(run_sent.and_then(|sent| resend_warning(sent, bug)).map(widgets::warning))
         .child(widgets::weak(note))
         .when(bug && !run, |this| {
             this.child(widgets::error(
@@ -975,6 +999,28 @@ mod tests {
             scorable: true,
             bug_reported: false,
             feature_requested: false,
+            bug_answered: false,
+            feature_answered: false,
+        }
+    }
+
+    #[test]
+    fn the_resend_warning_says_whether_the_report_is_replaced_or_added_to() {
+        let mut session = session("a", "s", None);
+        assert_eq!(sent(&session, ReportKind::Bug), Sent::No);
+        assert_eq!(resend_warning(Sent::No, true), None);
+        session.bug_reported = true;
+        assert_eq!(sent(&session, ReportKind::Bug), Sent::Yes);
+        assert_eq!(sent(&session, ReportKind::Feature), Sent::No);
+        session.bug_answered = true;
+        assert_eq!(sent(&session, ReportKind::Bug), Sent::Answered);
+        for bug in [true, false] {
+            assert!(resend_warning(Sent::Yes, bug).unwrap().contains("replaces"));
+            assert!(
+                resend_warning(Sent::Answered, bug)
+                    .unwrap()
+                    .contains("conversation")
+            );
         }
     }
 

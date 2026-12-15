@@ -120,6 +120,8 @@ pub struct Message {
 pub struct Messages {
     pub messages: Vec<Message>,
     pub unread: u32,
+    #[serde(default)]
+    pub unread_reports: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -323,6 +325,10 @@ pub struct RecentSession {
     pub bug_reported: bool,
     #[serde(default)]
     pub feature_requested: bool,
+    #[serde(default)]
+    pub bug_answered: bool,
+    #[serde(default)]
+    pub feature_answered: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

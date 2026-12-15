@@ -6,11 +6,13 @@ use crate::api::models::{Message, Messages, MessagesRead};
 use crate::ui::{theme, widgets};
 
 const POLL_EVERY: Duration = Duration::from_secs(5 * 60);
+const REPORTS_READ_AFTER: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 pub(super) struct Inbox {
     messages: Vec<Message>,
     unread: u32,
+    unread_reports: u32,
     fresh: HashSet<i64>,
     loaded: bool,
     loading: bool,
@@ -25,6 +27,7 @@ pub(super) struct Inbox {
 pub(super) struct Arrivals {
     titles: Vec<String>,
     credited: bool,
+    reports: bool,
 }
 
 impl Inbox {
@@ -56,14 +59,20 @@ impl Inbox {
         let arrivals = Arrivals {
             titles: new.iter().map(|m| m.title.clone()).collect(),
             credited: new.iter().any(|m| m.microcredits > 0),
+            reports: self.loaded && list.unread_reports > self.unread_reports,
         };
         self.fresh.extend(unread.iter().map(|m| m.id));
         self.unread = list.unread;
+        self.unread_reports = list.unread_reports;
         self.messages = list.messages;
         self.loaded = true;
         self.mark_failed = false;
         self.error = None;
         arrivals
+    }
+
+    fn reports_opened(&mut self, now: Instant) {
+        self.next_fetch = Some(now + REPORTS_READ_AFTER);
     }
 
     fn to_mark(&self) -> Option<i64> {
@@ -118,6 +127,11 @@ impl LoaderApp {
                         "New message from the VOLCREN team: {title}. Open inbox/ to read it."
                     ));
                 }
+                if arrivals.reports {
+                    self.info(
+                        "Something new on your reports. Click the reports badge to read it on the website.",
+                    );
+                }
                 if arrivals.credited {
                     self.api_job(|api| Event::Me(api.me()));
                 }
@@ -137,27 +151,26 @@ impl LoaderApp {
         let unread = self.inbox.unread;
         (unread > 0).then(|| {
             let noun = if unread == 1 { "message" } else { "messages" };
-            div()
-                .id("topbar-inbox")
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(theme::INTERACT_HEIGHT)
-                .px(theme::BUTTON_PADDING)
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .bg(theme::YELLOW)
-                .text_color(theme::BG_DARK)
-                .font_weight(FontWeight::BOLD)
-                .hover(|style| style.bg(theme::alpha(theme::YELLOW, 0.8)))
-                .child(development::icon_label(
-                    ICON_INBOX,
-                    format!("{unread} new {noun}"),
-                ))
-                .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+            badge("topbar-inbox", ICON_INBOX, format!("{unread} new {noun}")).on_click(cx.listener(
+                |app, _: &ClickEvent, _, cx| {
                     app.go(Page::Inbox, None);
                     cx.notify();
-                }))
+                },
+            ))
+        })
+    }
+
+    pub(super) fn render_reports_badge(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let unread = self.inbox.unread_reports;
+        (unread > 0 && !self.api.config().site_url.is_empty()).then(|| {
+            let noun = if unread == 1 { "report" } else { "reports" };
+            badge("topbar-reports", ICON_REPORTS, format!("{unread} {noun}")).on_click(cx.listener(
+                |app, _: &ClickEvent, _, cx| {
+                    open_site(&app.api.config().site_url, "/reports/unread");
+                    app.inbox.reports_opened(Instant::now());
+                    cx.notify();
+                },
+            ))
         })
     }
 
@@ -204,6 +217,23 @@ impl LoaderApp {
             )
             .into_any_element()
     }
+}
+
+fn badge(id: &'static str, icon: &'static str, label: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(theme::INTERACT_HEIGHT)
+        .px(theme::BUTTON_PADDING)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .bg(theme::YELLOW)
+        .text_color(theme::BG_DARK)
+        .font_weight(FontWeight::BOLD)
+        .hover(|style| style.bg(theme::alpha(theme::YELLOW, 0.8)))
+        .child(development::icon_label(icon, label))
 }
 
 fn message_card(message: &Message, fresh: bool) -> Div {
@@ -275,6 +305,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
                     message(2, "Welcome to VOLCREN", 0, true),
                 ],
                 unread: 1,
+                unread_reports: 2,
             });
             app.inbox.marking = true;
         }),
@@ -287,7 +318,11 @@ mod tests {
 
     fn list(messages: Vec<Message>) -> Messages {
         let unread = messages.iter().filter(|m| m.read_at.is_none()).count() as u32;
-        Messages { messages, unread }
+        Messages {
+            messages,
+            unread,
+            unread_reports: 0,
+        }
     }
 
     #[test]
@@ -309,6 +344,34 @@ mod tests {
         ]));
         assert_eq!(arrivals.titles, ["Gift"]);
         assert!(arrivals.credited);
+    }
+
+    #[test]
+    fn only_a_rise_in_unread_reports_after_the_first_fetch_is_announced() {
+        let mut inbox = Inbox::default();
+        let mut fetch = |unread_reports| {
+            let arrivals = inbox.received(Messages {
+                unread_reports,
+                ..Messages::default()
+            });
+            (arrivals.reports, inbox.unread_reports)
+        };
+        assert_eq!(fetch(1), (false, 1));
+        assert_eq!(fetch(1), (false, 1));
+        assert_eq!(fetch(2), (true, 2));
+        assert_eq!(fetch(0), (false, 0));
+    }
+
+    #[test]
+    fn opening_the_reports_checks_again_soon() {
+        let now = Instant::now();
+        let mut inbox = Inbox {
+            next_fetch: Some(now + POLL_EVERY),
+            ..Inbox::default()
+        };
+        inbox.reports_opened(now);
+        assert!(!inbox.due(now));
+        assert!(inbox.due(now + REPORTS_READ_AFTER));
     }
 
     #[test]

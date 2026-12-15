@@ -121,7 +121,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Feedback
 
-- `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one per script per account), `POST .../:id/report` (bug report or feature request about the script or the SDK; one of each per session), `POST /launcher/reports` (the client entry, which carries no run). The loader never files a run report about the client: client reports go through the client entry, and testers move a run report to the client on the website.
+- `GET /launcher/sessions` (last 24 h), `POST .../:id/score` (one per script per account), `POST .../:id/report` (bug report or feature request about the script or the SDK; one of each per session, sending again replaces it, or adds to its conversation once it has replies, and the form says which), `POST /launcher/reports` (the client entry, which carries no run). The loader never files a run report about the client: client reports go through the client entry, and testers move a run report to the client on the website.
 - Only bug reports carry attachments: diagnostics and the run's log, game state and the settings it last sent (left out over 12 KiB), or for the client card diagnostics and the loader's log. Both also carry the agent log, as its own attachment: the run's client's, or every loaded client's for the client card. A run's agent log is read again when its record is sealed, so a report on an ended run keeps it after the client closes. Feature requests send only the description.
 - A report's game state has no account names and no skill XP, only levels, so it can't identify the account through hiscores.
 - Account names are scrubbed (`feedback::scrub`): every name seen during the run, in any case and separator, becomes `[account]`. The loader's log is scrubbed of every run's names and every saved account's.
@@ -156,6 +156,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 - `inbox/` shows the account's messages from the team (`GET /launcher/messages`, `database/CLAUDE.md`). It polls at sign-in and every 5 minutes from `tick`, so a hidden or minimised window checks again once it draws. A message that arrives between polls is logged, and one that brings CREDIT refreshes the balance.
 - Opening the page marks read only up to the newest message it shows (`POST /launcher/messages/read`), which clears the badge on the website too. Messages unread when they arrived stay marked new until sign-out.
+- The same poll returns how many of the account's reports have something new (`unread_reports`). Their badge opens `/reports/unread` on the website, where conversations are read and written; the loader can't mark them read, so it polls again shortly after the click.
 
 ## Notifications
 

@@ -753,6 +753,7 @@ impl LoaderApp {
                 this.child(div().flex().items_center().gap(px(2.0)).children(tabs))
             })
             .child(div().flex_1())
+            .children(self.render_reports_badge(cx))
             .children(self.render_inbox_badge(cx))
     }
 

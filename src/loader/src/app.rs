@@ -598,6 +598,7 @@ const ICON_BUG: &str = "\u{f188}";
 const ICON_FEATURE: &str = "\u{f0eb}";
 const ICON_RATINGS: &str = "\u{f005}";
 const ICON_INBOX: &str = "\u{f0e0}";
+const ICON_REPORTS: &str = "\u{f024}";
 const ICON_STOP: &str = "\u{f04d}";
 const ICON_CANCEL: &str = "\u{f00d}";
 const ICON_RESTART: &str = "\u{f01e}";

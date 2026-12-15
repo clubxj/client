@@ -205,6 +205,8 @@ fn session(
         scorable,
         bug_reported,
         feature_requested: false,
+        bug_answered: false,
+        feature_answered: false,
     }
 }
 
@@ -232,6 +234,12 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             let draft = app.feedback.draft(ReportKind::Bug, "c");
             draft.description = "It stood still after the last log was burnt.".into();
             app.settings.include_system_info = true;
+        }),
+        ("feedback-answered", |app| {
+            app.page = Page::Feedback(FeedbackTab::Bugs);
+            let mut answered = session("c", "Fishing", None, false, true);
+            answered.bug_answered = true;
+            app.feedback.finish(Ok(vec![answered]), Instant::now());
         }),
         ("feedback-requests", |app| {
             fake_sessions(app, FeedbackTab::Features);
