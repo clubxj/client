@@ -1,0 +1,267 @@
+use std::{cell::Cell, ops::Range, rc::Rc};
+
+use gpui_kit::Size;
+
+use super::*;
+
+const MIN_ROOM: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct View {
+    first: usize,
+    room: usize,
+    count: usize,
+}
+
+impl View {
+    pub(super) fn limit(self) -> usize {
+        self.count.saturating_sub(self.room)
+    }
+
+    pub(super) fn page(self) -> f32 {
+        self.room.saturating_sub(2) as f32
+    }
+
+    pub(super) fn above(self) -> bool {
+        self.first > 0
+    }
+
+    pub(super) fn below(self) -> bool {
+        self.first < self.limit()
+    }
+
+    pub(super) fn entries(self) -> Range<usize> {
+        let end = (self.first + self.room).min(self.count);
+        self.first + usize::from(self.above())..end - usize::from(self.below())
+    }
+
+    fn revealing(self, entry: usize) -> Self {
+        let shown = self.entries();
+        let first = if entry < shown.start {
+            entry.saturating_sub(1)
+        } else if entry >= shown.end {
+            (entry + 2).saturating_sub(self.room)
+        } else {
+            self.first
+        };
+        Self {
+            first: first.min(self.limit()),
+            ..self
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ScriptList {
+    pub(super) sidebar: Rc<Cell<Size<Pixels>>>,
+    pub(super) header: Rc<Cell<Size<Pixels>>>,
+    position: f32,
+    revealed: Option<(String, usize, usize)>,
+}
+
+impl ScriptList {
+    pub(super) fn view(
+        &mut self,
+        other_rows: usize,
+        count: usize,
+        open: Option<(&str, usize)>,
+    ) -> View {
+        let height = self.sidebar.get().height - self.header.get().height - SIDEBAR_PADDING * 2.0;
+        let rows = (height / crate::ui::theme::INTERACT_HEIGHT).max(0.0) as usize;
+        let room = rows.saturating_sub(other_rows).max(MIN_ROOM);
+        let mut view = View {
+            first: 0,
+            room,
+            count,
+        };
+        self.position = self.position.min(view.limit() as f32);
+        view.first = self.position.round() as usize;
+        let reveal = open.map(|(id, _)| (id.to_owned(), room, count));
+        if reveal != self.revealed {
+            if let Some((_, entry)) = open {
+                let shown = view.revealing(entry);
+                if shown != view {
+                    view = shown;
+                    self.position = view.first as f32;
+                }
+            }
+            self.revealed = reveal;
+        }
+        view
+    }
+
+    pub(super) fn scroll(&mut self, rows: f32, view: View) {
+        let rows = rows.clamp(-view.page(), view.page());
+        self.position = (self.position + rows).clamp(0.0, view.limit() as f32);
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.position = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::test::{TestEventExt, TestWindowExt};
+    use gpui_kit::{
+        Bounds, InputEvent, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext,
+    };
+
+    use super::*;
+
+    fn list(rows: usize) -> ScriptList {
+        let list = ScriptList::default();
+        let height = crate::ui::theme::INTERACT_HEIGHT * rows as f32 + SIDEBAR_PADDING * 2.0;
+        list.sidebar.set(size(px(200.0), height));
+        list
+    }
+
+    #[test]
+    fn scripts_take_the_rows_the_other_entries_leave() {
+        let view = list(20).view(11, 30, None);
+        assert_eq!(view.entries(), 0..8);
+        assert!(view.below() && !view.above());
+    }
+
+    #[test]
+    fn a_list_that_fits_has_no_arrows() {
+        let view = list(20).view(11, 9, None);
+        assert_eq!(view.entries(), 0..9);
+        assert!(!view.below() && !view.above());
+    }
+
+    #[test]
+    fn a_short_sidebar_keeps_the_smallest_list() {
+        assert_eq!(list(8).view(11, 30, None).entries(), 0..3);
+    }
+
+    #[test]
+    fn paging_shows_every_script_once_and_ends_without_a_down_arrow() {
+        let mut list = list(20);
+        let mut seen = Vec::new();
+        loop {
+            let view = list.view(11, 30, None);
+            seen.extend(
+                view.entries()
+                    .filter(|entry| seen.last().is_none_or(|last| entry > last))
+                    .collect::<Vec<_>>(),
+            );
+            if !view.below() {
+                assert!(view.above());
+                break;
+            }
+            list.scroll(100.0, view);
+        }
+        assert_eq!(seen, (0..30).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn opening_any_script_brings_it_into_view() {
+        for start in [0.0, 10.0, 21.0] {
+            for entry in 0..30 {
+                let mut list = list(20);
+                list.position = start;
+                let view = list.view(11, 30, Some(("script", entry)));
+                assert!(view.entries().contains(&entry), "{start} {entry}");
+            }
+        }
+    }
+
+    #[test]
+    fn scrolling_away_from_the_open_script_is_allowed() {
+        let mut list = list(20);
+        let view = list.view(11, 30, Some(("script", 0)));
+        list.scroll(5.0, view);
+        let view = list.view(11, 30, Some(("script", 0)));
+        assert!(!view.entries().contains(&0));
+    }
+
+    #[gpui_kit::test]
+    fn the_wheel_and_the_arrows_move_the_list_and_settings_stays_in_view(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::ui::theme::install(cx, Default::default());
+        });
+        let (window, app) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(900.0), px(640.0)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| {
+                    cx.new(|cx| {
+                        let mut app = LoaderApp::new(
+                            Storage::at(None),
+                            Config::from_env(),
+                            update::Instance::none(),
+                            Wake::default(),
+                            None,
+                            Chrome::new(cx),
+                        );
+                        app.auth = Auth::SignedIn(super::super::snapshots::me());
+                        many_scripts(&mut app);
+                        app
+                    })
+                },
+            )
+            .unwrap()
+        });
+        let act = |cx: &mut TestAppContext, act: &dyn Fn(&mut Window, &mut App)| {
+            cx.update_window(window, |_, window, cx| act(window, cx))
+                .unwrap();
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update_window(window, |_, window, cx| window.render_frame(cx))
+                    .unwrap();
+            }
+            app.read_with(cx, |app, _| app.chrome.script_list.position)
+        };
+        assert_eq!(act(cx, &|_, _| {}), 0.0);
+
+        let row_height = crate::ui::theme::INTERACT_HEIGHT;
+        let (rows_height, search) = app.read_with(cx, |app, _| {
+            let list = &app.chrome.script_list;
+            let height =
+                list.sidebar.get().height - list.header.get().height - SIDEBAR_PADDING * 2.0;
+            let (search, _) = app.sidebar_search.as_ref().unwrap();
+            (height, ElementId::from(("input", search.entity_id())))
+        });
+        let room = (rows_height / row_height) as usize - 11;
+        assert!(room >= MIN_ROOM);
+        let (first, settings) = (10, 10 + room);
+        let rows_top = cx
+            .update_window(window, |_, window, _| {
+                let sidebar_bottom = window.find(search).bounds().top() - px(6.0);
+                sidebar_bottom - SIDEBAR_PADDING - rows_height
+            })
+            .unwrap();
+        let row = |index: usize| point(px(60.0), rows_top + row_height * (index as f32 + 0.5));
+        let wheel = |lines: f32| {
+            move |window: &mut Window, cx: &mut App| {
+                let event = ScrollEvent {
+                    position: row(first + 1),
+                    delta: ScrollDelta::Lines(point(0.0, lines)),
+                    ..Default::default()
+                };
+                window.dispatch_event(event.to_platform_input(), cx);
+            }
+        };
+        let click = |index: usize| {
+            move |window: &mut Window, cx: &mut App| {
+                window.pointer_down(row(index), MouseButton::Left, cx);
+                window.pointer_up(row(index), MouseButton::Left, cx);
+            }
+        };
+        assert_eq!(act(cx, &wheel(-1.0)), 1.0);
+        assert_eq!(act(cx, &wheel(1.0)), 0.0);
+        assert_eq!(act(cx, &click(settings - 1)), (room - 2) as f32);
+        assert_eq!(act(cx, &click(first)), 0.0);
+        act(cx, &click(settings));
+        let page = app.read_with(cx, |app, _| app.page);
+        assert_eq!(page, Page::Settings(SettingsTab::System));
+    }
+}

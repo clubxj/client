@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::ui::{theme, widgets};
+use gpui_kit::ScrollEvent;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -8,6 +9,8 @@ use gpui_kit::component::scroll::ScrollableElement;
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(200);
 pub(super) const SIDEBAR_FONT_SIZE: Pixels = px(15.0);
 const SIDEBAR_INSET: Pixels = px(8.0);
+pub(super) const SIDEBAR_PADDING: Pixels = px(6.0);
+const SCRIPTS_PICK: Pick = (Page::Store, None);
 const LOGO_SIZE: Pixels = px(32.0);
 
 pub(super) type Pick = (Page, Option<u64>);
@@ -19,6 +22,8 @@ pub(super) struct Node {
     dim: bool,
     folds: bool,
     script: Option<String>,
+    list: Option<script_list::View>,
+    pages: Option<f32>,
     children: Vec<Node>,
 }
 
@@ -35,12 +40,22 @@ impl Node {
             dim: false,
             folds: false,
             script: None,
+            list: None,
+            pages: None,
             children: Vec::new(),
         }
     }
 
     fn page(pick: Pick, label: &str) -> Self {
         Self::new(pick, format!("{label}/"))
+    }
+
+    fn arrow(icon: &str, pages: f32) -> Self {
+        Self {
+            dim: true,
+            pages: Some(pages),
+            ..Self::inert(icon)
+        }
     }
 
     fn with_pick(mut self, pick: Option<Pick>) -> Self {
@@ -57,6 +72,15 @@ impl Node {
     fn contains(&self, pick: Pick) -> bool {
         self.pick == Some(pick) || self.children.iter().any(|child| child.contains(pick))
     }
+
+    fn is_open(&self, current: Pick) -> bool {
+        !self.folds || self.contains(current)
+    }
+
+    fn rows(&self, current: Pick) -> usize {
+        let children = self.children.iter().filter(|_| self.is_open(current));
+        1 + children.map(|child| child.rows(current)).sum::<usize>()
+    }
 }
 
 struct Row {
@@ -69,7 +93,7 @@ fn flatten(nodes: Vec<Node>, guide: &str, current: Pick, rows: &mut Vec<Row>) {
     let count = nodes.len();
     for (i, mut node) in nodes.into_iter().enumerate() {
         let last = i + 1 == count;
-        let open = !node.folds || node.contains(current);
+        let open = node.is_open(current);
         let children = std::mem::take(&mut node.children);
         let selected =
             node.pick == Some(current) && !children.iter().any(|child| child.contains(current));
@@ -109,6 +133,7 @@ pub(super) struct Chrome {
     drawer: widgets::Slide,
     queue_drawer: widgets::Slide,
     logo: Arc<gpui_kit::Image>,
+    pub(super) script_list: script_list::ScriptList,
 }
 
 impl Chrome {
@@ -121,6 +146,7 @@ impl Chrome {
                 gpui_kit::ImageFormat::Svg,
                 include_bytes!("../../assets/volcren.svg").to_vec(),
             )),
+            script_list: Default::default(),
         }
     }
 }
@@ -154,7 +180,7 @@ pub(super) fn sidebar_frame() -> Div {
         .size_full()
         .bg(theme::BG_DARK)
         .pl(SIDEBAR_INSET)
-        .py(px(6.0))
+        .py(SIDEBAR_PADDING)
 }
 
 pub(super) fn sidebar_heading(title: &'static str) -> Div {
@@ -370,6 +396,7 @@ impl LoaderApp {
             (Page::Settings(SettingsTab::System), None),
             format!("{ICON_SETTINGS} settings/"),
         );
+        settings.folds = true;
         settings.children = self
             .settings_tabs()
             .map(|&(tab, icon, name)| {
@@ -383,7 +410,7 @@ impl LoaderApp {
                 node
             })
             .collect();
-        let mut scripts = Node::new((Page::Store, None), format!("{ICON_SCRIPTS} scripts/"));
+        let mut scripts = Node::new(SCRIPTS_PICK, format!("{ICON_SCRIPTS} scripts/"));
         scripts.dim = unsupported;
         let mut titles: Vec<(String, String)> = self
             .store
@@ -411,6 +438,7 @@ impl LoaderApp {
             (Page::Feedback(FeedbackTab::Bugs), None),
             "\u{f075} feedback/",
         );
+        feedback.folds = true;
         feedback.children = feedback_page::FEEDBACK_TABS
             .iter()
             .map(|&(tab, icon, name)| {
@@ -449,6 +477,46 @@ impl LoaderApp {
         } else {
             filter(nodes, query)
         }
+    }
+
+    fn fit_scripts(&mut self, nodes: &mut [Node], current: Pick, open: Option<&str>) {
+        let rows: usize = nodes.iter().map(|node| node.rows(current)).sum();
+        let Some(scripts) = nodes
+            .iter_mut()
+            .find(|node| node.pick == Some(SCRIPTS_PICK))
+        else {
+            return;
+        };
+        let count = scripts.children.len();
+        let open = open.and_then(|id| {
+            let mut entries = scripts.children.iter();
+            Some((
+                id,
+                entries.position(|entry| entry.script.as_deref() == Some(id))?,
+            ))
+        });
+        let view = self.chrome.script_list.view(rows - count, count, open);
+        if view.limit() == 0 {
+            return;
+        }
+        let entries = scripts.children.drain(..).take(view.entries().end);
+        let mut shown: Vec<Node> = entries.skip(view.entries().start).collect();
+        if view.above() {
+            shown.insert(0, Node::arrow(ICON_EXPAND, -1.0));
+        }
+        if view.below() {
+            shown.push(Node::arrow(ICON_COLLAPSE, 1.0));
+        }
+        for node in &mut shown {
+            node.list = Some(view);
+        }
+        scripts.children = shown;
+    }
+
+    fn scroll_scripts(&mut self, rows: f32, view: script_list::View, cx: &mut Context<Self>) {
+        self.chrome.script_list.scroll(rows, view);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub(super) fn development_items(&self) -> [(&'static str, &'static str, Option<Pick>); 5] {
@@ -537,7 +605,21 @@ impl LoaderApp {
                     let selected =
                         selected || node.script.is_some() && node.script.as_deref() == open;
                     let row =
-                        sidebar_row((id, i), selected, node.dim, guide, (node.label, node.color));
+                        sidebar_row((id, i), selected, node.dim, guide, (node.label, node.color))
+                            .when_some(node.list, |row, view| {
+                                row.on_scroll(cx.listener(
+                                    move |app, event: &ScrollEvent, _, cx| {
+                                        let height = theme::INTERACT_HEIGHT;
+                                        let rows = event.delta.pixel_delta(height).y / height;
+                                        app.scroll_scripts(-rows, view, cx);
+                                    },
+                                ))
+                            });
+                    if let (Some(view), Some(pages)) = (node.list, node.pages) {
+                        return row.on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                            app.scroll_scripts(pages * view.page(), view, cx);
+                        }));
+                    }
                     match (node.dim, node.script) {
                         (_, Some(script)) => row.on_click(Self::show_script(script, cx)),
                         (dim, None) => match if dim { dimmed } else { node.pick } {
@@ -560,8 +642,9 @@ impl LoaderApp {
         }
         let (search, _) = self.sidebar_search.get_or_insert_with(|| {
             let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-            let subscription = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            let subscription = cx.subscribe(&search, |app, _, event: &InputEvent, cx| {
                 if let InputEvent::Change = event {
+                    app.chrome.script_list.reset();
                     cx.notify();
                 }
             });
@@ -569,14 +652,17 @@ impl LoaderApp {
         });
         let search = search.clone();
         let query = search.read(cx).value().to_lowercase();
-        let open = (self.page == Page::Script)
-            .then_some(self.open_script.as_deref())
-            .flatten();
+        let open = self
+            .open_script
+            .clone()
+            .filter(|_| self.page == Page::Script);
         let current = sidebar_pick(self.page, self.active_run);
+        let mut nodes = self.left_sidebar_nodes(&query);
+        self.fit_scripts(&mut nodes, current, open.as_deref());
         let rows = Self::render_tree(
             "left-sidebar-row",
-            self.left_sidebar_nodes(&query),
-            (current, open),
+            nodes,
+            (current, open.as_deref()),
             Some((self.client_page(), None)),
             cx,
         );
@@ -586,14 +672,24 @@ impl LoaderApp {
             .flex_col()
             .bg(theme::BG_DARK)
             .child(
-                sidebar_frame()
+                div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar_heading("EXPLORER"))
-                    .child(self.render_sidebar_root())
-                    .children(rows)
-                    .overflow_y_scrollbar()
-                    .id("left-sidebar"),
+                    .child(widgets::measure(self.chrome.script_list.sidebar.clone()))
+                    .child(
+                        sidebar_frame()
+                            .child(
+                                div()
+                                    .relative()
+                                    .child(widgets::measure(self.chrome.script_list.header.clone()))
+                                    .child(sidebar_heading("EXPLORER"))
+                                    .child(self.render_sidebar_root()),
+                            )
+                            .children(rows)
+                            .overflow_y_scrollbar()
+                            .id("left-sidebar"),
+                    ),
             )
             .child(
                 div()
@@ -1381,6 +1477,17 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             explorer(app);
             app.store.loading = true;
         }),
+        ("explorer-scripts", many_scripts),
+        ("explorer-scripts-open", |app| {
+            many_scripts(app);
+            app.page = Page::Script;
+            app.open_script = Some("script-20".into());
+        }),
+        ("explorer-scripts-end", |app| {
+            many_scripts(app);
+            app.page = Page::Script;
+            app.open_script = Some("script-40".into());
+        }),
         ("drawer", |app| {
             super::sessions::populated(app);
             app.page = Page::History;
@@ -1401,6 +1508,16 @@ fn running_on(app: &mut LoaderApp, pid: u32) {
     app.focus_client = Some(pid);
     app.page = Page::Run(RunPage::Tools(ToolsTab::Trackers));
     app.active_run = app.live_run_on(pid).map(|run| run.id);
+}
+
+#[cfg(test)]
+pub(super) fn many_scripts(app: &mut LoaderApp) {
+    super::clients::populated(app);
+    app.page = Page::History;
+    app.store.loaded = true;
+    app.store.scripts = (1..=40)
+        .map(|i| super::store_page::fake_script(&format!("Script {i:02}"), 0))
+        .collect();
 }
 
 #[cfg(test)]

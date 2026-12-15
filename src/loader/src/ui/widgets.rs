@@ -1,17 +1,19 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, TextRun, Window, div, font,
-    prelude::FluentBuilder, px,
+    Pixels, SharedString, Size, Stateful, StatefulInteractiveElement, Styled, TextRun, Window,
+    canvas, div, font, prelude::FluentBuilder, px,
 };
 
 use super::theme;
 
 const GRID_ROW: Pixels = px(20.0);
 
-type OnSelect = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn text_width(window: &Window, text: &str, size: Pixels, bold: bool) -> Pixels {
     shaped_width(window, text, theme::current_ui_family(), size, bold)
@@ -266,6 +268,22 @@ pub fn tab_content() -> Div {
 
 pub fn tab_panel() -> Div {
     div().p(px(12.0)).border_1().border_color(theme::BORDER)
+}
+
+pub fn measure(cell: Rc<Cell<Size<Pixels>>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            if cell.get() != bounds.size {
+                cell.set(bounds.size);
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 pub fn card() -> Div {

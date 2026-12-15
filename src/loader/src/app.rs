@@ -52,6 +52,7 @@ mod nav;
 mod output;
 mod queue_page;
 mod run_page;
+mod script_list;
 mod sessions;
 mod settings_page;
 mod shared;

@@ -4,16 +4,19 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::{Entity, SharedString, Subscription};
+use gpui_kit::{Entity, SharedString, Size, Subscription};
 
 use super::*;
 use crate::store::Action;
 use crate::ui::{theme, widgets};
 
+const CARD_GAP: Pixels = px(12.0);
+const CARD_MIN_WIDTH: Pixels = px(300.0);
+
 pub(super) struct Ui {
     search: Entity<InputState>,
     code: Entity<InputState>,
-    width: Rc<Cell<Pixels>>,
+    size: Rc<Cell<Size<Pixels>>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -48,7 +51,7 @@ impl Ui {
         Self {
             search,
             code,
-            width: Rc::new(Cell::new(window.viewport_size().width)),
+            size: Rc::new(Cell::new(window.viewport_size())),
             _subscriptions: subscriptions,
         }
     }
@@ -63,21 +66,8 @@ impl Ui {
     }
 }
 
-fn measured_width(cell: Rc<Cell<Pixels>>) -> impl IntoElement {
-    canvas(
-        move |bounds, window, _| {
-            if cell.get() != bounds.size.width {
-                cell.set(bounds.size.width);
-                window.request_animation_frame();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .w_full()
-    .h(px(0.0))
+fn card_columns(width: Pixels) -> u16 {
+    ((width + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP)).max(1.0) as u16
 }
 
 fn script_id(what: &str, script: &StoreScript) -> ElementId {
@@ -571,8 +561,8 @@ impl LoaderApp {
             .store_page
             .get_or_insert_with(|| Ui::new(&self.store, window, cx));
         ui.sync(&self.store, window, cx);
-        let (search, code, cell) = (ui.search.clone(), ui.code.clone(), ui.width.clone());
-        let width = cell.get();
+        let (search, code, cell) = (ui.search.clone(), ui.code.clone(), ui.size.clone());
+        let width = cell.get().width;
         let Some(me) = self.auth.me().cloned() else {
             return div().into_any_element();
         };
@@ -588,7 +578,7 @@ impl LoaderApp {
             .flex_1()
             .min_h_0()
             .gap(theme::LINE_GAP)
-            .child(measured_width(cell))
+            .child(widgets::measure(cell))
             .child(self.render_store_filters(&me, &search, width, cx))
             .child(
                 self.render_store_redeem(&code, width, cx)
@@ -606,9 +596,9 @@ impl LoaderApp {
                     .min_h_0()
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.0))
+                            .grid()
+                            .grid_cols(card_columns(width))
+                            .gap(CARD_GAP)
                             .pt(px(8.0))
                             .children(cards),
                     )
