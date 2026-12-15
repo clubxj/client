@@ -748,7 +748,7 @@ fn field_ui(
                         .into_any_element(),
                 );
             }
-            let label = text(label, usable);
+            let label = text(label, usable).min_w_0();
             let row = div().flex().items_center().gap(theme::ITEM_GAP);
             if spec_form::box_first(field) {
                 row.child(input).child(label)
@@ -1372,6 +1372,13 @@ fn tasks_ui(
                 })
             })
             .collect();
+        let kind_select = fields::select(
+            format!("form-task-type-{id}-{i}"),
+            kind.label.clone(),
+            type_picks,
+            usable,
+            None,
+        );
         let settings = kind.fields.iter().fold(
             div()
                 .flex()
@@ -1380,11 +1387,15 @@ fn tasks_ui(
                 .flex_wrap()
                 .items_center()
                 .gap_x(px(place.gaps.row))
-                .gap_y(px(FIELD_GAP)),
+                .gap_y(px(FIELD_GAP))
+                .child(kind_select),
             |settings, field| {
-                settings.children(task_field(
-                    id, i, task, &kind.id, field, usable, &change, place, window, cx,
-                ))
+                settings.children(
+                    task_field(
+                        id, i, task, &kind.id, field, usable, &change, place, window, cx,
+                    )
+                    .map(|setting| div().max_w_full().child(setting)),
+                )
             },
         );
         let dragged = DraggedTask {
@@ -1441,13 +1452,6 @@ fn tasks_ui(
                     })
                 })
                 .child(handle)
-                .child(fields::select(
-                    format!("form-task-type-{id}-{i}"),
-                    kind.label.clone(),
-                    type_picks,
-                    usable,
-                    None,
-                ))
                 .child(settings)
                 .child({
                     let edit = edit.clone();
