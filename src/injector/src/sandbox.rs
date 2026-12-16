@@ -563,6 +563,12 @@ fn nav_request(t: &mlua::Table) -> Result<crate::nav::Request, String> {
             get(&loc, "plane")?,
         ));
     }
+    for tile in get::<Option<Vec<mlua::Table>>>(t, "avoid_tiles")?.unwrap_or_default() {
+        request
+            .options
+            .avoid
+            .push((get(&tile, "x")?, get(&tile, "y")?, get(&tile, "plane")?));
+    }
     Ok(request)
 }
 

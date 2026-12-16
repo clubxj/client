@@ -307,7 +307,11 @@ local function is_walk_here(entry: Host.MenuEntry): boolean
 	return string.find(string.lower(entry.option), "^walk here") ~= nil
 end
 
-local function select_walk_here(): boolean
+local function walks_elsewhere(entry: Host.MenuEntry, tile: Tile): boolean
+	return is_walk_here(entry) and entry.x >= 0 and (entry.x ~= tile.x or entry.y ~= tile.y)
+end
+
+local function select_walk_here(tile: Tile): boolean
 	local at = Mouse.position()
 	if at == nil then
 		return false
@@ -319,7 +323,7 @@ local function select_walk_here(): boolean
 	if entries then
 		for i, entry in ipairs(entries) do
 			if is_walk_here(entry) then
-				index = i
+				index = if walks_elsewhere(entry, tile) then nil else i
 				break
 			end
 		end
@@ -386,16 +390,17 @@ local function click_projected(
 	accept: ((Host.MenuEntry) -> boolean)?,
 	menu: boolean?,
 	half: number?
-): (boolean, number)
+): (boolean, number, Tile?)
 	local used = half or math.random(1, 2)
+	local elsewhere: Tile? = nil
 	local quad = Projection.tile(tile)
 	if quad == nil then
 		Log.log("Walker", `tile {tile.x},{tile.y} can't be projected`)
-		return false, used
+		return false, used, nil
 	end
 	if not quad_walkable(quad) then
 		Log.log("Walker", `tile {tile.x},{tile.y} is off the game view or behind the interface`)
-		return false, used
+		return false, used, nil
 	end
 	if half == nil then
 		used = half_under_mouse(quad) or used
@@ -415,11 +420,13 @@ local function click_projected(
 		end, used, visible)
 		if not followed then
 			Log.log("Walker", `couldn't keep the mouse on tile {tile.x},{tile.y} ({why})`)
-			return false, used
+			return false, used, nil
 		end
 		for _ = 1, 4 do
-			local top = Minimenu.entries()
-			if top and top[1] and (is_walk_here(top[1]) or (accept and accept(top[1]))) then
+			local entries = Minimenu.entries()
+			local top = entries and entries[1]
+			elsewhere = if top and walks_elsewhere(top, tile) then { x = top.x, y = top.y } else nil
+			if top and elsewhere == nil and (is_walk_here(top) or (accept and accept(top))) then
 				walkable = true
 				break
 			end
@@ -432,13 +439,16 @@ local function click_projected(
 	local before = Minimenu.clicked()
 	if walkable then
 		Mouse.click(nil)
-	elseif menu == false or not select_walk_here() then
-		return false, used
+	elseif elsewhere then
+		Log.log("Walker", `"Walk here" on {tile.x},{tile.y} leads to {elsewhere.x},{elsewhere.y}`)
+		return false, used, elsewhere
+	elseif menu == false or not select_walk_here(tile) then
+		return false, used, nil
 	end
 	if before ~= nil then
 		local clicked = Minimenu.wait_click(before)
 		if clicked == nil then
-			return false, used
+			return false, used, nil
 		end
 		local entry = clicked.entry
 		if not (is_walk_here(entry) or (accept and accept(entry))) then
@@ -446,14 +456,14 @@ local function click_projected(
 				"Walker",
 				`the click on {tile.x},{tile.y} picked {entry.option} {(string.gsub(entry.target, "<[^>]+>", ""))}, not Walk here`
 			)
-			return false, used
+			return false, used, nil
 		end
 	end
 	clicked_tile = tile
 	if DebugDraw.on() then
 		freeze_route(tile)
 	end
-	return true, used
+	return true, used, nil
 end
 
 Walker.CLICK_CHECK_MS = 700
@@ -494,9 +504,9 @@ end
 function Walker.click_tile(tile: Tile): boolean
 	Camera.face(tile)
 	reveal_tile(tile)
-	local ok, half = click_projected(tile)
+	local ok, half, elsewhere = click_projected(tile)
 	if not ok then
-		return false
+		return elsewhere ~= nil and Walker.on_minimap(tile) and Walker.click_minimap(tile)
 	end
 	local dest = walk_destination(tile)
 	if dest and (dest.x ~= tile.x or dest.y ~= tile.y) then
@@ -807,6 +817,18 @@ local function crosses_npc(blocks: { NavTile }, from: Tile, to: NavTile): boolea
 	return false
 end
 
+local function steps_on(avoided: { NavTile }, from: Tile, to: NavTile): boolean
+	local route = scene_route({ x = from.x, y = from.y }, { x = to.x, y = to.y })
+	for i, step in ipairs(if route then route.tiles else {}) do
+		for _, tile in ipairs(if i > 1 then avoided else {}) do
+			if tile.x == step.x and tile.y == step.y and tile.plane == to.plane then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function farthest_shown(tiles: { NavTile }, from: number, to: number, shown: (NavTile) -> boolean): number?
 	for i = to, from, -1 do
 		if shown(tiles[i]) then
@@ -879,10 +901,13 @@ export type WalkOptions = {
 	climbs: boolean?,
 	shortcuts: boolean?,
 	nav: Host.NavOptions?,
+	run: boolean?,
 	transports: (boolean | { exclude: { [string]: boolean }?, min_saving_ticks: number? })?,
 	prefer_house: boolean?,
 }
 
+Walker.RUN_ABOVE_ENERGY = 30
+Walker.RUN_RETRY_MS = 20000
 Walker.ACTION_RANGE = 16
 Walker.PREFER_HOUSE = false
 Walker.ACTION_CHECK_MS = 150
@@ -894,6 +919,17 @@ Walker.ACTION_TIMEOUT_MS = 15000
 Walker.DOOR_CHECK_MS = 200
 Walker.DOOR_REOPEN_MS = 3000
 Walker.DOOR_STUCK = "seems to be stuck"
+
+local run_retry_at = 0
+
+local function keep_running()
+	if Player.is_running() or (Player.run_energy() or 0) <= Walker.RUN_ABOVE_ENERGY or time() < run_retry_at then
+		return
+	end
+	if not Minimap.set_run(true) then
+		run_retry_at = time() + Walker.RUN_RETRY_MS
+	end
+end
 
 local function last_chat(): number
 	local all = Host.chat_messages()
@@ -1061,7 +1097,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 			for _, t in ipairs(line(here, to)) do
 				table.insert(tiles, { x = t.x, y = t.y, plane = here.plane })
 			end
-			plan = { tiles = tiles, actions = {}, reached = true, goal = goal, npc_blocks = {} }
+			plan = { tiles = tiles, actions = {}, reached = true, goal = goal, npc_blocks = {}, avoided = {} }
 		else
 			local made, err = nav_plan(here, goal, nav)
 			local deadline = time() + Walker.SCENE_LOAD_MS
@@ -1373,6 +1409,9 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 				end
 				need = false
 			end
+			if not need and flag and opts.run ~= false and not Mouse.busy() then
+				keep_running()
+			end
 			if not need and flag and not Mouse.busy() then
 				local now = time()
 				if fidget_at and now >= (fidget_at :: number) and left - ahead_ms >= Walker.FIDGET_MIN_LEFT_MS then
@@ -1437,7 +1476,8 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 				end
 				local origin: Tile = if server and server.plane == here.plane then server :: Tile else here
 				local function clear(t: NavTile): boolean
-					return #p.npc_blocks == 0 or not crosses_npc(p.npc_blocks, origin, t)
+					return (#p.npc_blocks == 0 or not crosses_npc(p.npc_blocks, origin, t))
+						and (#p.avoided == 0 or not steps_on(p.avoided, origin, t))
 				end
 				local function clickable(t: NavTile): boolean
 					for i = from, last do
@@ -1519,8 +1559,11 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 							tried = nearer :: number
 						end
 					end
-					if clicked == nil and map and not use_map and Walker.click_minimap(p.tiles[map :: number]) then
-						clicked = map
+					if clicked == nil and not use_map then
+						map = map or farthest_shown(p.tiles, from, last, on_map)
+						if map and Walker.click_minimap(p.tiles[map :: number]) then
+							clicked = map
+						end
 					end
 					local done = if clicked then p.tiles[clicked :: number] else target
 					debug(

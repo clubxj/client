@@ -872,6 +872,7 @@ export type NavPlan = {
 	reached: boolean,
 	goal: NavTile,
 	npc_blocks: { NavTile },
+	avoided: { NavTile },
 }
 
 export type NavOptions = {
@@ -881,6 +882,7 @@ export type NavOptions = {
 	allow_climbs: { string }?,
 	shortcut_saving: number?,
 	avoid: { NavLoc }?,
+	avoid_tiles: { NavTile }?,
 	seed: number?,
 	rnd: number?,
 	door_cost: number?,

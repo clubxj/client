@@ -3130,12 +3130,21 @@ pub fn nav_plan(
             }
         })
         .collect();
+    let walked: HashSet<crate::nav::Point> = plan.tiles.iter().copied().collect();
+    let avoided = request
+        .options
+        .avoid
+        .iter()
+        .filter(|t| !walked.contains(t))
+        .map(|&t| tile(t))
+        .collect();
     Ok(NavPlan {
         tiles: plan.tiles.into_iter().map(tile).collect(),
         actions,
         reached: plan.reached && goal == to,
         goal: tile(goal),
         npc_blocks,
+        avoided,
     })
 }
 

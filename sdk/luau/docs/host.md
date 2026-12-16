@@ -32,7 +32,7 @@ All are plain tables; see `host.luau` for every field.
 | `Projectile` | Graphic `id`, endpoints, start/end `cycle`, current position. See [Projectiles](projectiles.md). |
 | `SpotAnim` | Graphic `id`, tile, `plane`, start. See [Spot animations](spot_anims.md). |
 | `ChatMessage` | `uid` (increasing), `kind`, `name`, `sender`, `text`, `time` (ms since 1970), `age` (ms), `cycle`, `time_utc`/`time_local` ("HH:MM"). |
-| `MenuEntry` / `MenuClick` | A right-click line (`submenu` true if it opens one; `x`, `y` the loc's origin world tile on loc entries); the line the client last acted on. |
+| `MenuEntry` / `MenuClick` | A right-click line (`submenu` true if it opens one; `x`, `y` the loc's origin world tile on loc entries, and the tile a "Walk here" goes to); the line the client last acted on. |
 | `MenuLayout` / `MenuSubmenu` / `MenuRect` / `MenuControls` | Open menu geometry and its edit mode's controls (`Host.menu_layout`). |
 | `EntrySwaps` / `EntrySwap` / `EntrySwapOption` | The client's entry swaps (`Host.entry_swaps`). |
 | `SelectedWidget` | A selected spell or item awaiting a target: `verb`, `name`, component, `item`, `targets` bitmask (1 ground items, 2 NPCs, 4 objects, 8 players, 16 self, 32 components). |
@@ -1246,7 +1246,7 @@ Plans a walk across all planes, through closed doors and climbs. A tile without 
 
 `tiles` are every tile walked with its plane; `actions` the doors and climbs in order, `at` being the index of the tile used from. Beyond the scene the plan uses cache collision (doors open) up to about 400 tiles, then plans to `goal` on the world path with `reached` false. Unreachable targets plan to the closest tile, `reached` false. A `from` outside the loaded scene plans on the cache's collision alone, doors open, so it prices a walk elsewhere on the map but its doors and climbs can't be clicked. Instances use only the scene, and need `from` inside it.
 
-Options: `near` (end within this many tiles, 0), `door_options` (`{ "Open" }`; `{}` disables doors), `climbs` (`true`), `shortcut_saving` (10 tiles), `allow_climbs` (`"x,y,plane>x,y,plane|menu"`, see `Transports.allowed_climbs`), `avoid` (locs to skip), `seed` and `rnd` (with a seed each tile cost scales by 1 ± `rnd`/2, default 0.6), `door_cost` (8), `climb_cost` (50). Costs are in tenths of a tile.
+Options: `near` (end within this many tiles, 0), `door_options` (`{ "Open" }`; `{}` disables doors), `climbs` (`true`), `shortcut_saving` (10 tiles), `allow_climbs` (`"x,y,plane>x,y,plane|menu"`, see `Transports.allowed_climbs`), `avoid` (locs to skip), `avoid_tiles` (floor hazards: each one stepped on costs as much as 30 tiles, so they are crossed only when the way round is longer or there is none; those the plan doesn't cross come back in `avoided`), `seed` and `rnd` (with a seed each tile cost scales by 1 ± `rnd`/2, default 0.6), `door_cost` (8), `climb_cost` (50). Costs are in tenths of a tile.
 
 Example:
 ```luau

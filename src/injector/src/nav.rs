@@ -79,7 +79,7 @@ pub struct ClimbRow {
 
 pub type Flags<'a> = &'a dyn Fn(i32, i32, i32) -> Option<u32>;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub near: i32,
     pub door_cost: u32,
@@ -87,6 +87,8 @@ pub struct Options {
     pub shortcut_saving: u32,
     pub seed: Option<u64>,
     pub rnd: f64,
+    pub avoid: Vec<Point>,
+    pub avoid_cost: u32,
 }
 
 impl Default for Options {
@@ -98,6 +100,8 @@ impl Default for Options {
             shortcut_saving: 100,
             seed: None,
             rnd: 0.6,
+            avoid: Vec::new(),
+            avoid_cost: 300,
         }
     }
 }
@@ -406,6 +410,12 @@ pub fn plan(
             climb_lists[climb_at[i] as usize - 1].push(n as u32);
         }
     }
+    let mut avoided = vec![false; size];
+    for &tile in &options.avoid {
+        if let Some(i) = index_in(fold(tile)) {
+            avoided[i] = true;
+        }
+    }
     let read = vec![Cell::new(None); size];
     let original = |x: i32, y: i32, plane: i32| {
         if !inside(x, y, plane) {
@@ -458,7 +468,8 @@ pub fn plan(
         let (x, y, plane) = here;
         let mut relax =
             |next: usize, step: u32, how: u32, heap: &mut BinaryHeap<(Reverse<u32>, usize)>| {
-                let total = c.saturating_add(noise(next, step));
+                let detour = if avoided[next] { options.avoid_cost } else { 0 };
+                let total = c.saturating_add(noise(next, step)).saturating_add(detour);
                 if total < cost[next] {
                     cost[next] = total;
                     back[next] = at as u32;
@@ -537,6 +548,7 @@ pub struct NavPlan {
     pub reached: bool,
     pub goal: NavTile,
     pub npc_blocks: Vec<NavTile>,
+    pub avoided: Vec<NavTile>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -924,6 +936,37 @@ mod tests {
         let on0 = |x: i32, y: i32| flags(x, y, 0);
         assert_eq!(guess_wall(&on0, 1, 1), Some((0, 2)));
         assert_eq!(guess_wall(&on0, 0, 0), None);
+    }
+
+    #[test]
+    fn avoided_tiles_are_gone_round_and_crossed_only_when_there_is_no_other_way() {
+        let walk = |rows: &[&str], avoid: Vec<Point>| {
+            let (planes, w, h) = world(&[rows]);
+            let flags = lookup(&planes, w, h);
+            super::plan(
+                &flags,
+                (0, 0, w - 1, h - 1),
+                &[],
+                &[],
+                (0, 0, 0),
+                (6, 0, 0),
+                &Options {
+                    avoid,
+                    ..Options::default()
+                },
+                &Closed::default(),
+            )
+            .unwrap()
+        };
+        let round = walk(
+            &[".......", ".......", "......."],
+            vec![(3, 0, 0), (3, 1, 0)],
+        );
+        assert!(round.reached);
+        assert!(round.tiles.contains(&(3, 2, 0)));
+        let across = walk(&["......."], vec![(2, 0, 0), (3, 0, 0)]);
+        assert!(across.reached);
+        assert_eq!(across.tiles.len(), 7);
     }
 
     #[test]
