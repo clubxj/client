@@ -613,9 +613,8 @@ fn field_ui(
     let element = match (spec_form::kind(field), value) {
         ("label", _) => match spec_form::heading(field) {
             Some(1) => widgets::heading(label.to_owned()),
-            Some(_) => {
-                widgets::strong(label.to_owned()).text_size((theme::BODY + theme::HEADING) / 2.0)
-            }
+            Some(_) => widgets::strong(label.to_owned())
+                .text_size((theme::body() + theme::heading()) / 2.0),
             None => text(label, usable),
         }
         .into_any_element(),
@@ -926,7 +925,7 @@ fn grid_ui(
     let color = |c: usize| grid.columns[c].color.map(gpui_kit::rgb);
     let small = |text: String| {
         div()
-            .text_size(theme::SMALL)
+            .text_size(theme::small())
             .text_color(theme::COMMENT)
             .child(text)
     };
@@ -982,7 +981,7 @@ fn grid_ui(
     let row_height = if pictures {
         px(GRID_ICON_ROW)
     } else {
-        theme::ROW_HEIGHT
+        theme::row_height()
     };
     let rows = shown
         .iter()
@@ -1088,7 +1087,7 @@ fn grid_ui(
                 .items_baseline()
                 .justify_between()
                 .gap_x(px(12.0))
-                .text_size(theme::SMALL)
+                .text_size(theme::small())
                 .child(summary)
                 .when_some(grid.note.clone(), |this, note| this.child(small(note)))
                 .children(footer),
@@ -1210,7 +1209,7 @@ fn loot_ui(
             .unwrap_or_default();
         let small = |text: String| {
             div()
-                .text_size(theme::SMALL)
+                .text_size(theme::small())
                 .text_color(theme::COMMENT)
                 .child(text)
         };

@@ -12,7 +12,7 @@ use injector::antiban::{Break, Config, Sleep};
 use injector::form::BreakPlan;
 
 use crate::ui::fields::{self, NumberField, Range, TextField};
-use crate::ui::theme::{self, ROW_HEIGHT};
+use crate::ui::theme;
 use crate::ui::widgets;
 
 #[derive(Default)]
@@ -303,9 +303,10 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
         .retain(|&(row, _), _| row == SLEEP_ROW || row < config.breaks.len());
     let head = ["Every", "Length", "Randomness", "Log out"]
         .into_iter()
-        .fold(div().flex().h(ROW_HEIGHT).items_center(), |head, label| {
-            head.child(cell(widgets::strong(label)))
-        });
+        .fold(
+            div().flex().h(theme::row_height()).items_center(),
+            |head, label| head.child(cell(widgets::strong(label))),
+        );
     let mut body = div().flex().flex_col();
     for (i, b) in config.breaks.iter().enumerate() {
         let remove = ui.change(move |config| {
@@ -315,7 +316,7 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
         });
         let row = div()
             .flex()
-            .h(ROW_HEIGHT)
+            .h(theme::row_height())
             .items_center()
             .when(i % 2 == 1, |this| this.bg(theme::BG_FLOAT))
             .child(cell(number(
@@ -381,7 +382,8 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
             logout_chance: None,
         })
     });
-    let body_height = VISIBLE_ROWS as f32 * (f32::from(ROW_HEIGHT) + f32::from(theme::LINE_GAP));
+    let body_height =
+        VISIBLE_ROWS as f32 * (f32::from(theme::row_height()) + f32::from(theme::LINE_GAP));
     div()
         .flex()
         .flex_col()
@@ -470,7 +472,7 @@ pub fn sleeps_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
     let (length, randomness, logout) = (s.length, s.randomness, s.logout_chance);
     let label = |text: &'static str| {
         div()
-            .h(px(f32::from(theme::INTERACT_HEIGHT)))
+            .h(px(f32::from(theme::interact_height())))
             .flex()
             .items_center()
             .child(text)

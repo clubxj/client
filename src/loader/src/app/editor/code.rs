@@ -613,12 +613,12 @@ impl CodeEditor {
     }
 
     fn metrics(&mut self, window: &Window) -> Metrics {
-        if let Some(metrics) = &self.metrics {
+        let size = theme::body();
+        if let Some(metrics) = self.metrics.as_ref().filter(|metrics| metrics.size == size) {
             return metrics.clone();
         }
         let mut font = widgets::mono_font();
         font.features = FontFeatures::disable_ligatures();
-        let size = theme::BODY;
         let text_system = window.text_system();
         let id = text_system.resolve_font(&font);
         let digit = text_system

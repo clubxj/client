@@ -18,7 +18,7 @@ use ring::{
 use serde::{Deserialize, Serialize};
 
 use crate::session::{hex_decode, hex_encode};
-use crate::ui::theme::{self, BUTTON_PADDING, INTERACT_HEIGHT, ITEM_GAP, LINE_GAP, ROW_HEIGHT};
+use crate::ui::theme::{self, BUTTON_PADDING, ITEM_GAP, LINE_GAP};
 use crate::ui::widgets;
 
 const KEYRING_SERVICE: &str = "volcren-loader";
@@ -770,15 +770,15 @@ fn list<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> Div {
-    let button_width = widgets::widest(window, &["Open", "Save", "Delete", "Sure?"], theme::BODY)
+    let button_width = widgets::widest(window, &["Open", "Save", "Delete", "Sure?"], theme::body())
         + BUTTON_PADDING * 2.0;
     let row_actions = button_width * 3.0 + ITEM_GAP * 2.0;
     let stacked = ui.width.get() < MIN_TEXT_WIDTH * 4.0 + ITEM_GAP * 5.0 + row_actions;
     let actions_width = if stacked { button_width } else { row_actions };
     let row_height = if stacked {
-        ROW_HEIGHT.max(INTERACT_HEIGHT * 3.0 + LINE_GAP * 2.0)
+        theme::row_height().max(theme::interact_height() * 3.0 + LINE_GAP * 2.0)
     } else {
-        ROW_HEIGHT
+        theme::row_height()
     };
     let text_column = || {
         div()
@@ -792,7 +792,7 @@ fn list<V: 'static>(
     let row = |height: Pixels| div().flex().w_full().h(height).gap(ITEM_GAP);
     let header = ["Name", "Account hash", "Bank pin", "Lamp skill"]
         .into_iter()
-        .fold(row(ROW_HEIGHT), |header, title| {
+        .fold(row(theme::row_height()), |header, title| {
             header.child(text_column().child(widgets::strong(title)))
         })
         .child(div().flex_none().w(actions_width));
@@ -958,7 +958,7 @@ fn dialog<V: 'static>(
         fields.push(("Bank pin", &ui.pin));
     }
     let labels: Vec<&str> = fields.iter().map(|(label, _)| *label).collect();
-    let label_width = widgets::widest(window, &labels, theme::BODY).ceil();
+    let label_width = widgets::widest(window, &labels, theme::body()).ceil();
     let grid = fields.into_iter().fold(
         div().flex().flex_col().gap(ITEM_GAP),
         |grid, (label, input)| {

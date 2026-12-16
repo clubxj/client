@@ -1957,7 +1957,7 @@ fn frame(
 
 fn faint(text: impl Into<gpui_kit::SharedString>) -> Div {
     div()
-        .text_size(theme::SMALL)
+        .text_size(theme::small())
         .text_color(theme::COMMENT)
         .child(text.into())
 }

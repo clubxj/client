@@ -218,7 +218,7 @@ impl Render for Approval {
             .justify_center()
             .bg(theme::BG_FLOAT)
             .text_color(theme::FG)
-            .text_size(theme::BODY)
+            .text_size(theme::body())
             .child(
                 div()
                     .flex()

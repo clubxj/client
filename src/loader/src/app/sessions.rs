@@ -38,7 +38,7 @@ impl LoaderApp {
             .when(store.fee > 0, |this| {
                 this.child(
                     widgets::weak("includes the extra-session fee")
-                        .text_size(theme::SMALL)
+                        .text_size(theme::small())
                         .id(run_id("fee", run))
                         .tooltip(widgets::tooltip(EXTRA_SESSION_FEE_HINT)),
                 )
@@ -50,7 +50,7 @@ impl LoaderApp {
                         " in fees so far",
                         false,
                     )
-                    .text_size(theme::SMALL),
+                    .text_size(theme::small()),
                 )
             })
     }
@@ -88,7 +88,7 @@ impl LoaderApp {
             )
             .child(
                 widgets::strong(run.title.clone())
-                    .text_size(theme::HEADING)
+                    .text_size(theme::heading())
                     .id(run_id("title", run))
                     .tooltip(widgets::tooltip(about)),
             )
@@ -97,7 +97,7 @@ impl LoaderApp {
             .when(billed.is_none(), |this| {
                 this.child(
                     widgets::weak("free")
-                        .text_size(theme::SMALL)
+                        .text_size(theme::small())
                         .id(run_id("free", run))
                         .tooltip(widgets::tooltip(if run.store.is_some() {
                             "This session costs nothing."

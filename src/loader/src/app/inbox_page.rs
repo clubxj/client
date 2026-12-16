@@ -225,7 +225,7 @@ fn badge(id: &'static str, icon: &'static str, label: String) -> Stateful<Div> {
         .flex()
         .flex_none()
         .items_center()
-        .h(theme::INTERACT_HEIGHT)
+        .h(theme::interact_height())
         .px(theme::BUTTON_PADDING)
         .whitespace_nowrap()
         .cursor_pointer()
@@ -256,7 +256,7 @@ fn message_card(message: &Message, fresh: bool) -> Div {
                             .px(px(4.0))
                             .bg(theme::YELLOW)
                             .text_color(theme::BG_DARK)
-                            .text_size(theme::SMALL)
+                            .text_size(theme::small())
                             .font_weight(FontWeight::BOLD)
                             .child("NEW"),
                     )

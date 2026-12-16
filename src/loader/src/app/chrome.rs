@@ -7,7 +7,6 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
 
 const SIDEBAR_SLIDE: Duration = Duration::from_millis(200);
-pub(super) const SIDEBAR_FONT_SIZE: Pixels = px(15.0);
 const SIDEBAR_INSET: Pixels = px(8.0);
 pub(super) const SIDEBAR_PADDING: Pixels = px(6.0);
 const SCRIPTS_PICK: Pick = (Page::Store, None);
@@ -187,7 +186,7 @@ pub(super) fn sidebar_heading(title: &'static str) -> Div {
     div()
         .pt(px(4.0))
         .pb(px(2.0))
-        .text_size(theme::SMALL)
+        .text_size(theme::small())
         .font_weight(FontWeight::BOLD)
         .text_color(theme::PURPLE)
         .child(title)
@@ -197,7 +196,7 @@ pub(super) fn sidebar_root(id: impl Into<ElementId>, label: String) -> Stateful<
     div()
         .id(id)
         .font_family(theme::MONO)
-        .text_size(SIDEBAR_FONT_SIZE)
+        .text_size(theme::sidebar_text())
         .text_color(theme::YELLOW)
         .child(label)
 }
@@ -220,10 +219,10 @@ pub(super) fn sidebar_row(
         .id(id)
         .flex()
         .items_center()
-        .h(theme::INTERACT_HEIGHT)
+        .h(theme::interact_height())
         .px(px(8.0))
         .font_family(theme::MONO)
-        .text_size(SIDEBAR_FONT_SIZE)
+        .text_size(theme::sidebar_text())
         .text_color(text)
         .cursor_pointer()
         .when(selected, |this| this.bg(theme::BG_HL))
@@ -609,7 +608,7 @@ impl LoaderApp {
                             .when_some(node.list, |row, view| {
                                 row.on_scroll(cx.listener(
                                     move |app, event: &ScrollEvent, _, cx| {
-                                        let height = theme::INTERACT_HEIGHT;
+                                        let height = theme::interact_height();
                                         let rows = event.delta.pixel_delta(height).y / height;
                                         app.scroll_scripts(-rows, view, cx);
                                     },
@@ -1379,7 +1378,7 @@ impl LoaderApp {
             .relative()
             .bg(theme::BG)
             .text_color(theme::FG)
-            .text_size(theme::BODY)
+            .text_size(theme::body())
             .font_family(theme::ui_family(self.ui_font))
             .track_focus(&self.chrome.focus)
             .on_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
@@ -1457,6 +1456,7 @@ fn drawer(
 
 impl Render for LoaderApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::fit(window, cx);
         self.tick();
         if self.quit {
             cx.quit();

@@ -116,10 +116,10 @@ pub fn price(script: &StoreScript) -> Div {
             .gap(theme::LINE_GAP)
             .child(
                 widgets::credits(hour, "/h", false)
-                    .text_size(theme::HEADING)
+                    .text_size(theme::heading())
                     .font_weight(FontWeight::BOLD),
             )
-            .child(widgets::credits(minute, "/min", false).text_size(theme::SMALL)),
+            .child(widgets::credits(minute, "/min", false).text_size(theme::small())),
         None => widgets::strong("Free").text_color(theme::GREEN),
     }
 }

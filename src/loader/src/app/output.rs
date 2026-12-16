@@ -12,12 +12,10 @@ use gpui_kit::{
 use super::*;
 use crate::ui::{theme, widgets};
 
-const LINE_HEIGHT: Pixels = px(16.0);
 const TEXT_MARGIN: Pixels = px(4.0);
 const PANEL_MARGIN_X: Pixels = px(8.0);
 const PANEL_MARGIN_Y: Pixels = px(2.0);
 const SEPARATOR: Pixels = px(1.0);
-const COLLAPSED_HEIGHT: Pixels = px(27.0);
 const RESIZE_GRAB: Pixels = px(5.0);
 const MIN_HEIGHT: Pixels = px(20.0);
 const SELECTION_SCROLL_MAX: f32 = 2400.0;
@@ -115,6 +113,7 @@ struct Wrapped {
     revision: u64,
     entries: usize,
     width: Pixels,
+    text_size: Pixels,
 }
 
 pub(super) trait ShowsLog: 'static {
@@ -186,6 +185,7 @@ impl LogView {
 
     fn sync(&mut self, tab: LogTab, log: &Log, window: &Window) {
         let width = self.wrap_width();
+        let text_size = theme::body();
         let appended = self
             .wrapped
             .filter(|wrapped| wrapped.tab == tab)
@@ -195,7 +195,11 @@ impl LogView {
             self.selecting = false;
         }
         let from = match appended {
-            Some(added) if self.wrapped.is_some_and(|wrapped| wrapped.width == width) => {
+            Some(added)
+                if self.wrapped.is_some_and(|wrapped| {
+                    wrapped.width == width && wrapped.text_size == text_size
+                }) =>
+            {
                 added.start
             }
             _ => {
@@ -208,13 +212,14 @@ impl LogView {
             revision: log.revision,
             entries: log.view.len(),
             width,
+            text_size,
         });
         if from == log.view.len() {
             return;
         }
         let mut wrapper = window
             .text_system()
-            .line_wrapper(widgets::mono_font(), theme::BODY);
+            .line_wrapper(widgets::mono_font(), text_size);
         for entry in from..log.view.len() {
             let Some(text) = log.entry_text(entry) else {
                 continue;
@@ -250,7 +255,7 @@ impl LogView {
     fn row_at(&self, y: Pixels) -> Option<usize> {
         let viewport = self.viewport();
         let y = y.clamp(viewport.top(), viewport.bottom() - px(1.0));
-        let row = ((y - viewport.top() - self.offset().y) / LINE_HEIGHT).max(0.0) as usize;
+        let row = ((y - viewport.top() - self.offset().y) / theme::log_line()).max(0.0) as usize;
         Some(row.min(self.rows.len().checked_sub(1)?))
     }
 
@@ -270,7 +275,7 @@ impl LogView {
             .text_system()
             .shape_line(
                 SharedString::from(text.to_owned()),
-                theme::BODY,
+                theme::body(),
                 &[run],
                 None,
             )
@@ -401,7 +406,7 @@ impl LogView {
                 Some(
                     div()
                         .relative()
-                        .h(LINE_HEIGHT)
+                        .h(theme::log_line())
                         .px(TEXT_MARGIN)
                         .whitespace_nowrap()
                         .overflow_hidden()
@@ -450,8 +455,8 @@ impl LogView {
             .flex_1()
             .min_h_0()
             .font_family(theme::MONO)
-            .text_size(theme::BODY)
-            .line_height(LINE_HEIGHT)
+            .text_size(theme::body())
+            .line_height(theme::log_line())
             .cursor_text()
             .track_focus(&focus)
             .on_hover(cx.listener(|owner: &mut V, hovered: &bool, _, cx| {
@@ -565,7 +570,7 @@ impl LogView {
 }
 
 fn line_copy_button(index: usize, text: String) -> Stateful<Div> {
-    let height = LINE_HEIGHT - px(2.0);
+    let height = theme::log_line() - px(2.0);
     div()
         .id(("log-copy-line", index))
         .absolute()
@@ -601,7 +606,7 @@ fn collapse_button(collapsed: bool, cx: &mut Context<LoaderApp>) -> Stateful<Div
         .flex()
         .flex_none()
         .items_center()
-        .h(theme::INTERACT_HEIGHT)
+        .h(theme::interact_height())
         .px(theme::BUTTON_PADDING)
         .text_color(theme::FG)
         .tooltip(widgets::tooltip(hint))
@@ -734,7 +739,7 @@ impl LoaderApp {
             .flex()
             .items_center()
             .gap(theme::ITEM_GAP)
-            .h(theme::INTERACT_HEIGHT)
+            .h(theme::interact_height())
             .child(picker)
             .child(
                 div()
@@ -970,7 +975,8 @@ impl LoaderApp {
         };
         let raw = self.output_ui.bottom.get() - y;
         let previous = self.output_ui.height.unwrap_or(from);
-        if raw < COLLAPSED_HEIGHT && raw < previous {
+        let collapsed = theme::interact_height() + PANEL_MARGIN_Y * 2.0 + SEPARATOR;
+        if raw < collapsed && raw < previous {
             self.output_ui.resize = None;
             self.output_ui.height = Some(from);
             self.log_collapsed = true;

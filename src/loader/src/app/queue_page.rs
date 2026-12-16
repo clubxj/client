@@ -931,7 +931,7 @@ impl Render for EntryGhost {
             .border_color(theme::BORDER)
             .rounded(px(2.0))
             .font_family(theme::MONO)
-            .text_size(SIDEBAR_FONT_SIZE)
+            .text_size(theme::sidebar_text())
             .text_color(theme::FG)
             .child(self.label.clone())
     }
@@ -1093,7 +1093,7 @@ fn vertical_separator() -> Div {
     div()
         .flex_none()
         .w(px(1.0))
-        .h(theme::INTERACT_HEIGHT)
+        .h(theme::interact_height())
         .bg(theme::BORDER)
 }
 
@@ -1108,7 +1108,7 @@ fn selectable(
         .flex()
         .flex_none()
         .items_center()
-        .h(theme::INTERACT_HEIGHT)
+        .h(theme::interact_height())
         .px(theme::BUTTON_PADDING)
         .cursor_pointer()
         .when(selected, |this| this.bg(theme::SEL).text_color(theme::BLUE))
@@ -1491,7 +1491,7 @@ impl LoaderApp {
         let row = sidebar_root(id, label)
             .flex()
             .items_center()
-            .h(theme::INTERACT_HEIGHT);
+            .h(theme::interact_height());
         if running {
             return row;
         }
@@ -2355,7 +2355,7 @@ fn overlay(id: &'static str, title: &'static str, body: Div, window: &Window) ->
                     div()
                         .px(px(8.0))
                         .py(theme::LINE_GAP)
-                        .text_size(theme::HEADING)
+                        .text_size(theme::heading())
                         .child(title),
                 )
                 .child(divider())

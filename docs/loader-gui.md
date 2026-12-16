@@ -72,7 +72,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - Each client has its own inspectors: the one on screen lives in `LoaderApp::dev` and the others are parked by pid, so page code works on one set. Inspectors poll only for the client whose development page was opened last, so a capture keeps going while other pages are open.
 - `antiban/` changes are pushed at once to every running run, on top of the config that run was last sent, so break edits not yet sent with Update stay unsent. A task id the injector doesn't know is kept, not refused, so a newer loader's list never drops the whole config.
 - Transport types are per saved account; an account that isn't saved gets every type.
-- The sidebar's `scripts/` entries take only the rows the rest of the tree leaves (`app/script_list.rs`), so `settings/` stays in view. The room is counted in rows, so every sidebar row must stay `INTERACT_HEIGHT` tall.
+- The sidebar's `scripts/` entries take only the rows the rest of the tree leaves (`app/script_list.rs`), so `settings/` stays in view. The room is counted in rows, so every sidebar row must stay `theme::interact_height()` tall.
 
 ## Agent runs
 
@@ -86,6 +86,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - GPUI keeps no hidden widget state: text inputs are entities, scroll positions handles. Pages keep them in `Ui` structs; the model the logic reads stays the source of truth, and inputs are pushed from it when they aren't focused.
 - Overlay dialogs are absolutely positioned elements over a backdrop, not windows.
 - Key events only travel the path to the focused element and the window root usually has focus, so page shortcuts use `cx.observe_keystrokes` gated on the page being active. The Editor takes focus when nothing inside a page has it, so its shortcuts reach it.
+- Text sizes and row heights are functions in `ui/theme.rs` because `theme::fit` switches them to a compact set in a small window. Anything that keeps a measurement between renders must also keep the text size it was made with, as the log's wrapping and the Editor's metrics do.
 - `widgets::text_width` measures with the current UI font, not `window.text_style()`, which is GPUI's default outside layout.
 - Icons are Nerd Font glyphs and must be drawn in `theme::MONO`: GPUI's DirectWrite builds the fallback chain from installed fonts only, so on Windows a glyph in another font shows as a box.
 - The output panel is a `uniform_list` of wrapped rows; an append wraps only the new entries (`Log::appended` tells an append from a rebuild because a rebuild raises `revision` by more than the entries added). Tabs are capped by `backend::LOG_LINES` and trimmed a quarter at a time.

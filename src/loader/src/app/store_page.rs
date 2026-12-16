@@ -256,7 +256,7 @@ impl LoaderApp {
     fn render_store_details(&self, script: &StoreScript, cx: &mut Context<Self>) -> Div {
         let origin = div()
             .id(script_id("origin", script))
-            .text_size(theme::SMALL)
+            .text_size(theme::small())
             .text_color(crate::store::origin_color(script))
             .tooltip(widgets::tooltip(crate::store::origin_hint(script)))
             .child(crate::store::origin_label(script));
@@ -266,14 +266,14 @@ impl LoaderApp {
             .items_center()
             .gap_x(theme::ITEM_GAP)
             .gap_y(theme::LINE_GAP)
-            .child(widgets::strong(script.title.clone()).text_size(theme::HEADING))
+            .child(widgets::strong(script.title.clone()).text_size(theme::heading()))
             .child(widgets::weak(format!("by {}", script.author)))
-            .child(div().text_size(theme::SMALL).child(script.stage.clone()))
+            .child(div().text_size(theme::small()).child(script.stage.clone()))
             .child(origin)
             .when(script.granted, |this| {
                 this.child(
                     div()
-                        .text_size(theme::SMALL)
+                        .text_size(theme::small())
                         .text_color(theme::GREEN)
                         .child("shared with you"),
                 )

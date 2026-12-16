@@ -133,9 +133,9 @@ impl LoaderApp {
         let buttons = 3 + usize::from(restartable);
         let group_width = (width + px(1.0)) * buttons as f32 + px(1.0);
         let available = page_width(window);
-        let status_width = theme::BODY * 0.6
+        let status_width = theme::body() * 0.6
             + theme::ITEM_GAP
-            + widgets::text_width(window, state.label(), theme::BODY, false);
+            + widgets::text_width(window, state.label(), theme::body(), false);
         let tab_widths: Vec<Pixels> = tabs
             .iter()
             .map(|(_, label)| widgets::tab_value_width(window, label))

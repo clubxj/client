@@ -67,7 +67,7 @@ impl ScriptList {
         open: Option<(&str, usize)>,
     ) -> View {
         let height = self.sidebar.get().height - self.header.get().height - SIDEBAR_PADDING * 2.0;
-        let rows = (height / crate::ui::theme::INTERACT_HEIGHT).max(0.0) as usize;
+        let rows = (height / crate::ui::theme::interact_height()).max(0.0) as usize;
         let room = rows.saturating_sub(other_rows).max(MIN_ROOM);
         let mut view = View {
             first: 0,
@@ -111,7 +111,7 @@ mod tests {
 
     fn list(rows: usize) -> ScriptList {
         let list = ScriptList::default();
-        let height = crate::ui::theme::INTERACT_HEIGHT * rows as f32 + SIDEBAR_PADDING * 2.0;
+        let height = crate::ui::theme::interact_height() * rows as f32 + SIDEBAR_PADDING * 2.0;
         list.sidebar.set(size(px(200.0), height));
         list
     }
@@ -222,7 +222,7 @@ mod tests {
         };
         assert_eq!(act(cx, &|_, _| {}), 0.0);
 
-        let row_height = crate::ui::theme::INTERACT_HEIGHT;
+        let row_height = crate::ui::theme::interact_height();
         let (rows_height, search) = app.read_with(cx, |app, _| {
             let list = &app.chrome.script_list;
             let height =

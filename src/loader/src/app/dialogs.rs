@@ -66,7 +66,7 @@ fn decision_window(
                     div()
                         .px(px(8.0))
                         .py(theme::LINE_GAP)
-                        .text_size(theme::HEADING)
+                        .text_size(theme::heading())
                         .child(decision.title),
                 )
                 .child(divider())
@@ -91,7 +91,7 @@ fn strong_credits(text: String, suffix: &str) -> Div {
 }
 
 fn small_credits(text: String, suffix: &str) -> Div {
-    widgets::credits(text, suffix, false).text_size(theme::SMALL)
+    widgets::credits(text, suffix, false).text_size(theme::small())
 }
 
 fn pair(first: Div, second: Div) -> Div {

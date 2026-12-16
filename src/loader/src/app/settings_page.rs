@@ -1073,7 +1073,7 @@ pub(super) const NETWORK_TABS: [(NetworkTab, &str, &str); 4] = [
 ];
 
 fn grid_cell() -> Div {
-    div().flex().items_center().h(theme::INTERACT_HEIGHT)
+    div().flex().items_center().h(theme::interact_height())
 }
 
 fn label(text: &'static str, tooltip: Option<&'static str>) -> Div {

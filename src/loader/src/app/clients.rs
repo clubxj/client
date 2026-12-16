@@ -270,7 +270,7 @@ impl LoaderApp {
     fn render_client_options(&self, ui: &Ui, window: &Window, cx: &mut Context<Self>) -> Div {
         let pid = ui.pid;
         let labels = ["Mouse cursor", "Display name", "Proxy"];
-        let label_width = widgets::widest(window, &labels, theme::BODY).ceil();
+        let label_width = widgets::widest(window, &labels, theme::body()).ceil();
         let option = |label: &'static str, control: Div| {
             div()
                 .flex()

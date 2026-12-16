@@ -824,7 +824,7 @@ fn open_site(site_url: &str, path: &str) {
     }
 }
 
-const SIDEBAR_MIN_WINDOW: f32 = 760.0;
+const SIDEBAR_MIN_WINDOW: f32 = crate::ui::theme::COMPACT_WIDTH;
 const QUEUE_SIDEBAR_MIN_WINDOW: f32 = 980.0;
 const SIDEBAR_WIDTH: f32 = 220.0;
 const HEADER_COMPACT_WINDOW: f32 = 640.0;

@@ -310,7 +310,7 @@ pub fn slot(picture: Option<Arc<RenderImage>>, fallback: &str) -> Div {
             .border_1()
             .border_color(theme::BORDER)
             .rounded(px(2.0))
-            .text_size(theme::SMALL)
+            .text_size(theme::small())
             .text_color(theme::COMMENT)
             .child(fallback.chars().take(4).collect::<String>()),
     }

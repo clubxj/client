@@ -11,8 +11,6 @@ use gpui_kit::{
 
 use super::theme;
 
-const GRID_ROW: Pixels = px(20.0);
-
 type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn text_width(window: &Window, text: &str, size: Pixels, bold: bool) -> Pixels {
@@ -69,9 +67,9 @@ pub fn icon_button_width(window: &Window, buttons: &[(&str, &str)]) -> Pixels {
     buttons
         .iter()
         .map(|(icon, label)| {
-            shaped_width(window, icon, theme::MONO.into(), theme::BODY, false)
+            shaped_width(window, icon, theme::MONO.into(), theme::body(), false)
                 + ICON_GAP
-                + text_width(window, label, theme::BODY, false)
+                + text_width(window, label, theme::body(), false)
         })
         .fold(px(0.0), Pixels::max)
         + theme::BUTTON_PADDING * 2.0
@@ -83,9 +81,9 @@ fn button_frame(id: impl Into<ElementId>, enabled: bool, selected: bool) -> Stat
         .flex()
         .flex_none()
         .items_center()
-        .h(theme::INTERACT_HEIGHT)
+        .h(theme::interact_height())
         .px(theme::BUTTON_PADDING)
-        .text_size(theme::BODY)
+        .text_size(theme::body())
         .border_1()
         .border_color(theme::alpha(theme::BLUE, 0.0))
         .bg(if selected { theme::SEL } else { theme::BG_HL })
@@ -189,7 +187,7 @@ pub fn slide_button(
         enabled,
         selected,
     } = button;
-    let label_width = text_width(window, label, theme::BODY, false);
+    let label_width = text_width(window, label, theme::body(), false);
     let shown = (ICON_GAP + label_width) * open;
     button_frame(id, enabled, selected)
         .overflow_hidden()
@@ -222,7 +220,7 @@ pub fn button_group(vertical: bool) -> Div {
 const TAB_PADDING: Pixels = px(10.0);
 
 pub fn tab_value_width(window: &Window, label: &str) -> Pixels {
-    text_width(window, label, theme::BODY, false) + TAB_PADDING * 2.0
+    text_width(window, label, theme::body(), false) + TAB_PADDING * 2.0
 }
 
 pub fn tab_value(
@@ -237,7 +235,7 @@ pub fn tab_value(
         .flex_none()
         .px(TAB_PADDING)
         .py(px(4.0))
-        .text_size(theme::BODY)
+        .text_size(theme::body())
         .cursor_pointer()
         .text_color(if selected { theme::FG } else { theme::COMMENT })
         .when(selected, |this| {
@@ -291,7 +289,7 @@ pub fn card() -> Div {
 }
 
 pub fn status_dot(color: gpui_kit::Rgba) -> Div {
-    let size = theme::BODY;
+    let size = theme::body();
     div()
         .flex_none()
         .w(size * 0.6)
@@ -313,7 +311,7 @@ pub fn credits(text: impl Into<SharedString>, suffix: &str, weak: bool) -> Div {
         .when(!suffix.is_empty(), |this| {
             this.child(
                 div()
-                    .text_size(theme::BODY * 0.85)
+                    .text_size(theme::body() * 0.85)
                     .text_color(theme::COMMENT)
                     .child(suffix.to_owned()),
             )
@@ -322,7 +320,13 @@ pub fn credits(text: impl Into<SharedString>, suffix: &str, weak: bool) -> Div {
 
 pub fn value_grid(rows: Vec<(&'static str, Div)>) -> Div {
     let column = || div().flex().flex_col().gap(theme::LINE_GAP);
-    let cell = |content: Div| div().flex().items_center().h(GRID_ROW).child(content);
+    let cell = |content: Div| {
+        div()
+            .flex()
+            .items_center()
+            .h(theme::dense_row())
+            .child(content)
+    };
     let (labels, values): (Vec<Div>, Vec<Div>) = rows
         .into_iter()
         .map(|(label, value)| (cell(div().child(label)), cell(value)))
@@ -336,7 +340,7 @@ pub fn value_grid(rows: Vec<(&'static str, Div)>) -> Div {
 
 pub fn heading(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(theme::HEADING)
+        .text_size(theme::heading())
         .font_weight(FontWeight::BOLD)
         .child(text.into())
 }
@@ -357,7 +361,7 @@ pub fn table_row() -> Div {
     div()
         .flex()
         .items_center()
-        .h(theme::ROW_HEIGHT)
+        .h(theme::row_height())
         .gap(theme::ITEM_GAP)
 }
 

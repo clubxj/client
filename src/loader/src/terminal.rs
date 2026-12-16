@@ -33,7 +33,6 @@ use crate::ui::{theme, widgets};
 use crate::wake::Wake;
 
 const HISTORY: usize = 10_000;
-const FONT_SIZE: Pixels = px(14.0);
 const EXITED: &str = "[the shell exited: press Enter to start a new one]";
 
 const ANSI: [[u8; 3]; 16] = [
@@ -316,11 +315,12 @@ impl Metrics {
         };
         let text = window.text_system();
         let id = text.resolve_font(&regular);
+        let font_size = theme::terminal_text();
         let width = text
-            .advance(id, FONT_SIZE, 'M')
-            .map_or(FONT_SIZE * 0.6, |advance| advance.width)
+            .advance(id, font_size, 'M')
+            .map_or(font_size * 0.6, |advance| advance.width)
             .max(px(1.0));
-        let height = (text.ascent(id, FONT_SIZE) + text.descent(id, FONT_SIZE).abs())
+        let height = (text.ascent(id, font_size) + text.descent(id, font_size).abs())
             .ceil()
             .max(px(1.0));
         Self {
@@ -896,7 +896,7 @@ impl Frame {
     fn shape(&self, text: String, runs: &[TextRun], window: &Window, forced: bool) -> ShapedLine {
         window.text_system().shape_line(
             text.into(),
-            FONT_SIZE,
+            theme::terminal_text(),
             runs,
             forced.then_some(self.metrics.cell.width),
         )

@@ -41,7 +41,7 @@ fn total(label: &'static str, worth: i64, time: Duration, color: gpui_kit::Rgba)
         .child(widgets::weak(label))
         .child(
             div()
-                .text_size(theme::HEADING)
+                .text_size(theme::heading())
                 .text_color(color)
                 .child(gp(worth)),
         )

@@ -17,7 +17,6 @@ use super::*;
 use crate::packets::{NameState, UNKNOWN, name_state, with_name};
 use crate::ui::{theme, widgets};
 
-const ROW: Pixels = px(20.0);
 const INDENT: Pixels = px(18.0);
 const MIN_COLUMN: Pixels = px(24.0);
 const CELL_PAD: Pixels = px(4.0);
@@ -313,7 +312,7 @@ pub(super) fn selectable(
         .flex()
         .flex_none()
         .items_center()
-        .h(theme::INTERACT_HEIGHT)
+        .h(theme::interact_height())
         .px(theme::BUTTON_PADDING)
         .whitespace_nowrap()
         .border_1()
@@ -682,7 +681,7 @@ impl LoaderApp {
 
     fn render_dev_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let state = self.render_state(cx);
-        let widest = widgets::widest(window, &DEV_TOGGLES, theme::BODY) + CHECK_INDICATOR;
+        let widest = widgets::widest(window, &DEV_TOGGLES, theme::body()) + CHECK_INDICATOR;
         let per_group = DEV_TOGGLES.len().div_ceil(DEV_COLUMNS);
         let groups = (0..DEV_TOGGLES.len())
             .step_by(per_group)
@@ -827,7 +826,7 @@ impl LoaderApp {
                     .child(NumberInput::new(&inputs.varp).small()),
             )
             .child(read_button("varp-read".into(), "Read", Read::Varp(self.dev.varp), cx))
-            .child(div().w(px(1.0)).h(theme::INTERACT_HEIGHT).bg(theme::BORDER))
+            .child(div().w(px(1.0)).h(theme::interact_height()).bg(theme::BORDER))
             .child(read_button(
                 "varp-known".into(),
                 "Read all known",
@@ -846,7 +845,7 @@ impl LoaderApp {
         let header = div()
             .flex()
             .items_center()
-            .h(theme::INTERACT_HEIGHT)
+            .h(theme::interact_height())
             .children(
                 ["Varp", "Id", "Last read"]
                     .into_iter()
@@ -864,7 +863,7 @@ impl LoaderApp {
             div()
                 .flex()
                 .items_center()
-                .h(theme::INTERACT_HEIGHT + px(2.0))
+                .h(theme::interact_height() + px(2.0))
                 .when(index % 2 == 0, |this| this.bg(theme::BG_FLOAT))
                 .child(div().w(widths[0]).px(CELL_PAD).truncate().child(name))
                 .child(div().w(widths[1]).px(CELL_PAD).child(id.to_string()))
@@ -912,8 +911,12 @@ impl LoaderApp {
         if follow && scroll.is_scrolled_to_end().unwrap_or(true) {
             scroll.scroll_to_bottom();
         }
-        let header = div().flex().flex_none().h(ROW).overflow_hidden().children(
-            columns.iter().enumerate().map(|(column, &(title, width))| {
+        let header = div()
+            .flex()
+            .flex_none()
+            .h(theme::dense_row())
+            .overflow_hidden()
+            .children(columns.iter().enumerate().map(|(column, &(title, width))| {
                 let last = column + 1 == columns.len();
                 cell(widths[column], rest_of(width))
                     .relative()
@@ -937,8 +940,7 @@ impl LoaderApp {
                                 }),
                         )
                     })
-            }),
-        );
+            }));
         let list = uniform_list(
             ("log-table", table as usize),
             rows,
@@ -954,7 +956,7 @@ impl LoaderApp {
                             .id(("log-row", index))
                             .flex()
                             .w_full()
-                            .h(ROW)
+                            .h(theme::dense_row())
                             .overflow_hidden()
                             .font_family(theme::MONO)
                             .when(index % 2 == 1, |this| this.bg(theme::BG_FLOAT))
@@ -983,7 +985,7 @@ impl LoaderApp {
             .flex_col()
             .flex_1()
             .min_h(if table == TableId::Packets {
-                ROW * 5.0
+                theme::dense_row() * 5.0
             } else {
                 px(0.0)
             })
@@ -1116,7 +1118,7 @@ impl LoaderApp {
                             .relative()
                             .flex()
                             .items_center()
-                            .h(ROW)
+                            .h(theme::dense_row())
                             .pl(INDENT * row.depth as f32)
                             .whitespace_nowrap()
                             .cursor_pointer()
@@ -1169,7 +1171,7 @@ impl LoaderApp {
             Some(node) => {
                 let fields = inspector.fields(node);
                 let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
-                let name_width = widgets::widest(window, &names, theme::BODY) + CELL_PAD * 2.0;
+                let name_width = widgets::widest(window, &names, theme::body()) + CELL_PAD * 2.0;
                 div()
                     .flex()
                     .flex_col()
@@ -1277,7 +1279,7 @@ impl LoaderApp {
                     .id(("inventory-container", id as usize))
                     .flex()
                     .items_center()
-                    .h(ROW)
+                    .h(theme::dense_row())
                     .cursor_pointer()
                     .hover(|style| style.text_color(theme::BLUE))
                     .child(caret(opened))
@@ -1550,7 +1552,7 @@ impl LoaderApp {
                     .id("varps-header")
                     .flex()
                     .items_center()
-                    .h(theme::INTERACT_HEIGHT)
+                    .h(theme::interact_height())
                     .cursor_pointer()
                     .hover(|style| style.text_color(theme::BLUE))
                     .child(caret(varps_open))

@@ -1,8 +1,9 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::component::{Theme, ThemeMode, ThemeTokens};
-use gpui_kit::{App, FontFallbacks, Hsla, Pixels, Rgba, SharedString, px};
+use gpui_kit::{App, FontFallbacks, Hsla, Pixels, Rgba, SharedString, Size, Window, px};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UiFont {
@@ -50,14 +51,71 @@ pub const CYAN: Rgba = hex(0x7dcfff);
 pub const SANS: &str = "Noto Sans";
 pub const MONO: &str = "FiraCode Nerd Font Mono";
 
-pub const SMALL: Pixels = px(11.0);
-pub const BODY: Pixels = px(13.0);
-pub const HEADING: Pixels = px(16.0);
-pub const ROW_HEIGHT: Pixels = px(28.0);
-pub const INTERACT_HEIGHT: Pixels = px(22.0);
 pub const ITEM_GAP: Pixels = px(8.0);
 pub const LINE_GAP: Pixels = px(4.0);
 pub const BUTTON_PADDING: Pixels = px(8.0);
+
+pub const COMPACT_WIDTH: f32 = 760.0;
+const COMPACT_HEIGHT: Pixels = px(480.0);
+
+thread_local! {
+    static COMPACT: Cell<bool> = const { Cell::new(false) };
+}
+
+fn sized(regular: f32, compact: f32) -> Pixels {
+    px(if COMPACT.get() { compact } else { regular })
+}
+
+pub fn small() -> Pixels {
+    sized(11.0, 10.0)
+}
+
+pub fn body() -> Pixels {
+    sized(13.0, 12.0)
+}
+
+pub fn heading() -> Pixels {
+    sized(16.0, 14.0)
+}
+
+pub fn sidebar_text() -> Pixels {
+    sized(15.0, 13.0)
+}
+
+pub fn terminal_text() -> Pixels {
+    sized(14.0, 12.0)
+}
+
+pub fn log_line() -> Pixels {
+    sized(16.0, 15.0)
+}
+
+pub fn dense_row() -> Pixels {
+    sized(20.0, 18.0)
+}
+
+pub fn interact_height() -> Pixels {
+    sized(22.0, 20.0)
+}
+
+pub fn row_height() -> Pixels {
+    sized(28.0, 24.0)
+}
+
+fn is_compact(viewport: Size<Pixels>) -> bool {
+    viewport.width < px(COMPACT_WIDTH) || viewport.height < COMPACT_HEIGHT
+}
+
+pub fn fit(window: &mut Window, cx: &mut App) {
+    let compact = is_compact(window.viewport_size());
+    if COMPACT.replace(compact) == compact {
+        return;
+    }
+    let theme = Theme::global_mut(cx);
+    theme.font_size = body();
+    theme.mono_font_size = body();
+    window.set_rem_size(body());
+}
 
 pub fn alpha(color: Rgba, alpha: f32) -> Hsla {
     let mut color: Hsla = color.into();
@@ -87,9 +145,9 @@ pub fn install(cx: &mut App, ui_font: UiFont) {
         .expect("the bundled fonts load");
     Theme::change(ThemeMode::Dark, None, cx);
     let theme = Theme::global_mut(cx);
-    theme.font_size = BODY;
+    theme.font_size = body();
     theme.mono_font_family = MONO.into();
-    theme.mono_font_size = BODY;
+    theme.mono_font_size = body();
     theme.radius = px(0.0);
     theme.radius_lg = px(0.0);
     theme.window_radius = px(0.0);
@@ -209,4 +267,18 @@ pub fn set_ui_font(cx: &mut App, ui_font: UiFont) {
     CURRENT_UI_FONT.store(ui_font == UiFont::Monospace, Ordering::Relaxed);
     Theme::global_mut(cx).font_family = ui_family(ui_font);
     cx.refresh_windows();
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::size;
+
+    use super::*;
+
+    #[test]
+    fn a_window_too_narrow_or_too_short_is_compact() {
+        assert!(!is_compact(size(px(900.0), px(640.0))));
+        assert!(is_compact(size(px(700.0), px(640.0))));
+        assert!(is_compact(size(px(900.0), px(440.0))));
+    }
 }

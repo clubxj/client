@@ -319,7 +319,7 @@ pub fn small_button(
     widgets::button(id, label, enabled, on_click)
         .h(gpui_kit::px(18.0))
         .px(gpui_kit::px(4.0))
-        .text_size(theme::SMALL)
+        .text_size(theme::small())
 }
 
 #[cfg(test)]
