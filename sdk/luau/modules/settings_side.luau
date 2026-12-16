@@ -6,6 +6,7 @@ local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
 local SidePanels = require("@volcren/side_panels")
+local Varbits = require("@volcren/varbits")
 local Widgets = require("@volcren/widgets")
 
 export type Layout = "fixed" | "resizable_classic" | "resizable_modern"
@@ -13,10 +14,14 @@ export type Layout = "fixed" | "resizable_classic" | "resizable_modern"
 local SettingsSide = {
 	GROUP = 116,
 	TITLE = 2,
+	CONTROLS_TAB = 58,
 	DISPLAY_TAB = 67,
+	SKULL_PREVENTION = 5,
 	LAYOUT_DROPDOWN = 27,
 	LAYOUT_LIST = 40,
+	CONTROLS_TITLE = "Controls Settings",
 	DISPLAY_TITLE = "Display Settings",
+	SKULL_PREVENTION_VARBIT = 13131,
 }
 
 SettingsSide.ROOTS = {
@@ -50,32 +55,69 @@ function SettingsSide.layout(): Layout?
 	return nil
 end
 
-function SettingsSide.shows_display(): boolean
+local function shows(title: string): boolean
 	if not SettingsSide.is_open() then
 		return false
 	end
-	local title = widget(SettingsSide.GROUP, SettingsSide.TITLE)
-	return title ~= nil and title.text == SettingsSide.DISPLAY_TITLE
+	local shown = widget(SettingsSide.GROUP, SettingsSide.TITLE)
+	return shown ~= nil and shown.text == title
 end
 
-function SettingsSide.open_display(): boolean
-	if SettingsSide.shows_display() then
+local function open_tab(tab: number, title: string): boolean
+	if shows(title) then
 		return true
 	end
 	if not SidePanels.open(SidePanels.SETTINGS_SIDE) then
 		return false
 	end
-	if SettingsSide.shows_display() then
+	if shows(title) then
 		return true
 	end
-	if not Widgets.click(SettingsSide.GROUP, SettingsSide.DISPLAY_TAB) then
-		Log.log("SettingsSide", "the display tab isn't available")
+	if not Widgets.click(SettingsSide.GROUP, tab) then
+		Log.log("SettingsSide", `the {title} tab isn't available`)
 		return false
 	end
-	if Widgets.wait_until(SettingsSide.shows_display, OPEN_TIMEOUT_MS, POLL_MS) then
+	if Widgets.wait_until(function(): boolean
+		return shows(title)
+	end, OPEN_TIMEOUT_MS, POLL_MS) then
 		return true
 	end
-	Log.log("SettingsSide", "the display settings didn't open")
+	Log.log("SettingsSide", `the {title} didn't open`)
+	return false
+end
+
+function SettingsSide.shows_display(): boolean
+	return shows(SettingsSide.DISPLAY_TITLE)
+end
+
+function SettingsSide.open_display(): boolean
+	return open_tab(SettingsSide.DISPLAY_TAB, SettingsSide.DISPLAY_TITLE)
+end
+
+function SettingsSide.prevents_skull(): boolean?
+	local value = Varbits.get(SettingsSide.SKULL_PREVENTION_VARBIT)
+	return if value == nil then nil else value == 1
+end
+
+function SettingsSide.set_skull_prevention(on: boolean): boolean
+	if SettingsSide.prevents_skull() == on then
+		return true
+	end
+	if not open_tab(SettingsSide.CONTROLS_TAB, SettingsSide.CONTROLS_TITLE) then
+		return false
+	end
+	if not Widgets.click(SettingsSide.GROUP, SettingsSide.SKULL_PREVENTION) then
+		Log.log("SettingsSide", "the skull prevention button isn't available")
+		return false
+	end
+	if
+		Widgets.wait_until(function(): boolean
+			return SettingsSide.prevents_skull() == on
+		end, SWITCH_TIMEOUT_MS, POLL_MS)
+	then
+		return true
+	end
+	Log.log("SettingsSide", `skull prevention didn't turn {if on then "on" else "off"}`)
 	return false
 end
 

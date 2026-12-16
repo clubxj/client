@@ -1,6 +1,6 @@
 # SettingsSide
 
-The settings side panel: reading the game client layout and switching it from the Display settings' layout dropdown.
+The settings side panel: the game client layout, switched from the Display settings' dropdown, and PK skull prevention, switched from the Controls settings.
 
 ```luau
 local SettingsSide = require("@volcren/settings_side")
@@ -14,10 +14,14 @@ export type Layout = "fixed" | "resizable_classic" | "resizable_modern"
 
 SettingsSide.GROUP = 116
 SettingsSide.TITLE = 2
+SettingsSide.CONTROLS_TAB = 58
 SettingsSide.DISPLAY_TAB = 67
+SettingsSide.SKULL_PREVENTION = 5
 SettingsSide.LAYOUT_DROPDOWN = 27
 SettingsSide.LAYOUT_LIST = 40
+SettingsSide.CONTROLS_TITLE = "Controls Settings"
 SettingsSide.DISPLAY_TITLE = "Display Settings"
+SettingsSide.SKULL_PREVENTION_VARBIT = 13131
 
 SettingsSide.ROOTS = { fixed = 548, resizable_classic = 161, resizable_modern = 164 }
 SettingsSide.LAYOUT_OPTIONS = {
@@ -26,7 +30,7 @@ SettingsSide.LAYOUT_OPTIONS = {
 	resizable_modern = "Resizable - Modern layout",
 }
 ```
-The panel, its title, the Display tab, the layout dropdown and its option list, each layout's root interface and its option text in the dropdown.
+The panel, its title, the Controls and Display tabs, the skull prevention button, the layout dropdown and its option list, the two tabs' titles, the varbit that is 1 while skull prevention is on, each layout's root interface and its option text in the dropdown.
 
 ## SettingsSide.is_open
 
@@ -103,4 +107,34 @@ local SettingsSide = require("@volcren/settings_side")
 if SettingsSide.layout() ~= "fixed" then
 	SettingsSide.set_layout("fixed")
 end
+```
+
+## SettingsSide.prevents_skull
+
+Definition:
+```luau
+function SettingsSide.prevents_skull(): boolean?
+```
+Whether PK skull prevention is on, which stops attacks on players that would give you a skull. Read from the varbit, so the tab can be closed; nil when it can't be read.
+
+Example:
+```luau
+local SettingsSide = require("@volcren/settings_side")
+
+print(SettingsSide.prevents_skull())
+```
+
+## SettingsSide.set_skull_prevention
+
+Definition:
+```luau
+function SettingsSide.set_skull_prevention(on: boolean): boolean
+```
+Turns PK skull prevention on or off in the Controls settings and waits for it to change; true at once when already so. Leaves the settings tab open.
+
+Example:
+```luau
+local SettingsSide = require("@volcren/settings_side")
+
+SettingsSide.set_skull_prevention(true)
 ```
