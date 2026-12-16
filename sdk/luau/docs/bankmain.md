@@ -1027,12 +1027,12 @@ Definition:
 function Bankmain.deposit_different(keep: Item | { Item }, use_quantity_buttons: boolean?): boolean
 ```
 
-TODO...
+Deposits all of every item kind not in `keep`, stopping at the first failure. An item the server refuses to bank, such as a random event's lamp, is logged and left in the inventory without counting as a failure, so `true` doesn't mean nothing else is held.
 
 Example:
 
 ```luau
-
+Bankmain.deposit_different({ "Coins", "Rune pouch" })
 ```
 
 ## Bankmain.selected_amount

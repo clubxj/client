@@ -15,7 +15,7 @@ Handled events:
 - **Pillory Guard**: go quietly (`Pillory.accept`) and pick the key that fits each lock; `handle` finishes a pillory already under way first (`Pillory.complete`).
 - **Drunken Dwarf**: `Dismiss` with a `DISMISS_CHANCE` biometric chance, otherwise ignore him. The choice holds for about `DECISION_MS` (between `DECISION_MIN_MS` and `DECISION_MAX_MS`) so a dwarf who keeps following isn't re-rolled on every check; while ignored, `find` skips him. The choice lives for the run only.
 
-Lamps can't be banked and break deposit-all restocks, so lamp events always spend them on the skill set on the loader's Accounts page. `handle` has only run against a stubbed game; events can't be triggered on demand.
+Lamps can't be banked, so lamp events always spend them on the skill set on the loader's Accounts page. Spending one can fail, so `handle` tries again on every later call while a lamp in `REWARDS` is held. `handle` has only run against a stubbed game; events can't be triggered on demand.
 
 ## Constants
 
@@ -24,6 +24,7 @@ Definition:
 ```luau
 Randoms.GENIE = 326
 Randoms.GENIE_LAMP = 2528
+Randoms.REWARDS = { Randoms.GENIE_LAMP, "Book of Knowledge" } :: { number | string }
 Randoms.GENIE_OPTION = "Talk-to"
 Randoms.NILES = 5436
 Randoms.MILES = 5437
@@ -41,9 +42,10 @@ Randoms.GENIE_SETTLE_MS = 600
 Randoms.POLL_MS = 100
 Randoms.LAMP_WAIT_MS = 3000
 Randoms.LAMP_ATTEMPTS = 3
+Randoms.LAMP_RETRY_MS = 200
 ```
 
-NPC and item ids; the Drunken Dwarf's dismiss option, the chance to dismiss rather than ignore him, and how long that choice holds; the lamp timeout and settle time after it arrives, for the genie and Count Check alike; the poll interval; the wait for a lamp to appear or leave the inventory; and consecutive failed tries before a lamp is kept.
+NPC and item ids; the lamps events give; the Drunken Dwarf's dismiss option, the chance to dismiss rather than ignore him, and how long that choice holds; the lamp timeout and settle time after it arrives, for the genie and Count Check alike; the poll interval; the wait for a lamp to appear or leave the inventory; consecutive failed tries before a lamp is kept until the next check; and the pause between those tries.
 
 Example:
 
@@ -110,7 +112,7 @@ Definition:
 function Randoms.handle(): boolean
 ```
 
-Finishes an exam, a pinball game or a pillory in progress, or handles the event interacting with you, spending lamps afterwards for lamp events. Returns true when one was dealt with, including a Drunken Dwarf it chose to ignore.
+Finishes an exam, a pinball game or a pillory in progress, or handles the event interacting with you, spending lamps afterwards for lamp events. With no event, spends a lamp in `REWARDS` still held from an earlier one. Returns true when an event or a held lamp was dealt with, including a Drunken Dwarf it chose to ignore.
 
 Example:
 

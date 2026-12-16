@@ -3681,6 +3681,74 @@ assert(Randoms.handle() == false and stage.used == nil, 'no lamp came')
     }
 
     #[test]
+    fn a_lamp_left_over_from_an_event_is_spent_on_a_later_check() {
+        randoms_test(
+            r#"
+Host.item_names = function(ids) local names = {} for i in ids do names[i] = 'Lamp' end return names end
+local use = Lamp.use
+local tries = 0
+Lamp.use = function() tries += 1 return false, "the interface didn't open" end
+stage.npcs, stage.skill = { genie(ME) }, 'Slayer'
+local start = Host.time()
+assert(Randoms.handle() == true and lamp_index() ~= nil, 'the event is done but the lamp is still held')
+assert(tries == 3 and Host.time() - start >= 2 * Randoms.LAMP_RETRY_MS, 'three tries with a pause between them')
+stage.npcs = {}
+Tasks.handle_randoms()
+assert(tries == 6 and lamp_index() ~= nil, 'the next antiban check tries again')
+Lamp.use = use
+assert(Randoms.handle() == true and stage.used == 'Slayer' and lamp_index() == nil, 'and spends it once it can')
+assert(Randoms.handle() == false and stage.talked == 1, 'then there is nothing left to do')
+"#,
+        );
+    }
+
+    #[test]
+    fn deposit_different_leaves_what_the_bank_refuses_and_banks_the_rest() {
+        let (lines, result) = run_lines(
+            r#"
+local Host = require('@volcren/host')
+local Bankmain = require('@volcren/bankmain')
+local Chat = require('@volcren/chat')
+local LAMP, LOGS, FUR = 2528, 1511, 10125
+local held, messages, stuck = { LAMP, LOGS, FUR }, {}, nil
+Bankmain.is_open = function() return true end
+Bankmain.set_quantity = function() return true end
+local inventory = Bankmain.inventory
+inventory.items = function()
+    local all = {}
+    for i, id in held do all[i] = { slot = i - 1, id = id, quantity = 1, name = tostring(id) } end
+    return all
+end
+inventory.indices_of = function(id) local i = table.find(held, id) return if i then { i - 1 } else {} end
+inventory.count_ex = function(id) return if table.find(held, id) then 1 else 0 end
+inventory.interact_slot = function(slot)
+    local id = held[slot + 1]
+    if id == LAMP then
+        table.insert(messages, { uid = #messages + 1, text = 'A magical force prevents you from banking this item!' })
+    elseif id ~= stuck then
+        table.remove(held, slot + 1)
+    end
+    return true
+end
+Chat.last_message = function() return messages[#messages] end
+Chat.new_messages = function(since)
+    local new = {}
+    for _, m in messages do if m.uid > since then table.insert(new, m) end end
+    return new
+end
+assert(Bankmain.deposit_different({ FUR }) == true, 'a refused item is no failure')
+assert(#held == 2 and held[1] == LAMP and held[2] == FUR, 'the rest is banked, the kept item stays')
+assert(Bankmain.deposit(LAMP) == false, 'depositing it by itself still fails')
+held, stuck = { LAMP, LOGS }, LOGS
+assert(Bankmain.deposit_different({}) == false, 'an old refusal does not excuse another item')
+print('ok')
+"#,
+        );
+        assert!(result.is_ok(), "{result:?} {lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("ok"), "{lines:?}");
+    }
+
+    #[test]
     fn carpets_are_preferred_and_free_with_the_desert_hard_diary() {
         chooser_test(
             r#"

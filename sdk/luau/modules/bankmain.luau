@@ -202,6 +202,7 @@ local SCROLL_PAUSE_MAX_MS = 220
 local SCROLL_SETTLE_MS = 250
 local WITHDRAW_TIMEOUT_MS = 2500
 local DEPOSIT_TIMEOUT_MS = 2500
+local REFUSED_MESSAGE = "prevents you from banking this item"
 local TAB_SIZE_VARBIT = 4171
 
 export type Source = { loc: Loc?, npc: Npc? }
@@ -1236,26 +1237,47 @@ local function deposit_slot(slot: number, amount: number, use_quantity_buttons: 
 	return true
 end
 
-function Bankmain.deposit(item: Item | { Item }, amount: number?, use_quantity_buttons: boolean?): boolean
+local function try_deposit(
+	item: Item | { Item },
+	amount: number?,
+	use_quantity_buttons: boolean?
+): "deposited" | "refused" | "failed"
 	if not Bankmain.is_open() then
-		return false
+		return "failed"
 	end
 	local slots = inventory.indices_of(item)
 	if slots == nil or #slots == 0 then
 		Log.log("Bankmain", "deposit: the inventory has none of it")
-		return false
+		return "failed"
 	end
 	local have = inventory.count_ex(item) or 0
 	local wanted = amount or 0
 	if wanted > 0 and wanted >= have then
 		wanted = 0
 	end
+	local last = Chat.last_message()
+	local since = if last then last.uid else -1
 	if not deposit_slot(slots[Random.int(1, #slots)], wanted, use_quantity_buttons ~= false) then
-		return false
+		return "failed"
 	end
-	return Widgets.wait_within(function()
-		return (inventory.count_ex(item) or have) < have
+	local refused = false
+	local settled = Widgets.wait_within(function()
+		if (inventory.count_ex(item) or have) < have then
+			return true
+		end
+		for _, message in ipairs(Chat.new_messages(since) or {}) do
+			if string.find(message.text, REFUSED_MESSAGE, 1, true) then
+				refused = true
+				return true
+			end
+		end
+		return false
 	end, DEPOSIT_TIMEOUT_MS, POLL_MS)
+	return if refused then "refused" elseif settled then "deposited" else "failed"
+end
+
+function Bankmain.deposit(item: Item | { Item }, amount: number?, use_quantity_buttons: boolean?): boolean
+	return try_deposit(item, amount, use_quantity_buttons) == "deposited"
 end
 
 function Bankmain.deposit_array(entries: { Entry }, use_quantity_buttons: boolean?): boolean
@@ -1281,8 +1303,11 @@ function Bankmain.deposit_different(keep: Item | { Item }, use_quantity_buttons:
 	for _, s in ipairs(all) do
 		if not Item.matches(matcher, s.id, s.name) and not done[s.id] then
 			done[s.id] = true
-			if not Bankmain.deposit(s.id, 0, use_quantity_buttons) then
+			local result = try_deposit(s.id, 0, use_quantity_buttons)
+			if result == "failed" then
 				return false
+			elseif result == "refused" then
+				Log.log("Bankmain", `the bank refuses the {s.name or s.id}, leaving it in the inventory`)
 			end
 		end
 	end

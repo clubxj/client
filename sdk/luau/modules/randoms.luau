@@ -5,6 +5,7 @@ type Npc = Host.Npc
 local Biometrics = require("@volcren/biometrics")
 local Certer = require("@volcren/certer")
 local ChatOptions = require("@volcren/chat_options")
+local Inventory = require("@volcren/inventory")
 local Lamp = require("@volcren/lamp")
 local Log = require("@volcren/log")
 local Npcs = require("@volcren/npcs")
@@ -20,6 +21,7 @@ export type Handler = (npc: Npc) -> boolean
 
 Randoms.GENIE = 326
 Randoms.GENIE_LAMP = 2528
+Randoms.REWARDS = { Randoms.GENIE_LAMP, "Book of Knowledge" } :: { number | string }
 Randoms.GENIE_OPTION = "Talk-to"
 Randoms.NILES = 5436
 Randoms.MILES = 5437
@@ -37,6 +39,7 @@ Randoms.GENIE_SETTLE_MS = 600
 Randoms.POLL_MS = 100
 Randoms.LAMP_WAIT_MS = 3000
 Randoms.LAMP_ATTEMPTS = 3
+Randoms.LAMP_RETRY_MS = 200
 
 local function own_index(): number?
 	local name = Host.game_state().player_name
@@ -117,6 +120,7 @@ function Randoms.use_lamps(): boolean
 			if failures >= Randoms.LAMP_ATTEMPTS then
 				return false
 			end
+			Host.sleep(Randoms.LAMP_RETRY_MS)
 		end
 	end
 end
@@ -246,6 +250,10 @@ function Randoms.handle(): boolean
 	end
 	local npc = Randoms.find()
 	if npc == nil then
+		if Inventory.contains_any(Randoms.REWARDS) then
+			Log.log("Randoms", "still holding a lamp from an event")
+			return Randoms.use_lamps()
+		end
 		return false
 	end
 	Log.log("Randoms", `event NPC {npc.id} ({npc.name}) is interacting with us`)
