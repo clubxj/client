@@ -200,13 +200,14 @@ end
 local function apply_range(
 	current: number?,
 	range: { min: number, max: number },
+	tolerance: number,
 	what: string,
 	set: (number) -> boolean
 ): boolean
 	if current == nil then
 		return false
 	end
-	if current >= range.min and current <= range.max then
+	if current >= range.min - tolerance and current <= range.max + tolerance then
 		return true
 	end
 	local target = math.round(Random.mode(math.clamp(current, range.min, range.max), range.min, range.max))
@@ -215,11 +216,11 @@ local function apply_range(
 end
 
 function Tasks.apply_zoom_range(): boolean
-	return apply_range(Camera.zoom(), Antiban.zoom_range(), "zoom", Camera.set_zoom)
+	return apply_range(Camera.zoom(), Antiban.zoom_range(), Camera.zoom_tolerance, "zoom", Camera.set_zoom)
 end
 
 function Tasks.apply_pitch_range(): boolean
-	return apply_range(Camera.pitch(), Antiban.pitch, "pitch", function(pitch: number): boolean
+	return apply_range(Camera.pitch(), Antiban.pitch, Camera.tolerance, "pitch", function(pitch: number): boolean
 		return Camera.set_pitch(pitch)
 	end)
 end

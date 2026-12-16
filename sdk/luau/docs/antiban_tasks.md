@@ -271,7 +271,7 @@ Definition:
 function Tasks.apply_zoom_range(): boolean
 ```
 
-If the zoom is outside the antiban range, sets it to a random level inside. Returns false if the zoom is unreadable or setting failed. Call at script start.
+If the zoom is outside the antiban range by more than `Camera.zoom_tolerance`, sets it to a random level inside. Returns false if the zoom is unreadable or setting failed. Call at script start; `Walker.walk` also calls it before each walk.
 
 Example:
 
@@ -288,7 +288,7 @@ Definition:
 function Tasks.apply_pitch_range(): boolean
 ```
 
-Like `apply_zoom_range` for the pitch.
+Like `apply_zoom_range` for the pitch, with `Camera.tolerance`. `Walker.walk` calls it too.
 
 Example:
 

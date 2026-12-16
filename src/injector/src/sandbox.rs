@@ -3796,10 +3796,47 @@ assert(pcall(T.require_enabled, 'home_teleports'), 'and one that is on is fine')
     }
 
     #[test]
+    fn a_walk_starts_with_the_zoom_and_pitch_inside_the_antiban_ranges() {
+        chooser_test(
+            r#"
+local Walker = require('@volcren/walker')
+local Camera = require('@volcren/camera')
+local Antiban = require('@volcren/antiban')
+require('@volcren/sailing').is_aboard = function() return false end
+Walker.here = function() return home end
+Antiban.set_zoom_range(20, 40)
+Antiban.set_pitch_range(40, 60)
+local function check(what, range, tolerance, low, high)
+    local other = if what == 'zoom' then 'pitch' else 'zoom'
+    Camera[other] = function() return nil end
+    local function set_from(value)
+        local set = nil
+        Camera[what] = function() return value end
+        Camera['set_' .. what] = function(to) set = to return true end
+        pcall(Walker.walk, island, { plane = 0 })
+        return set
+    end
+    for _, value in { low, high } do
+        local set = set_from(value)
+        assert(set and set >= range.min and set <= range.max, `{what} {value} goes inside the range, not to {set}`)
+    end
+    assert(set_from(range.min) == nil, `a {what} inside the range is kept`)
+    assert(set_from(range.max + tolerance) == nil, `so is a {what} as close as setting it gets`)
+end
+check('zoom', Antiban.zoom_range(), Camera.zoom_tolerance, Camera.ZOOM_MIN, Camera.ZOOM_MAX)
+check('pitch', Antiban.pitch, Camera.tolerance, Camera.PITCH_MIN, Camera.PITCH_MAX)
+"#,
+        );
+    }
+
+    #[test]
     fn a_goal_with_no_way_stops_the_walk() {
         chooser_test(
             r#"
 local Walker = require('@volcren/walker')
+local Camera = require('@volcren/camera')
+Camera.zoom = function() return nil end
+Camera.pitch = function() return nil end
 Walker.here = function() return home end
 local walked = 0
 stage.plan_reaches = false

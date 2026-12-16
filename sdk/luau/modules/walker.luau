@@ -1679,6 +1679,9 @@ end
 
 function Walker.walk(to: Tile, options: WalkOptions?): boolean
 	hide_camera()
+	local Tasks = lazy("@volcren/antiban_tasks")
+	Tasks.apply_zoom_range()
+	Tasks.apply_pitch_range()
 	local reached = walk(to, options)
 	Walker.hide_route()
 	hide_camera()
