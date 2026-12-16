@@ -561,13 +561,17 @@ function Inventory.drop(items: Item | { Item }, pattern: { number }?): boolean
 	return Inventory.drop_slots(if pattern then in_order(slots, pattern) else (Inventory.pattern(slots)))
 end
 
-local function shift_drops(slot: number, option: string): boolean
+local function shift_drops(slot: number, option: string): (boolean, boolean)
 	local matches = owns(slot)
-	return Widgets.wait_until(function()
+	local other = false
+	local drops = Widgets.wait_until(function()
 		local entries = Minimenu.entries()
 		local top = entries and entries[1]
-		return top ~= nil and matches(top) and top.option == option
+		local on_slot = top ~= nil and matches(top)
+		other = on_slot and top ~= nil and top.option ~= option
+		return on_slot and not other
 	end, SHIFT_DROP_HOVER_MS)
+	return drops, other
 end
 
 function Inventory.shift_drop_slots(slots: { number }, opts: DropOptions?): boolean
@@ -599,9 +603,12 @@ function Inventory.shift_drop_slots(slots: { number }, opts: DropOptions?): bool
 				local w = boxes[slot]
 				if w then
 					Mouse.move(w)
-					if not shift_drops(slot, o.option or Inventory.DROP_OPTION) then
+					local drops, other = shift_drops(slot, o.option or Inventory.DROP_OPTION)
+					if other then
 						fallback = true
 						return
+					elseif not drops then
+						continue
 					end
 					Biometrics.click("left", 3, 0.03)
 					pause(o.gap_ms, Inventory.DROP_GAP_MS)

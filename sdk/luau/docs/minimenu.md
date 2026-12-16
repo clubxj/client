@@ -19,6 +19,7 @@ Minimenu.CLOSE_ATTEMPTS = 3
 Minimenu.EDIT_TIMEOUT = 600
 Minimenu.SAVE_TIMEOUT = 2000
 Minimenu.SHIFT_MS = { 60, 140 }
+Minimenu.CONTROL_MS = { 70, 150 }
 ```
 - `MARGIN`: interface units `Minimenu.close` keeps the mouse away from the menu.
 - `CLICK_TIMEOUT`: default ms `Minimenu.wait_click` waits.
@@ -27,6 +28,7 @@ Minimenu.SHIFT_MS = { 60, 140 }
 - `EDIT_TIMEOUT`: default ms `Minimenu.open_editor` waits for edit mode, and the edit helpers wait for a click to show.
 - `SAVE_TIMEOUT`: ms the edit helpers wait for the client to save the swaps after closing the menu.
 - `SHIFT_MS`: ms range the edit helpers wait between pressing Shift and right-clicking, so the client sees Shift held when the menu opens.
+- `CONTROL_MS`: ms range the edit helpers rest on a button before clicking it. The client closes the menu on a click that comes before it has seen the mouse on the button.
 
 ## Minimenu.entries
 

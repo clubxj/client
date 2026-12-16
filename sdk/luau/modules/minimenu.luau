@@ -592,6 +592,7 @@ end
 Minimenu.EDIT_TIMEOUT = 600
 Minimenu.SAVE_TIMEOUT = 2000
 Minimenu.SHIFT_MS = { 60, 140 }
+Minimenu.CONTROL_MS = { 70, 150 }
 
 local function control(rect: Host.MenuRect, scale: number): Geometry.Box
 	local inset = rect.width / 4
@@ -605,6 +606,7 @@ end
 
 local function click_menu(box: Geometry.Box): boolean
 	move_steady(box)
+	Random.sleep(Minimenu.CONTROL_MS[1], Minimenu.CONTROL_MS[2])
 	if not Minimenu.is_open() then
 		return false
 	end
@@ -809,7 +811,11 @@ function Minimenu.reset_swap(target: string, alt: boolean?): boolean
 		if controls == nil or controls.edit_kind ~= RESET_KIND then
 			return false
 		end
-		if not Minimenu.hover_submenu(sub.entries[last].option) or not Minimenu.is_open() then
+		if not Minimenu.hover_submenu(sub.entries[last].option) then
+			return false
+		end
+		Random.sleep(Minimenu.CONTROL_MS[1], Minimenu.CONTROL_MS[2])
+		if not Minimenu.is_open() then
 			return false
 		end
 		Mouse.click()
