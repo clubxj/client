@@ -214,12 +214,19 @@ impl Job {
     }
 
     fn offers(&self, entry: &MenuEntryInfo) -> bool {
+        if !self.targets(entry) {
+            return false;
+        }
         let count = (self.request.option_count as usize).min(ACT_OPTIONS);
-        self.targets(entry)
-            && self.request.options[..count]
-                .iter()
-                .any(|option| text(option).eq_ignore_ascii_case(text(&entry.option)))
+        let offered = plain(&entry.option);
+        self.request.options[..count]
+            .iter()
+            .any(|option| plain(option).eq_ignore_ascii_case(&offered))
     }
+}
+
+fn plain(option: &[u8]) -> String {
+    decode::strip_tags(&String::from_utf8_lossy(text(option)))
 }
 
 struct Outcome {

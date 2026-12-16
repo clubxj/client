@@ -39,6 +39,7 @@ Clicking a moving thing from outside the client is always a frame or more late, 
 - `ACT_MESSAGE` arms or cancels one job; a new arm replaces the old one.
 - Each frame: project the job's model, keep a spot on one triangle (re-picked only when it shrinks or leaves the visible area), read the menu the frame built, write `act_state`.
 - It presses only when an entry matches the target and the mouse is within `near_px` of the spot plus its speed times `FOLLOW_LAG_MS`: left when the left-click entry is wanted, else right if allowed. The press is posted as a move to the position this frame's menu was built for, then the button down, so moves still queued from the injector can't shift it.
+- Options are compared with colour tags stripped, because that is how scripts read them from the menu.
 - The agent only presses; the injector moves the mouse and releases the button.
 - `GONE` means no model for `GONE_FRAMES`; a covered model keeps tracking until the timeout.
 
