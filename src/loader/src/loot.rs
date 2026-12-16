@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 const WIKI_API: &str = "https://oldschool.runescape.wiki/api.php";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BODY: u64 = 32 * 1024 * 1024;
+const NOTED: &str = " (noted)";
 const PAGE: usize = 5000;
 const MAX_PAGES: usize = 20;
 const PRICES_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -191,9 +192,14 @@ pub struct Line {
     page: String,
     item: String,
     rarity: String,
+    noted: bool,
     low: u64,
     high: u64,
     value: u64,
+}
+
+pub fn item_of(row_name: &str) -> &str {
+    row_name.strip_suffix(NOTED).unwrap_or(row_name)
 }
 
 fn item_name(listed: &str) -> &str {
@@ -225,6 +231,10 @@ pub fn lines(rows: &[Value]) -> Result<Vec<Line>, String> {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned(),
+                noted: drop
+                    .get("Drop Quantity")
+                    .and_then(Value::as_str)
+                    .is_some_and(|quantity| quantity.contains(NOTED.trim_start())),
                 low,
                 high: number("Quantity High").unwrap_or(low).max(low),
                 value: number("Drop Value").unwrap_or(0),
@@ -247,11 +257,18 @@ fn chance(rarity: &str) -> f64 {
     }
 }
 
+fn row_name(line: &Line, lines: &[Line]) -> String {
+    let both = line.noted && lines.iter().any(|l| !l.noted && l.item == line.item);
+    let suffix = if both { NOTED } else { "" };
+    format!("{}{suffix}", line.item)
+}
+
 pub fn merge(lines: &[Line]) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut best: Vec<(u64, f64)> = Vec::new();
     for line in lines {
-        let id = injector::form::loot_row_id(&line.item);
+        let name = row_name(line, lines);
+        let id = injector::form::loot_row_id(&name);
         let stack = (line.low + line.high, chance(&line.rarity));
         match rows.iter().position(|row| row.id == id) {
             Some(at) => {
@@ -271,7 +288,7 @@ pub fn merge(lines: &[Line]) -> Vec<Row> {
                 best.push(stack);
                 rows.push(Row {
                     id,
-                    name: line.item.clone(),
+                    name,
                     rarity: line.rarity.clone(),
                     qty_low: line.low,
                     qty_high: line.high,
@@ -453,11 +470,11 @@ impl Prices {
 }
 
 pub fn worth(row: &Row, prices: Option<&Prices>) -> Option<u64> {
-    if row.is_custom() || prices.is_some_and(|p| !p.tradeable(&row.name)) {
+    if row.is_custom() || prices.is_some_and(|p| !p.tradeable(item_of(&row.name))) {
         return None;
     }
     let each = prices
-        .and_then(|p| p.price(&row.name))
+        .and_then(|p| p.price(item_of(&row.name)))
         .unwrap_or(row.wiki_value);
     Some((each as f64 * row.mean_qty()).round() as u64)
 }
@@ -623,6 +640,37 @@ mod tests {
         assert_eq!(b.monsters, ["Monster A"]);
         let d = row(&rows, "Item D");
         assert_eq!((d.qty_low, d.qty_high), (1, 5));
+    }
+
+    #[test]
+    fn noted_and_loose_drops_of_one_item_are_two_rows() {
+        let noted = |item: &str, low: u64, high: u64| {
+            let mut row = line("Monster A", item, "1/10", Some(low), high, 20);
+            let mut drop: Value = serde_json::from_str(row["drop_json"].as_str().unwrap()).unwrap();
+            drop["Drop Quantity"] = format!("{low}\u{2013}{high} (noted)").into();
+            row["drop_json"] = drop.to_string().into();
+            row
+        };
+        let rows = rows_of(&[
+            line("Monster A", "Item A", "1/5", Some(1), 1, 20),
+            noted("Item A", 5, 10),
+            noted("Item B", 10, 20),
+        ]);
+        let found: Vec<_> = rows
+            .iter()
+            .map(|r| (r.id.as_str(), r.name.as_str(), r.qty_low, r.qty_high))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("item_a", "Item A", 1, 1),
+                ("item_a_noted_", "Item A (noted)", 5, 10),
+                ("item_b", "Item B", 10, 20),
+            ]
+        );
+        let prices = Prices::of(&[("Item A", Some(100)), ("Item B", Some(7))]);
+        let worths: Vec<_> = rows.iter().map(|r| worth(r, Some(&prices))).collect();
+        assert_eq!(worths, [Some(100), Some(750), Some(105)]);
     }
 
     #[test]

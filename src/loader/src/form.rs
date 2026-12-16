@@ -1012,7 +1012,7 @@ fn grid_ui(
                     .when(!usable, |this| this.text_color(theme::COMMENT))
                     .when(pictures, |this| {
                         this.child(
-                            icons::slot(place.icons.named(&item.label), &item.label)
+                            icons::slot(place.icons.named(loot::item_of(&item.label)), &item.label)
                                 .mr(theme::ITEM_GAP),
                         )
                     })
