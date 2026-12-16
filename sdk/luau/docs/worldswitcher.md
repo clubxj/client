@@ -162,7 +162,7 @@ Definition:
 ```luau
 function WorldSwitcher.open(wait_load: boolean?): boolean
 ```
-Opens the logout tab and the switcher (press on the button, release over the panel title), then waits for the list unless `wait_load` is false. False when it doesn't appear, such as when the survey dialogue is in the way.
+Opens the logout tab and the switcher (press on the button, release over the panel title), then waits for the list unless `wait_load` is false. Right after going through a door the game refuses because the player is busy or drops the click, so it tries again up to 3 times. False when it doesn't appear, such as when the survey dialogue is in the way.
 
 Example:
 ```luau

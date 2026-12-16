@@ -8,6 +8,7 @@ local Keyboard = require("@volcren/keyboard")
 local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
 local Random = require("@volcren/random")
+local Toplevel = require("@volcren/toplevel")
 
 local SidePanels = {}
 
@@ -69,6 +70,7 @@ local KEY_VARBITS: { [number]: { name: string, hint: number } } = {
 	[13] = { name = "stone_music_key", hint = 4688 },
 }
 
+local BANK_GROUP = 12
 local KEY_ESCAPE = 13
 local F_KEYS: { number } = {
 	Keyboard.keys.F1,
@@ -120,6 +122,9 @@ function SidePanels.is_open(tab: number | string): boolean
 	local id = SidePanels.resolve(tab)
 	if id == nil then
 		return false
+	end
+	if Toplevel.is_open(BANK_GROUP) then
+		return id == SidePanels.INVENTORY
 	end
 	return SidePanels.current() == id
 end
@@ -242,6 +247,13 @@ end
 function SidePanels.open(tab: number | string, key_probability: number?, timeout_ms: number?): boolean
 	local id = SidePanels.resolve(tab)
 	if id == nil then
+		return false
+	end
+	if SidePanels.is_open(id) then
+		return true
+	end
+	if Toplevel.is_open(BANK_GROUP) and not Toplevel.escape_clear() then
+		Log.log("SidePanels", `the bank didn't close, so the {NAMES[id]} tab can't open`)
 		return false
 	end
 	if SidePanels.is_open(id) then

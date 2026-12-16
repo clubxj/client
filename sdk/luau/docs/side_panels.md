@@ -81,7 +81,7 @@ Definition:
 ```luau
 function SidePanels.is_open(tab: number | string): boolean
 ```
-Whether `tab` is the open one; false for an unknown tab.
+Whether `tab` is the open one; false for an unknown tab. While the bank is open its own inventory panel covers the tabs, so the inventory counts as open and every other tab as closed.
 
 Example:
 ```luau
@@ -126,7 +126,7 @@ Definition:
 ```luau
 function SidePanels.open(tab: number | string, key_probability: number?, timeout_ms: number?): boolean
 ```
-Opens the tab and waits `timeout_ms` (1800) per try; true at once when already open. A bound key is pressed with chance `key_probability` (default a biometric value around `KEY_CHANCE`, or the `Biometrics.ESCAPE` probability for ESC; `1` always, `0` never). Otherwise, or if the key didn't work, the button is clicked up to 3 times. False if it never opens or the button is unavailable.
+Opens the tab and waits `timeout_ms` (1800) per try; true at once when already open. With the bank open, any other tab closes it first, and the inventory needs no input. A bound key is pressed with chance `key_probability` (default a biometric value around `KEY_CHANCE`, or the `Biometrics.ESCAPE` probability for ESC; `1` always, `0` never). Otherwise, or if the key didn't work, the button is clicked up to 3 times. False if it never opens or the button is unavailable.
 
 Example:
 ```luau
@@ -141,7 +141,7 @@ Definition:
 ```luau
 function SidePanels.open_async(tab: number | string, key_probability: number?, force: boolean?): boolean
 ```
-`open` as one queued key press or click, without waiting or retrying. True when already open (unless `force`) or the input was queued; false for an unknown tab or missing button. Wait with `Mouse.wait()` / `Keyboard.wait()` or check `is_open` later.
+`open` as one queued key press or click, without waiting, retrying or closing the bank. True when already open (unless `force`) or the input was queued; false for an unknown tab or missing button. Wait with `Mouse.wait()` / `Keyboard.wait()` or check `is_open` later.
 
 Example:
 ```luau

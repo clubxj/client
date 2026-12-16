@@ -6,6 +6,7 @@ local widget_children = Host.widget_children
 local world_select = Host.world_select
 local chat_messages = Host.chat_messages
 local varp = Host.varp
+local sleep = Host.sleep
 local time = Host.time
 type Widget = Host.Widget
 local Biometrics = require("@volcren/biometrics")
@@ -95,7 +96,10 @@ local HOVER_TIMEOUT_MS = 600
 local HOP_START_MS = 1800
 local HOP_TIMEOUT_MS = 10000
 local SORT_TIMEOUT_MS = 1200
+local OPEN_RETRIES = 3
+local OPEN_RETRY_MS = 200
 local MAX_SCROLLS = 60
+local BUSY = "Please finish what you're doing before using the World Switcher."
 
 local ready_at = 0
 
@@ -307,35 +311,75 @@ function WorldSwitcher.wait_loading(timeout_ms: number?): boolean
 	end, timeout_ms or LOADING_TIMEOUT_MS)
 end
 
+local function last_uid(): number
+	local newest = 0
+	for _, m in chat_messages() or {} do
+		if m.uid > newest then
+			newest = m.uid
+		end
+	end
+	return newest
+end
+
+local function said(text: string, since: number): boolean
+	for _, m in chat_messages() or {} do
+		if m.uid > since and string.find(m.text, text, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function busy(since: number): boolean
+	return said(BUSY, since)
+end
+
+local function press_open(): string
+	if WorldSwitcher.is_open() then
+		return "ok"
+	end
+	local button = widget(Logout.GROUP, Logout.WORLD_SWITCHER)
+	if button == nil then
+		return "failed"
+	end
+	Mouse.move(button)
+	local since = last_uid()
+	Host.mouse_down("left")
+	wait_until(function()
+		return WorldSwitcher.is_open() or busy(since)
+	end, OPEN_TIMEOUT_MS)
+	local title = component(WorldSwitcher.TITLE)
+	if title ~= nil then
+		local margin = math.floor(title.width / 4)
+		Mouse.move(Box.new(title.x + margin, title.y + 2, title.x + title.width - margin, title.y + title.height - 3))
+	end
+	Host.mouse_up("left")
+	if WorldSwitcher.is_open() then
+		return "ok"
+	end
+	if RecommendSurvey.is_open() then
+		return "failed"
+	end
+	return if busy(since) then "busy" else "unanswered"
+end
+
 function WorldSwitcher.open(wait_load: boolean?): boolean
 	if not SidePanels.open(SidePanels.LOGOUT) then
 		return false
 	end
-	if not WorldSwitcher.is_open() then
-		local button = widget(Logout.GROUP, Logout.WORLD_SWITCHER)
-		if button == nil then
-			return false
+	local result = press_open()
+	for retry = 1, OPEN_RETRIES do
+		if result == "ok" or result == "failed" then
+			break
 		end
-		Mouse.move(button)
-		Host.mouse_down("left")
-		local appeared = wait_until(function()
-			return WorldSwitcher.is_open() == true
-		end, OPEN_TIMEOUT_MS)
-		local title = component(WorldSwitcher.TITLE)
-		if title ~= nil then
-			local margin = math.floor(title.width / 4)
-			Mouse.move(
-				Box.new(title.x + margin, title.y + 2, title.x + title.width - margin, title.y + title.height - 3)
-			)
-		end
-		Host.mouse_up("left")
-		if not appeared then
-			if RecommendSurvey.is_open() then
-				return false
-			end
-			Log.log("WorldSwitcher", `the world switcher didn't open within {OPEN_TIMEOUT_MS} ms`)
-			return false
-		end
+		local why = if result == "busy" then "the player is busy" else "the click did nothing"
+		Log.log("WorldSwitcher", `{why}, opening the world switcher again ({retry}/{OPEN_RETRIES})`)
+		sleep(OPEN_RETRY_MS)
+		result = press_open()
+	end
+	if result ~= "ok" then
+		Log.log("WorldSwitcher", "the world switcher didn't open")
+		return false
 	end
 	if wait_load ~= false and not WorldSwitcher.wait_loading() then
 		return false
@@ -466,17 +510,6 @@ end
 local CONFIRM_TIMEOUT_MS = 1800
 local DISMISS_TIMEOUT_MS = 1200
 local REFUSED = "Please choose a different world."
-local BUSY = "Please finish what you're doing before using the World Switcher."
-
-local function last_uid(): number
-	local newest = 0
-	for _, m in chat_messages() or {} do
-		if m.uid > newest then
-			newest = m.uid
-		end
-	end
-	return newest
-end
 
 local function warning(): (Widget?, number?)
 	local text = widget(WorldSwitcher.CONFIRM_GROUP, WorldSwitcher.CONFIRM_TEXT)
@@ -490,21 +523,8 @@ local function warning(): (Widget?, number?)
 	return text, tonumber(number)
 end
 
-local function said(text: string, since: number): boolean
-	for _, m in chat_messages() or {} do
-		if m.uid > since and string.find(m.text, text, 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
 local function refused(since: number): boolean
 	return said(REFUSED, since)
-end
-
-local function busy(since: number): boolean
-	return said(BUSY, since)
 end
 
 local function dismiss_warning(): boolean
