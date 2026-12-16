@@ -134,7 +134,7 @@ end
 function Biometrics.random_mode_double(input: number, minimum: number, maximum: number): number
 	local dev = input * Biometrics.get_probability(Biometrics.MULTIPLIER)
 	local value = Random.gauss(Random.mode(input, minimum, maximum), dev)
-	return math.min(math.max(minimum, value), maximum)
+	return if value < minimum or value > maximum then Random.float(minimum, maximum) else value
 end
 
 function Biometrics.random_mode_integer(input: number, minimum: number, maximum: number): number

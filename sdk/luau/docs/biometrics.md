@@ -228,7 +228,7 @@ Definition:
 function Biometrics.random_mode_double(input: number, minimum: number, maximum: number): number
 ```
 
-Like `random_double` with mode `input`, clamped to `minimum..maximum`.
+Like `random_double` with mode `input`, inside `minimum..maximum`. A value that falls outside is picked again evenly from the range: clamping it would put most values of an account with a high `MULTIPLIER` exactly on the two limits.
 
 Example:
 
