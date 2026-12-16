@@ -3830,6 +3830,26 @@ check('pitch', Antiban.pitch, Camera.tolerance, Camera.PITCH_MIN, Camera.PITCH_M
     }
 
     #[test]
+    fn an_item_on_a_table_is_reached_from_beside_it() {
+        let (lines, result) = run_lines(
+            "local Host = require('@volcren/host')\n\
+             local GroundItems = require('@volcren/ground_items')\n\
+             local item = { id = 544, name = 'Robe', x = 3059, y = 3487, plane = 1 }\n\
+             local stands = { { x = 3059, y = 3487 } }\n\
+             Host.reach_tiles = function() return stands end\n\
+             assert(GroundItems.reach(item).kind == 'tile', 'taken from its own tile')\n\
+             stands = {}\n\
+             local beside = GroundItems.reach(item)\n\
+             assert(beside.kind == 'npc' and beside.size == 1 and beside.x == 3059 and beside.y == 3487)\n\
+             stands = nil\n\
+             assert(GroundItems.reach(item).kind == 'tile', 'an unread scene changes nothing')\n\
+             print('ok')",
+        );
+        assert!(result.is_ok(), "{result:?} {lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("ok"), "{lines:?}");
+    }
+
+    #[test]
     fn a_goal_with_no_way_stops_the_walk() {
         chooser_test(
             r#"

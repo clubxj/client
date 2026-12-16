@@ -286,7 +286,12 @@ function GroundItems.take_pile(tile: Tile): (number, string?)
 end
 
 function GroundItems.reach(item: GroundItem): Host.ReachTarget
-	return { kind = "tile", x = item.x, y = item.y }
+	local own: Host.ReachTarget = { kind = "tile", x = item.x, y = item.y }
+	local stands = Host.reach_tiles(own)
+	if stands and #stands == 0 then
+		return { kind = "npc", x = item.x, y = item.y, size = 1 }
+	end
+	return own
 end
 
 function GroundItems.approach(item: GroundItem, options: string | { string }, opts: Clickbox.Approach?): boolean

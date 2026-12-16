@@ -234,7 +234,7 @@ Definition:
 function GroundItems.reach(item: GroundItem): Host.ReachTarget
 ```
 
-The item's tile as a `Host.reach_route` target.
+The item as a `Host.reach_route` target: its own tile, or, when nothing can stand there (an item on a table), the tiles beside it with no wall between, which is where the game takes it from.
 
 Example:
 
