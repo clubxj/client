@@ -67,9 +67,6 @@ Fairyring.PERMISSION_NEEDED = 2
 Fairyring.STAVES = { "Dramen staff", "Lunar staff" } :: { Item }
 Fairyring.DIARY_REGION = "lumbridge"
 Fairyring.DIARY_TIER = "elite"
-Fairyring.WIELD_OPTIONS = { "Wield", "Wear", "Equip" }
-Fairyring.WIELD_TIMEOUT_MS = 2500
-Fairyring.OPTION_TIMEOUT_MS = 600
 Fairyring.LAND_IDLE_TIMEOUT_MS = 3000
 
 Dial.GROUP = 398
@@ -551,44 +548,12 @@ local function weapon_id(): number?
 	return if held ~= nil and held.id ~= -1 then held.id else nil
 end
 
-local function wear_option(slot: number, name: string): string?
-	if not Inventory.hover_slot(slot) then
-		return nil
-	end
-	local found: string? = nil
-	Widgets.wait_within(function(): boolean
-		for _, option in ipairs(Fairyring.WIELD_OPTIONS) do
-			if Minimenu.has(option, name) then
-				found = option
-				return true
-			end
-		end
-		return false
-	end, Fairyring.OPTION_TIMEOUT_MS, Fairyring.POLL_MS)
-	return found
-end
-
-local function wield(items: Item | { Item }): boolean
-	local slot = Inventory.index_of(items)
-	local held = if slot ~= nil then Inventory.item(slot) else nil
-	if slot == nil or held == nil then
-		return false
-	end
-	local option = wear_option(slot, Host.item_name(held.id) or "")
-	if option == nil or not Inventory.interact_slot(slot, option) then
-		return false
-	end
-	return Widgets.wait_within(function(): boolean
-		return weapon_id() == held.id
-	end, Fairyring.WIELD_TIMEOUT_MS, Fairyring.POLL_MS)
-end
-
 local function wear_staff(): (boolean, number?)
 	if not Fairyring.needs_staff() or Wornitems.contains_any(Fairyring.STAVES) then
 		return true, nil
 	end
 	local previous = weapon_id()
-	if not wield(Fairyring.STAVES) then
+	if not Wornitems.wear(Fairyring.STAVES) then
 		Log.log("Fairyring", "couldn't wield a staff")
 		return false, nil
 	end
@@ -605,7 +570,7 @@ local function with_staff<T>(failed: T, go: () -> T): T
 		return result
 	end
 	Player.wait_idle(Fairyring.LAND_IDLE_TIMEOUT_MS)
-	if not wield(previous) then
+	if not Wornitems.wear(previous) then
 		Log.log("Fairyring", "couldn't wield the weapon again")
 	end
 	return result

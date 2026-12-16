@@ -47,13 +47,10 @@ Fairyring.PERMISSION_NEEDED = 2
 Fairyring.STAVES = { "Dramen staff", "Lunar staff" }
 Fairyring.DIARY_REGION = "lumbridge"
 Fairyring.DIARY_TIER = "elite"
-Fairyring.WIELD_OPTIONS = { "Wield", "Wear", "Equip" }
-Fairyring.WIELD_TIMEOUT_MS = 2500
-Fairyring.OPTION_TIMEOUT_MS = 600
 Fairyring.LAND_IDLE_TIMEOUT_MS = 3000
 ```
 
-Ring object names and options; the four favourite slots' varbits (three positions and a set flag each); `MENU_NEAR`, the tiles from the ring before opening its menu for a favourite; waits; `ARRIVED_DISTANCE`, the tiles moved (or a plane change) that count as arrived; `OPEN_SETTLE_MS`, the pause after `open`; `LOG_CHANCE`, the base chance of using the log over the dials; the requirements; and for [the staff](#the-staff), the menu options that put a weapon on, how long to wait for its menu and for it to go on, and the longest wait for the player to go idle after landing.
+Ring object names and options; the four favourite slots' varbits (three positions and a set flag each); `MENU_NEAR`, the tiles from the ring before opening its menu for a favourite; waits; `ARRIVED_DISTANCE`, the tiles moved (or a plane change) that count as arrived; `OPEN_SETTLE_MS`, the pause after `open`; `LOG_CHANCE`, the base chance of using the log over the dials; the requirements; and for [the staff](#the-staff), the longest wait for the player to go idle after landing.
 
 ## Fairyring.PLACES
 

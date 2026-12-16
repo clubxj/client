@@ -37,8 +37,11 @@ Wornitems.QUIVER_FILL_OPTION = "Fill"
 Wornitems.QUIVER_REMOVE_OPTION = "Quiver-Remove"
 Wornitems.SWAP_TIMEOUT_MS = 2500
 Wornitems.POLL_MS = 50
+Wornitems.WEAR_OPTIONS = { "Wield", "Wear", "Equip" }
+Wornitems.WEAR_OPTION_TIMEOUT_MS = 600
+Wornitems.WEAR_TIMEOUT_MS = 2500
 ```
-Container, size, tab group and slot numbers. `SECONDARY_AMMO` is not in the container, so Inv functions and `worn` don't see it; the remaining constants drive the [secondary ammo slot](#the-secondary-ammo-slot).
+Container, size, tab group and slot numbers. `SECONDARY_AMMO` is not in the container, so Inv functions and `worn` don't see it; the `WEAR` constants are the menu options that put an item on and `wear`'s waits for the menu and for the item to go on; the rest drive the [secondary ammo slot](#the-secondary-ammo-slot).
 
 ## Wornitems.BUTTONS
 
@@ -142,6 +145,52 @@ Example:
 local Wornitems = require("@volcren/wornitems")
 
 print(Wornitems.is_open())
+```
+
+## Wornitems.wear
+
+Definition:
+```luau
+function Wornitems.wear(items: Item | { Item }): boolean
+```
+Puts on the first matching inventory item with whichever of `WEAR_OPTIONS` its menu has, and waits until it is worn. Use this instead of a click or `Inventory.interact` without an option: the left click of some wearable items is "Use" (the fletching knife). False when the item isn't carried, even if it is already worn.
+
+Example:
+```luau
+local Wornitems = require("@volcren/wornitems")
+
+Wornitems.wear("Fletching knife")
+```
+
+## Wornitems.wear_slot
+
+Definition:
+```luau
+function Wornitems.wear_slot(slot: number): boolean
+```
+`wear` for the item in an inventory slot. An item whose worn id differs from its held id counts as worn by name.
+
+Example:
+```luau
+local Wornitems = require("@volcren/wornitems")
+
+Wornitems.wear_slot(0)
+```
+
+## Wornitems.wear_option
+
+Definition:
+```luau
+function Wornitems.wear_option(slot: number): (string?, boolean)
+```
+Hovers an inventory slot, cancelling a selected item first, and returns the option that wears its item and whether that is the left click. Nil when the item can't be worn.
+
+Example:
+```luau
+local Wornitems = require("@volcren/wornitems")
+
+local option, left = Wornitems.wear_option(0)
+print(option, left)
 ```
 
 ## Wornitems.remove

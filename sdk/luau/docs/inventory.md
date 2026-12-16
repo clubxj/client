@@ -13,11 +13,12 @@ Definition:
 Inventory.CONTAINER = 93
 Inventory.SIZE = 28
 Inventory.GROUP = 149
+Inventory.ITEMS_ID = 149 * 65536
 Inventory.LOCKED_SLOTS_VARBIT = 5422
 Inventory.IGNORE_LOCKS_VARBIT = 5450
 Inventory.shift_enabled = true
 ```
-Container, size and interface. `LOCKED_SLOTS_VARBIT` holds one bit per slot locked in the bank or deposit box (slot 0 is bit 0); `IGNORE_LOCKS_VARBIT` is the bank setting that makes "Deposit inventory" ignore them. `shift_enabled` is cleared by `shift_drop_slots` once it finds Shift doesn't make the drop option the left-click option.
+Container, size and interface; `ITEMS_ID` is the `id` a menu entry of an inventory item has, its `index` being the slot. `LOCKED_SLOTS_VARBIT` holds one bit per slot locked in the bank or deposit box (slot 0 is bit 0); `IGNORE_LOCKS_VARBIT` is the bank setting that makes "Deposit inventory" ignore them. `shift_enabled` is cleared by `shift_drop_slots` once it finds Shift doesn't make the drop option the left-click option.
 
 ## Inventory.PATTERN_HABIT
 

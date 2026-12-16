@@ -50,8 +50,6 @@ Transports.UNLOCK_REFUSALS = {
 	UNLOCK_XERICS_HONOUR = "The talisman does not have the power to take you there.",
 } :: { [string]: string }
 Transports.WORN_GROUPS = { "CROSSBOW", "MITH_GRAPPLE", "CLIMBING_BOOTS" }
-Transports.WEAR_OPTIONS = { "Wield", "Wear", "Equip" }
-Transports.WEAR_TIMEOUT_MS = 2500
 Transports.PASS_ITEM = "SHANTAY_PASS"
 Transports.PASS_GATES = { [4031] = 12, [41863] = 8 } :: { [number]: number }
 Transports.PASS_COINS = 5
@@ -3640,7 +3638,6 @@ function Transports.wear_for_climb(from: Host.NavTile, to: Host.NavTile, option:
 	if t == nil then
 		return true
 	end
-	local Inventory = lib("@volcren/inventory")
 	for _, group in ipairs(Transports.WORN_GROUPS) do
 		if string.find(t.items, group, 1, true) ~= nil then
 			local wanted: { [number]: boolean } = {}
@@ -3660,22 +3657,8 @@ function Transports.wear_for_climb(from: Host.NavTile, to: Host.NavTile, option:
 				if slot == nil then
 					return fail(group, "not held")
 				end
-				local wear: string? = nil
-				for _, offered in ipairs((item_options(Inventory, slot))) do
-					if table.find(Transports.WEAR_OPTIONS, offered) ~= nil then
-						wear = offered
-						break
-					end
-				end
-				if wear == nil or not Inventory.interact_slot(slot, wear) then
+				if not lib("@volcren/wornitems").wear_slot(slot) then
 					return fail(group, "couldn't put it on")
-				end
-				local deadline = time() + Transports.WEAR_TIMEOUT_MS
-				while find(Transports.WORN) == nil do
-					if time() >= deadline then
-						return fail(group, "didn't go on")
-					end
-					sleep(50)
 				end
 			end
 		end

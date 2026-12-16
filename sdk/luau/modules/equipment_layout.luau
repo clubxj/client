@@ -271,31 +271,9 @@ local function take_off(slot: Slot): boolean
 	return true
 end
 
-local function click_all(slots: { [number]: Slot }, opts: EquipOptions): boolean
-	if not Inventory.open() then
-		return false
-	end
-	local list: { number } = {}
-	for at in pairs(slots) do
-		table.insert(list, at)
-	end
-	local pace = Mouse.pace
-	Mouse.pace = pace * EquipmentLayout.SWAP_MOUSE_PACE
-	local queued = true
-	for _, at in ipairs((Inventory.pattern(list))) do
-		if slots[at] then
-			local box = Inventory.box(at)
-			if box == nil or not Mouse.click_async(box, nil, true) then
-				queued = false
-				break
-			end
-		end
-	end
-	Mouse.pace = pace
-	if not queued then
-		Mouse.cancel()
-		return false
-	end
+local left_click_wears: { [number]: boolean } = {}
+
+local function finish_clicks(opts: EquipOptions): boolean
 	local stop = opts.stop
 	while stop and Mouse.busy() do
 		if stop() then
@@ -306,6 +284,55 @@ local function click_all(slots: { [number]: Slot }, opts: EquipOptions): boolean
 		Host.sleep(EquipmentLayout.STOP_POLL_MS)
 	end
 	return Mouse.wait()
+end
+
+local function click_wear(at: number, opts: EquipOptions): boolean
+	local held = Inventory.item(at)
+	if held == nil then
+		return true
+	end
+	if left_click_wears[held.id] then
+		local box = Inventory.box(at)
+		return box ~= nil and Mouse.click_async(box, nil, true)
+	end
+	if not finish_clicks(opts) then
+		return false
+	end
+	local option, left = Wornitems.wear_option(at)
+	if option == nil then
+		return true
+	end
+	left_click_wears[held.id] = left
+	if left then
+		return Mouse.click_async()
+	end
+	Inventory.interact_slot(at, option)
+	return true
+end
+
+local function click_all(slots: { [number]: Slot }, opts: EquipOptions): boolean
+	if not Inventory.open() then
+		return false
+	end
+	local list: { number } = {}
+	for at in pairs(slots) do
+		table.insert(list, at)
+	end
+	local pace = Mouse.pace
+	Mouse.pace = pace * EquipmentLayout.SWAP_MOUSE_PACE
+	local clicked = true
+	for _, at in ipairs((Inventory.pattern(list))) do
+		if slots[at] and not click_wear(at, opts) then
+			clicked = false
+			break
+		end
+	end
+	Mouse.pace = pace
+	if not clicked then
+		Mouse.cancel()
+		return false
+	end
+	return finish_clicks(opts)
 end
 
 local function wait_worn(slots: { [number]: Slot })
@@ -347,6 +374,9 @@ local function wear_items(layout: Layout, skip: { [number]: boolean }, opts: Equ
 		end
 		if next(by_inventory_slot) == nil then
 			return true
+		end
+		if attempt > 1 then
+			table.clear(left_click_wears)
 		end
 		if not click_all(by_inventory_slot, opts) then
 			return false
@@ -397,7 +427,7 @@ local function settle_ammo(layout: Layout): boolean
 						Log.log("EquipmentLayout", `equip: {label(secondary)} isn't in the inventory`)
 						return false
 					end
-					if not Inventory.open() or not Inventory.click_slot(at) or not wait_slot(ammo) then
+					if not Wornitems.wear_slot(at) or not wait_slot(ammo) then
 						Log.log("EquipmentLayout", `equip: couldn't wear {label(secondary)}`)
 						return false
 					end

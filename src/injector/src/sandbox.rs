@@ -3956,8 +3956,13 @@ assert(c and c.kind == 'item_on', 'with one it is a trip')
 assert(T.runners.item_on ~= nil)
 local Inventory = require('@volcren/inventory')
 local Minimenu = require('@volcren/minimenu')
-Inventory.hover_slot = function() end
-Minimenu.entries = function() return { { option = 'Wield' }, { option = 'Drop' } } end
+Host.item_names = function(ids) return table.create(#ids, 'Item') end
+local hovered = -1
+Inventory.hover_slot = function(slot) hovered = slot return true end
+Minimenu.entries = function()
+    local function entry(option) return { option = option, id = Inventory.ITEMS_ID, index = hovered } end
+    return { entry('Use'), entry('Wield'), entry('Drop') }
+end
 local worn_now = {}
 Inventory.interact_slot = function(slot, option)
     assert(option == 'Wield', option)

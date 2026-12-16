@@ -11,6 +11,9 @@ type Item = Item.Item
 local Boltpouch = require("@volcren/boltpouch")
 local Interact = require("@volcren/interact")
 local Inv = require("@volcren/inv")
+local Inventory = require("@volcren/inventory")
+local Log = require("@volcren/log")
+local Minimenu = require("@volcren/minimenu")
 local SidePanels = require("@volcren/side_panels")
 local Widgets = require("@volcren/widgets")
 
@@ -182,6 +185,9 @@ Wornitems.QUIVER_FILL_OPTION = "Fill"
 Wornitems.QUIVER_REMOVE_OPTION = "Quiver-Remove"
 Wornitems.SWAP_TIMEOUT_MS = 2500
 Wornitems.POLL_MS = 50
+Wornitems.WEAR_OPTIONS = table.freeze({ "Wield", "Wear", "Equip" })
+Wornitems.WEAR_OPTION_TIMEOUT_MS = 600
+Wornitems.WEAR_TIMEOUT_MS = 2500
 
 local quiver_items: { [number]: boolean } = {}
 
@@ -322,6 +328,54 @@ local function remove_secondary_ammo(): boolean
 	end
 	local removed = Boltpouch.open() and Boltpouch.remove(Boltpouch.EXTRA)
 	return Boltpouch.close() and removed
+end
+
+function Wornitems.wear_option(slot: number): (string?, boolean)
+	if not Inventory.deselect() or not Inventory.hover_slot(slot) then
+		return nil, false
+	end
+	local found: string?, left = nil, false
+	Widgets.wait_within(function(): boolean
+		for i, entry in ipairs(Minimenu.entries() or {}) do
+			if
+				entry.id == Inventory.ITEMS_ID
+				and entry.index == slot
+				and table.find(Wornitems.WEAR_OPTIONS, entry.option)
+			then
+				found, left = entry.option, i == 1
+				return true
+			end
+		end
+		return false
+	end, Wornitems.WEAR_OPTION_TIMEOUT_MS, Wornitems.POLL_MS)
+	return found, left
+end
+
+function Wornitems.wear_slot(slot: number): boolean
+	local held = Inventory.item(slot)
+	if held == nil then
+		return false
+	end
+	local same: { Item } = { held.id }
+	if held.name then
+		table.insert(same, held.name)
+	end
+	local option = Wornitems.wear_option(slot)
+	if option == nil then
+		Log.log("Wornitems", `{held.name or held.id} has no option to wear it`)
+		return false
+	end
+	if not Inventory.interact_slot(slot, option) then
+		return false
+	end
+	return Widgets.wait_within(function(): boolean
+		return Wornitems.contains_any(same)
+	end, Wornitems.WEAR_TIMEOUT_MS, Wornitems.POLL_MS)
+end
+
+function Wornitems.wear(items: Item | { Item }): boolean
+	local slot = Inventory.index_of(items)
+	return slot ~= nil and Wornitems.wear_slot(slot)
 end
 
 function Wornitems.remove(slot: number | string): boolean

@@ -59,6 +59,7 @@ local Inventory = {
 	CONTAINER = CONTAINER,
 	SIZE = SIZE,
 	GROUP = GROUP,
+	ITEMS_ID = ITEMS_ID,
 	LOCKED_SLOTS_VARBIT = 5422,
 	IGNORE_LOCKS_VARBIT = 5450,
 	shift_enabled = true,
