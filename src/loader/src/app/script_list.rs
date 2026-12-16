@@ -4,7 +4,8 @@ use gpui_kit::Size;
 
 use super::*;
 
-const MIN_ROOM: usize = 4;
+const MIN_SCRIPTS: usize = 8;
+const MIN_ROOM: usize = MIN_SCRIPTS + 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct View {
@@ -90,9 +91,11 @@ impl ScriptList {
         view
     }
 
-    pub(super) fn scroll(&mut self, rows: f32, view: View) {
+    pub(super) fn scroll(&mut self, rows: f32, view: View) -> bool {
         let rows = rows.clamp(-view.page(), view.page());
-        self.position = (self.position + rows).clamp(0.0, view.limit() as f32);
+        let before = self.position;
+        self.position = (before + rows).clamp(0.0, view.limit() as f32);
+        self.position != before
     }
 
     pub(super) fn reset(&mut self) {
@@ -118,8 +121,8 @@ mod tests {
 
     #[test]
     fn scripts_take_the_rows_the_other_entries_leave() {
-        let view = list(20).view(11, 30, None);
-        assert_eq!(view.entries(), 0..8);
+        let view = list(25).view(11, 30, None);
+        assert_eq!(view.entries(), 0..13);
         assert!(view.below() && !view.above());
     }
 
@@ -131,8 +134,14 @@ mod tests {
     }
 
     #[test]
-    fn a_short_sidebar_keeps_the_smallest_list() {
-        assert_eq!(list(8).view(11, 30, None).entries(), 0..3);
+    fn a_short_sidebar_still_lists_the_fewest_scripts_at_every_position() {
+        let mut list = list(8);
+        for position in 0..=20 {
+            list.position = position as f32;
+            let view = list.view(11, 30, None);
+            assert!(view.entries().len() >= MIN_SCRIPTS, "{position}");
+        }
+        assert_eq!(list.view(11, MIN_SCRIPTS, None).entries(), 0..MIN_SCRIPTS);
     }
 
     #[test]
@@ -176,6 +185,16 @@ mod tests {
         assert!(!view.entries().contains(&0));
     }
 
+    #[test]
+    fn a_list_at_its_end_leaves_the_wheel_to_the_sidebar() {
+        let mut list = list(8);
+        let view = list.view(11, 30, None);
+        assert!(!list.scroll(-1.0, view));
+        assert!(list.scroll(1.0, view));
+        list.position = view.limit() as f32;
+        assert!(!list.scroll(1.0, view));
+    }
+
     #[gpui_kit::test]
     fn the_wheel_and_the_arrows_move_the_list_and_settings_stays_in_view(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -187,7 +206,7 @@ mod tests {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
-                        size: size(px(900.0), px(640.0)),
+                        size: size(px(900.0), px(900.0)),
                     })),
                     ..Default::default()
                 },

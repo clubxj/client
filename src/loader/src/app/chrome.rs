@@ -513,9 +513,10 @@ impl LoaderApp {
     }
 
     fn scroll_scripts(&mut self, rows: f32, view: script_list::View, cx: &mut Context<Self>) {
-        self.chrome.script_list.scroll(rows, view);
-        cx.stop_propagation();
-        cx.notify();
+        if self.chrome.script_list.scroll(rows, view) {
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     pub(super) fn development_items(&self) -> [(&'static str, &'static str, Option<Pick>); 5] {

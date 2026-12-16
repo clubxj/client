@@ -72,7 +72,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 - Each client has its own inspectors: the one on screen lives in `LoaderApp::dev` and the others are parked by pid, so page code works on one set. Inspectors poll only for the client whose development page was opened last, so a capture keeps going while other pages are open.
 - `antiban/` changes are pushed at once to every running run, on top of the config that run was last sent, so break edits not yet sent with Update stay unsent. A task id the injector doesn't know is kept, not refused, so a newer loader's list never drops the whole config.
 - Transport types are per saved account; an account that isn't saved gets every type.
-- The sidebar's `scripts/` entries take only the rows the rest of the tree leaves (`app/script_list.rs`), so `settings/` stays in view. The room is counted in rows, so every sidebar row must stay `theme::interact_height()` tall.
+- The sidebar's `scripts/` entries take only the rows the rest of the tree leaves (`app/script_list.rs`), so `settings/` stays in view, but never fewer than `MIN_SCRIPTS`: in a shorter window the whole sidebar scrolls instead, and the list passes the wheel on to it at either end. The room is counted in rows, so every sidebar row must stay `theme::interact_height()` tall.
 
 ## Agent runs
 
