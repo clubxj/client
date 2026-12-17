@@ -600,15 +600,14 @@ impl Rules {
         let mut homeless = Vec::new();
         for rule in &self.required {
             let at = |locked: bool| {
-                layout.slots.iter().position(|slot| {
-                    slot.as_ref()
-                        .is_some_and(|item| item.locked == locked && rule.ids.contains(&item.id))
+                layout.slots.iter().enumerate().position(|(i, slot)| {
+                    !placed.contains(&i)
+                        && slot.as_ref().is_some_and(|item| {
+                            item.locked == locked && rule.ids.contains(&item.id)
+                        })
                 })
             };
-            match at(true)
-                .or_else(|| at(false))
-                .filter(|i| !placed.contains(i))
-            {
+            match at(true).or_else(|| at(false)) {
                 Some(i) => {
                     layout.slots[i] = Some(required_item(rule, known));
                     placed.push(i);
@@ -3367,6 +3366,19 @@ mod tests {
                 .unusable(&saved, "Full", &Rules::default())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn fitting_again_adds_no_more_of_an_item_required_twice() {
+        let rules = Rules {
+            required: vec![rule(&[28577], None), rule(&[28577], None)],
+            ..Default::default()
+        };
+        let mut layout = Inventory::default();
+        for _ in 0..5 {
+            assert_eq!(rules.fit_inventory(&mut layout, &Known::new()), 0);
+        }
+        assert_eq!(layout.slots.iter().flatten().count(), 2);
     }
 
     #[test]

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Point, Render, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    Pixels, Point, Render, Rgba, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window, div, prelude::FluentBuilder, px,
 };
 use injector::form::{self as spec_form};
 use serde_json::{Map, Value, json};
@@ -65,6 +65,16 @@ pub enum FieldValue {
     Loot(Box<LootValue>),
     Tasks(TasksValue),
     Layout(Option<String>),
+}
+
+impl FieldValue {
+    fn grid_mut(&mut self) -> Option<&mut GridValue> {
+        match self {
+            Self::Grid(value) => Some(value),
+            Self::Loot(value) => value.grid.as_mut(),
+            _ => None,
+        }
+    }
 }
 
 pub struct TasksValue {
@@ -311,7 +321,9 @@ impl Form {
                 let mut rules = Rules::default();
                 for field in spec_form::fields(&spec) {
                     if layout_kind(field) == Some(kind) {
-                        rules.required.extend(spec_form::required(field));
+                        let mut required = spec_form::required(field);
+                        required.retain(|rule| !rules.required.contains(rule));
+                        rules.required.extend(required);
                         rules.locked.extend(spec_form::locked(field));
                     }
                 }
@@ -884,7 +896,7 @@ fn grid_ui(
         let change = change.clone();
         move |rows: Vec<usize>, column: usize, cx: &mut App| {
             change(cx, &mut |value| {
-                if let FieldValue::Grid(value) = value {
+                if let Some(value) = value.grid_mut() {
                     for &row in &rows {
                         if let Some(pick) = value.picked.get_mut(row) {
                             *pick = column;
@@ -901,7 +913,7 @@ fn grid_ui(
             &grid.search,
             move |typed, cx| {
                 change(cx, &mut |value| {
-                    if let FieldValue::Grid(value) = value {
+                    if let Some(value) = value.grid_mut() {
                         value.query.clone_from(&typed);
                     }
                 })
@@ -963,6 +975,7 @@ fn grid_ui(
                                 .hover(|style| style.text_color(theme::FG))
                                 .on_click(move |_, _, cx| set(rows.clone(), c, cx))
                         })
+                        .test_support()
                         .into_any_element()
                 }
             };
@@ -1039,7 +1052,8 @@ fn grid_ui(
                                 this.cursor_pointer()
                                     .hover(|style| style.border_color(theme::BLUE))
                                     .on_click(move |_, _, cx| set(vec![i], c, cx))
-                            }),
+                            })
+                            .test_support(),
                     )
                 },
             );
@@ -1536,6 +1550,9 @@ fn tasks_ui(
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{TestAppContext, WindowOptions};
+
     use super::*;
 
     fn row(name: &str, qty: u64, wiki_value: u64) -> loot::Row {
@@ -1684,6 +1701,71 @@ mod tests {
             picks(&form),
             json!({ "item_a": "keep", "item_b": "skip", "item_c": "sell" })
         );
+    }
+
+    struct Harness {
+        form: Form,
+        ui: FormUi,
+        icons: Icons,
+    }
+
+    impl Render for Harness {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let layouts = Layouts::default();
+            div().size_full().child(self.form.render(
+                &mut self.ui,
+                &layouts,
+                &mut self.icons,
+                window,
+                cx,
+            ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_moves_a_drop_to_another_column(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut form = Form::new(loot_spec(json!({ "npc": 101 })), None);
+        loot(&mut form).arrived((Ok(table(vec![row("Item O", 1, 1)])), None));
+        assert_eq!(picks(&form), json!({ "item_o": "leave" }));
+        let (window, harness) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|cx: &mut Context<Harness>| {
+                    let harness = cx.weak_entity();
+                    Harness {
+                        form,
+                        ui: FormUi::new(move |cx, change| {
+                            harness
+                                .update(cx, |harness: &mut Harness, cx| {
+                                    change(&mut harness.form);
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                        icons: Icons::default(),
+                    }
+                })
+            })
+            .unwrap()
+        });
+        let mut click = |id: &'static str| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+            })
+            .unwrap();
+            harness.read_with(cx, |harness, _| picks(&harness.form))
+        };
+        assert_eq!(click("form-grid-loot-0-2"), json!({ "item_o": "other" }));
+        assert_eq!(click("form-grid-all-loot-0"), json!({ "item_o": "take" }));
+    }
+
+    #[test]
+    fn fields_requiring_the_same_item_ask_for_it_once() {
+        let bag =
+            |id: &str| json!({ "id": id, "kind": "inventory", "required": [{ "ids": [28577] }] });
+        let form = Form::new(json!({ "fields": [bag("first"), bag("second")] }), None);
+        assert_eq!(form.rules(Kind::Inventory).required.len(), 1);
     }
 
     #[test]
