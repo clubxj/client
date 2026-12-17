@@ -147,6 +147,9 @@ const LEFT_OUT: &[&str] = &[
     "Teleport Mage of Zamorak 2581",
     "Jump-into Whirlpool 25274",
     "Slide Slope 5015",
+    "Use Statue 51372",
+    "Use Statue 51373",
+    "Use Statue 51374",
 ];
 
 fn left_out(t: &Transport) -> bool {
@@ -534,6 +537,16 @@ mod tests {
         assert!(games.consumable);
         assert!(games.items.contains("3853=1"));
         assert_eq!(games.wilderness, Some(20));
+    }
+
+    #[test]
+    fn boss_statues_are_left_out_of_passages() {
+        let text = "# Origin\tDestination\tmenuOption menuTarget objectID\n\
+1439 9658 0\t1443 9681 0\tUse Statue 51373\n\
+1521 9719 0\t1390 9676 0\tPass-through Entrance 51378\n";
+        let (rows, _) = parse_file("transports", text).unwrap();
+        let far: Vec<bool> = rows.iter().map(is_far_hop).collect();
+        assert_eq!(far, [false, true]);
     }
 
     #[test]

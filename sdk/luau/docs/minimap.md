@@ -131,9 +131,9 @@ Mouse.wait()
 
 Definition:
 ```luau
-function Minimap.set_run(enabled: boolean): boolean
+function Minimap.set_run(enabled: boolean, timeout_ms: number?): boolean
 ```
-Toggles run with the orb and waits up to `RUN_TIMEOUT_MS` for `Player.is_running()` to match. `true` when already as asked or it changed.
+Toggles run with the orb and waits up to `timeout_ms` (default `RUN_TIMEOUT_MS`) for `Player.is_running()` to match. `true` when already as asked or it changed.
 
 Example:
 ```luau

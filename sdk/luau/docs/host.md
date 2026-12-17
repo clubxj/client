@@ -22,7 +22,7 @@ All are plain tables; see `host.luau` for every field.
 | `Widget` | One interface component: position, size, text, sprite, hidden, scroll, `action`, `name`, `item_id`/`item_quantity`. |
 | `ItemSlot` | `slot`, item `id`, `quantity`. |
 | `ItemChange` / `Packet` / `ScriptRun` | What `Host.on_item_change`, `Host.on_packet` and `Host.on_script` pass. |
-| `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none), `head_icons` and `view`, the world view they're in: 0 for the main map, which aboard a boat lists the sea's NPCs after the boat's own (its crew), and another boat's view for the NPCs aboard it, listed last with their tile on the main map; an index only works with the other NPC functions together with its view; players have `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
+| `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none), `head_icons` and `view`, the world view they're in: 0 for the main map, which aboard a boat lists the sea's NPCs after the boat's own (its crew), and another boat's view for the NPCs aboard it, listed last with their tile on the main map; an index only works with the other NPC functions together with its view; players have `combat_level` (-1 when it can't be read), `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
 | `NpcModel` | On-screen outline of an actor or object this frame (box corners, hull, faces). |
 | `Hitsplat` | `slot`, `kind`, `damage`, `cycle`. |
 | `Collision` | Corner `x`, `y`, `width`, `height`, `plane`, per-tile `flags`. |

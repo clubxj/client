@@ -408,7 +408,7 @@ Definition:
 ```luau
 function Player.restore_with(drink: () -> boolean, timeout_ms: number): (boolean, string?)
 ```
-Runs `drink` (a restoring click such as a pool's "Drink") and waits up to `timeout_ms` for hitpoints, prayer or run energy to rise, or all to be full. Returns `false` and why on failure. Used by `House.restore` and `Ferox.restore`.
+Runs `drink` (a restoring click such as a pool's "Drink") and waits up to `timeout_ms` for hitpoints, prayer or run energy to rise or poison to be cured, or, when not poisoned, for all to be full. Then it waits for the drinking animation to end, because the game drops a click made during it. Returns `false` and why on failure. Used by `House.restore` and `Ferox.restore`.
 
 Example:
 ```luau

@@ -31,7 +31,10 @@ pub fn npcs(memory: &impl Memory, layout: &Layout) -> Vec<Npc> {
 }
 
 pub fn players(memory: &impl Memory, layout: &Layout) -> Vec<Player> {
-    in_game(memory, layout, |m, l| world::players(m, &l.world))
+    in_game(memory, layout, |m, l| {
+        let combat_level = l.has(part::MENU_SETTINGS).then_some(l.menu.player_level);
+        world::players(m, &l.world, combat_level)
+    })
 }
 
 pub const PROJECTILE_PARTS: u64 = part::PROJECTILES | part::WORLD;

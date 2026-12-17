@@ -217,6 +217,7 @@ const SPOT_ANIM_KIND_VALUE: i32 = 2;
 pub struct Player {
     pub index: i32,
     pub name: String,
+    pub combat_level: i32,
     pub x: i32,
     pub y: i32,
     pub local_x: i32,
@@ -317,9 +318,10 @@ fn npc_fields(layout: &WorldLayout) -> [(u64, u64); 3] {
     ]
 }
 
-fn player_fields(layout: &WorldLayout) -> [(u64, u64); 3] {
+fn player_fields(layout: &WorldLayout, combat_level: Option<u32>) -> [(u64, u64); 4] {
     [
         (layout.player_name as u64, 8),
+        (combat_level.unwrap_or(0) as u64, 4),
         (PLAYER_TARGET_TILE, 8),
         (PLAYER_MOVEMENT, 4 * MOVEMENT_POSES as u64),
     ]
@@ -1026,14 +1028,18 @@ pub fn world_debug(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<Str
     Some(lines)
 }
 
-pub fn players(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<Player>> {
+pub fn players(
+    memory: &impl Memory,
+    layout: &WorldLayout,
+    combat_level: Option<u32>,
+) -> Option<Vec<Player>> {
     let (list, base) = player_list(memory, layout)?;
     actors(
         memory,
         layout,
         list,
         base,
-        &player_fields(layout),
+        &player_fields(layout, combat_level),
         |m, player, a| {
             let name = m
                 .ptr(player + layout.player_name as u64)
@@ -1044,6 +1050,9 @@ pub fn players(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<Player>
             Player {
                 index: a.index,
                 name,
+                combat_level: combat_level
+                    .and_then(|offset| m.i32(player + offset as u64))
+                    .unwrap_or(-1),
                 x: a.x,
                 y: a.y,
                 local_x: a.local_x,
@@ -1568,12 +1577,13 @@ mod tests {
             (npcs[1].id, npcs[1].name.as_str(), npcs[1].x, npcs[1].y),
             (6528, "Banker", 3163, 3490)
         );
-        let players = players(&m, &LAYOUT).unwrap();
+        let players = players(&m, &LAYOUT, None).unwrap();
         assert_eq!(
             players,
             [Player {
                 index: 780,
                 name: "gambri jani5".into(),
+                combat_level: -1,
                 x: 3162,
                 y: 3488,
                 local_x: 6464,
@@ -1612,7 +1622,7 @@ mod tests {
         let client = m.ptr(LAYOUT.module_base + LAYOUT.client as u64).unwrap();
         let view = world_view(&m, &LAYOUT, client).unwrap();
         let npc_span = actor_span(&LAYOUT, &npc_fields(&LAYOUT));
-        let player_span = actor_span(&LAYOUT, &player_fields(&LAYOUT));
+        let player_span = actor_span(&LAYOUT, &player_fields(&LAYOUT, None));
         let npcs_in = ipc::read::table_entries(&m, view + LAYOUT.npc_table as u64)
             .into_iter()
             .map(|(_, npc)| (npc, npc_span));
@@ -1637,7 +1647,7 @@ mod tests {
             };
             let decoded = (
                 npcs(&memory, &LAYOUT).unwrap(),
-                players(&memory, &LAYOUT).unwrap(),
+                players(&memory, &LAYOUT, None).unwrap(),
             );
             let reads = memory.reads.into_inner();
             let per_actor: Vec<usize> = actors

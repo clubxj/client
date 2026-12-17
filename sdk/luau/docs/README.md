@@ -35,6 +35,7 @@
 - [Varbits](varbits.md)
 - [Varps](varps.md)
 - [Walker](walker.md)
+- [Wilderness](wilderness.md)
 
 ## Main / Antiban
 
@@ -119,6 +120,7 @@
 - [Itemretrieval](itemretrieval.md)
 - [Jewellerybox](jewellerybox.md)
 - [Lamp](lamp.md)
+- [LunarChest](lunar_chest.md)
 - [Minecart](minecart.md)
 - [Minigames](minigames.md)
 - [Mounted](mounted.md)

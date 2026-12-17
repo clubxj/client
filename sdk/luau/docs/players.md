@@ -1,6 +1,6 @@
 # Players
 
-Finding and interacting with players. A `PlayerInfo` has `index`, `name`, world `x`, `y` and scene `local_x`, `local_y`. Names match case-insensitively.
+Finding and interacting with players. A `PlayerInfo` has `index`, `name`, `combat_level`, world `x`, `y` and scene `local_x`, `local_y`. Names match case-insensitively.
 
 ```luau
 local Players = require("@volcren/players")

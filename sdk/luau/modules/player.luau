@@ -267,14 +267,22 @@ function Player.restore_with(drink: () -> boolean, timeout_ms: number): (boolean
 		local prayer, max_prayer = Player.prayer()
 		return hp == max_hp and prayer == max_prayer and (Player.run_energy() or 0) >= 100
 	end
+	local function ill(): boolean
+		local state = Player.poison()
+		return state ~= nil and state ~= "healthy"
+	end
 	local hp, prayer, run = levels()
+	local was_ill = ill()
 	if not drink() then
 		return false, "couldn't drink from it"
 	end
 	local deadline = time() + timeout_ms
 	while true do
 		local h, p, r = levels()
-		if h > hp or p > prayer or r > run or full() then
+		if h > hp or p > prayer or r > run or (was_ill and not ill()) or (not was_ill and full()) then
+			while Player.is_animating() and time() < deadline do
+				sleep(50)
+			end
 			return true, nil
 		end
 		if time() >= deadline then

@@ -35,7 +35,6 @@ Gravestone.MAP_GROUP = 595
 Gravestone.MAP_CLOSE = { child = 37, index = 1 }
 Gravestone.MAP_ORB = { group = 160, child = 49, option = "Floating World Map" }
 
-Gravestone.LOOT_OPTION = "Loot"
 Gravestone.CHECK_OPTION = "Check"
 Gravestone.TAKE_ALL_OPTION = "Take-All"
 Gravestone.TAKE_OPTION = "Take"
@@ -45,7 +44,6 @@ Gravestone.FULL = "not everything fits in the inventory"
 Gravestone.UNPAID = "the fee wasn't paid"
 
 Gravestone.OPEN_TIMEOUT_MS = 5000
-Gravestone.LOOT_TIMEOUT_MS = 3000
 Gravestone.TAKE_TIMEOUT_MS = 3000
 Gravestone.UNLOCK_TIMEOUT_MS = 4000
 Gravestone.MAP_TIMEOUT_MS = 4000
@@ -266,14 +264,8 @@ function Gravestone.loot(max_fee: number?): (boolean, string?)
 	if not Gravestone.exists() then
 		return false, "there is no grave"
 	end
-	if not Gravestone.is_open() then
-		local npc = Gravestone.npc()
-		if npc == nil then
-			return false, "the grave isn't nearby"
-		end
-		if Npcs.interact(npc, Gravestone.LOOT_OPTION) and emptied(Gravestone.LOOT_TIMEOUT_MS) then
-			return true, nil
-		end
+	if not Gravestone.is_open() and Gravestone.npc() == nil then
+		return false, "the grave isn't nearby"
 	end
 	if not Gravestone.open() then
 		return false, "the grave didn't open"

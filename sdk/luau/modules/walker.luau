@@ -1193,7 +1193,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 			end
 		end
 		local server = movement()
-		local moving = Player.destination() ~= nil
+		local moving = live_flag() ~= nil
 			or here.x ~= u.from.x
 			or here.y ~= u.from.y
 			or (server ~= nil and server.moving)

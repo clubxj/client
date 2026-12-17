@@ -202,7 +202,7 @@ function Minimap.set_zoom(zoom: number): boolean
 	return false
 end
 
-function Minimap.set_run(enabled: boolean): boolean
+function Minimap.set_run(enabled: boolean, timeout_ms: number?): boolean
 	if Player.is_running() == enabled then
 		return true
 	end
@@ -217,7 +217,7 @@ function Minimap.set_run(enabled: boolean): boolean
 	if
 		Widgets.wait_within(function(): boolean
 			return Player.is_running() == enabled
-		end, Minimap.RUN_TIMEOUT_MS, 50)
+		end, timeout_ms or Minimap.RUN_TIMEOUT_MS, 50)
 	then
 		return true
 	end

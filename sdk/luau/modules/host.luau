@@ -679,6 +679,7 @@ export type ChatMessage = {
 export type PlayerInfo = {
 	index: number,
 	name: string,
+	combat_level: number,
 	x: number,
 	y: number,
 	local_x: number,

@@ -9,14 +9,13 @@ local Gravestone = require("@volcren/gravestone")
 Rules the game enforces:
 - **Timer.** A grave lasts 15 minutes. The timer stops while logged out, idle for over 10 seconds or with the grave's interface open. After that the items are at Death's Office, for a higher fee.
 - **Fee.** Items worth 100,000 coins or more sit in the paid section until its fee is paid, from Death's Coffer or else the bank.
+- **"Loot" pays by itself.** The grave's "Loot" option takes the fee from the bank without asking or showing it, so nothing here uses it.
 - **Discarding.** The interface can discard items for good to lower the fee. Nothing here does that.
 - **Another death** adds to the same grave, at its old place.
 - **Instances.** The grave appears outside the instance, not always where expected.
 - **Food and potions** aren't kept in it.
 
 [ItemRetrieval](itemretrieval.md) is the separate interface of bosses whose keeper holds the items.
-
-**Not run live yet:** `unlock` and taking from the paid section. They follow the client's own interface scripts.
 
 ## Constants
 
@@ -37,7 +36,6 @@ Gravestone.NPC_BASES = { 9857, 10112 }
 Gravestone.MAP_GROUP = 595
 Gravestone.MAP_CLOSE = { child = 37, index = 1 }
 Gravestone.MAP_ORB = { group = 160, child = 49, option = "Floating World Map" }
-Gravestone.LOOT_OPTION = "Loot"
 Gravestone.CHECK_OPTION = "Check"
 Gravestone.TAKE_ALL_OPTION = "Take-All"
 Gravestone.TAKE_OPTION = "Take"
@@ -45,7 +43,6 @@ Gravestone.UNLOCK_OPTION = "Unlock"
 Gravestone.FULL = "not everything fits in the inventory"
 Gravestone.UNPAID = "the fee wasn't paid"
 Gravestone.OPEN_TIMEOUT_MS = 5000
-Gravestone.LOOT_TIMEOUT_MS = 3000
 Gravestone.TAKE_TIMEOUT_MS = 3000
 Gravestone.UNLOCK_TIMEOUT_MS = 4000
 Gravestone.MAP_TIMEOUT_MS = 4000
@@ -299,7 +296,7 @@ Definition:
 ```luau
 function Gravestone.loot(max_fee: number?): (boolean, string?)
 ```
-Empties the grave, which has to be loaded. Picks "Loot" first, and opens the interface only when something is left: pays the fee when it is at most `max_fee` (default 0, so it never pays unless told to), then takes the paid section before the free one.
+Empties the grave, which has to be loaded, through its interface: pays the fee when it is at most `max_fee` (default 0, so it never pays unless told to), then takes the paid section before the free one.
 
 Returns true once the grave is gone, else false and a reason: `Gravestone.FULL` when not everything fits (bank and come back), `Gravestone.UNPAID` when the fee is over `max_fee` or wasn't paid (the free items are still taken), or another text.
 
