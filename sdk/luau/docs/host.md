@@ -1845,7 +1845,7 @@ Definition:
 ```luau
 Host.sleep: (ms: number) -> ()
 ```
-Pauses the script; item and packet callbacks run meanwhile.
+Pauses the script; item and packet callbacks run meanwhile. Like every wait here, it rounds fractions of a millisecond up, so a time worked out from `Host.time` can be passed as it is; a negative time is an error.
 
 Example:
 ```luau

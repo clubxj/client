@@ -878,6 +878,28 @@ impl mlua::FromLua for PacketId {
     }
 }
 
+struct Millis(u32);
+
+impl Millis {
+    fn duration(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.0.into())
+    }
+}
+
+impl mlua::FromLua for Millis {
+    fn from_lua(value: mlua::Value, lua: &Lua) -> mlua::Result<Self> {
+        let ms = f64::from_lua(value, lua)?;
+        if (0.0..=f64::from(u32::MAX)).contains(&ms) {
+            Ok(Self(ms.ceil() as u32))
+        } else {
+            Err(mlua::Error::RuntimeError(format!(
+                "{ms} is not a time in milliseconds from 0 to {}",
+                u32::MAX
+            )))
+        }
+    }
+}
+
 fn named_opcode(layouts: &[Layout], name: Name) -> Option<u16> {
     layouts
         .iter()
@@ -1678,14 +1700,8 @@ pub fn run_with_modules(
     let pump = events.clone();
     s.set(
         "wait_item_change",
-        lua.create_function(move |lua, ms: u64| {
-            Ok(pump_events(
-                lua,
-                &pump,
-                std::time::Duration::from_millis(ms),
-                &Until::ItemChange,
-            )?
-            .is_some())
+        lua.create_function(move |lua, ms: Millis| {
+            Ok(pump_events(lua, &pump, ms.duration(), &Until::ItemChange)?.is_some())
         })?,
     )?;
     let registry = events.clone();
@@ -1730,7 +1746,7 @@ pub fn run_with_modules(
     s.set(
         "wait_packet",
         lua.create_function(
-            move |lua, (ids, ms, sent): (Vec<PacketId>, u64, Option<bool>)| {
+            move |lua, (ids, ms, sent): (Vec<PacketId>, Millis, Option<bool>)| {
                 let (previous, since, filter) = {
                     let mut events = pump.borrow_mut();
                     let opcodes =
@@ -1747,12 +1763,7 @@ pub fn run_with_modules(
                         filter,
                     )
                 };
-                let found = pump_events(
-                    lua,
-                    &pump,
-                    std::time::Duration::from_millis(ms),
-                    &Until::Packet(filter, since),
-                );
+                let found = pump_events(lua, &pump, ms.duration(), &Until::Packet(filter, since));
                 let mut events = pump.borrow_mut();
                 events.waiting = previous;
                 events.refresh_packets(pid)?;
@@ -1789,7 +1800,7 @@ pub fn run_with_modules(
     let pump = events.clone();
     s.set(
         "wait_script",
-        lua.create_function(move |lua, (ids, ms): (Vec<i32>, u64)| {
+        lua.create_function(move |lua, (ids, ms): (Vec<i32>, Millis)| {
             let ids = script_ids("wait_script", ids)?;
             let (previous, since) = {
                 let mut events = pump.borrow_mut();
@@ -1803,12 +1814,7 @@ pub fn run_with_modules(
                     events.scripts.as_ref().map_or(0, ScriptWatcher::written),
                 )
             };
-            let found = pump_events(
-                lua,
-                &pump,
-                std::time::Duration::from_millis(ms),
-                &Until::Script(ids, since),
-            );
+            let found = pump_events(lua, &pump, ms.duration(), &Until::Script(ids, since));
             let mut events = pump.borrow_mut();
             events.waiting_scripts = previous;
             events.refresh_scripts(pid)?;
@@ -1828,8 +1834,8 @@ pub fn run_with_modules(
     let pump = events;
     s.set(
         "sleep",
-        lua.create_function(move |lua, ms: u64| {
-            let time = std::time::Duration::from_millis(ms);
+        lua.create_function(move |lua, ms: Millis| {
+            let time = ms.duration();
             if pump.borrow().watching() {
                 pump_events(lua, &pump, time, &Until::Time)?;
             } else {
@@ -2329,8 +2335,8 @@ pub fn run_with_modules(
     s.input_async("key_down_async", key_input(true))?;
     s.input_async("key_up_async", key_input(false))?;
     let worker = s.worker.clone();
-    s.action("sleep_async", move |_, ms: u32| {
-        Ok(queue(&worker, Job::Wait(ms)))
+    s.action("sleep_async", move |_, ms: Millis| {
+        Ok(queue(&worker, Job::Wait(ms.0)))
     })?;
     s.with_worker("input_busy", |worker, (): ()| {
         worker.is_some_and(Worker::busy)
@@ -4804,6 +4810,33 @@ assert(not T.failed_lately(piece))
         let (_, result) = run_lines("sleep(50)");
         assert!(result.is_ok());
         assert!(start.elapsed() >= std::time::Duration::from_millis(50));
+    }
+
+    #[test]
+    fn times_take_fractions_rounded_up_and_refuse_what_is_not_a_time() {
+        let lua = Lua::new();
+        let read = |code: &str| lua.load(code).eval::<Millis>().map(|ms| ms.0);
+        for (code, ms) in [
+            ("0", 0),
+            ("50", 50),
+            ("0.2", 1),
+            ("1199.4", 1200),
+            ("4294967295", u32::MAX),
+        ] {
+            assert_eq!(read(code).unwrap(), ms, "{code}");
+        }
+        for code in ["-1", "-0.5", "0/0", "math.huge", "4294967296", "{}", "nil"] {
+            assert!(read(code).is_err(), "{code}");
+        }
+        let (_, result) = run_lines("sleep(1.5) sleep(time() % 1)");
+        assert!(result.is_ok(), "{result:?}");
+        let (_, result) = run_lines("sleep(-1)");
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("-1 is not a time in milliseconds")
+        );
     }
 
     #[test]

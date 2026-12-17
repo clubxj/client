@@ -137,9 +137,9 @@ local function duration(min: number, max: number, dir: Dir?): number
 	if dir == "mean" then
 		ms = Random.int(min, max)
 	elseif dir == "right" then
-		ms = Random.trunc(Random.right(min, max))
+		ms = Random.right(min, max)
 	else
-		ms = Random.trunc(Random.left(min, max))
+		ms = Random.left(min, max)
 	end
 	return math.max(0, ms)
 end

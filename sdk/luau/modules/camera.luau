@@ -387,7 +387,7 @@ local function zoom_burst(): number
 end
 
 local function zoom_pause(): number
-	return math.round(between(Camera.ZOOM_PAUSE_MS, 1 - zoom_pace()))
+	return between(Camera.ZOOM_PAUSE_MS, 1 - zoom_pace())
 end
 
 local function zoom_notches(target: number, current: number, overshoot: number): number
@@ -407,7 +407,7 @@ local function queue_notches(count: number, down: boolean, spin: boolean)
 			local gap = if spin and i <= 3
 				then Random.float(Camera.ZOOM_SPIN_START_MS[1], Camera.ZOOM_SPIN_START_MS[2])
 				else mean * Random.float(0.6, 1.4)
-			sleep_async(math.max(1, math.round(gap)))
+			sleep_async(gap)
 		end
 		Mouse.scroll_async(1, down)
 	end

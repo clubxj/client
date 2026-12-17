@@ -178,7 +178,7 @@ function BankRefill.refill(): (boolean, string?)
 		end
 		local rest = BankRefill.CONSUME_MS - (Host.time() - used_at)
 		if rest > 0 and #BankRefill.needed() > 0 then
-			Host.sleep(math.floor(rest) + Random.int(20, 250))
+			Host.sleep(rest + Random.int(20, 250))
 		end
 	end
 	return true, nil
