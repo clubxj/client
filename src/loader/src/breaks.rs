@@ -1,16 +1,18 @@
 use std::time::{Duration, Instant};
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{
-    App, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    App, Div, InteractiveElement, IntoElement, ParentElement, Pixels, Size,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use injector::antiban::{Break, Config, Sleep};
 use injector::form::BreakPlan;
 
+use crate::app::ICON_CLEAR;
 use crate::ui::fields::{self, NumberField, Range, TextField};
 use crate::ui::theme;
 use crate::ui::widgets;
@@ -88,6 +90,7 @@ pub struct Ui {
     with: WithConfig,
     numbers: HashMap<(usize, usize), NumberField>,
     time: Option<TextField>,
+    size: Rc<Cell<Size<Pixels>>>,
 }
 
 impl Ui {
@@ -96,6 +99,7 @@ impl Ui {
             with: Rc::new(with),
             numbers: HashMap::new(),
             time: None,
+            size: Rc::default(),
         }
     }
 
@@ -112,12 +116,14 @@ struct Number {
     scale: f64,
     range: Range,
     suffix: &'static str,
+    width: f32,
 }
 
 impl Number {
-    const fn new(scale: f64, min: f64, max: f64, suffix: &'static str) -> Self {
+    const fn new(scale: f64, min: f64, max: f64, suffix: &'static str, width: f32) -> Self {
         Self {
             scale,
+            width,
             range: Range {
                 min,
                 max,
@@ -129,10 +135,10 @@ impl Number {
     }
 }
 
-const INTERVAL: Number = Number::new(MINUTE_MS, 1.0, 1440.0, " min");
-const LENGTH: Number = Number::new(MINUTE_MS, 1.0, 1440.0, " min");
-const PERCENT: Number = Number::new(0.01, 0.0, 100.0, "%");
-const SLEEP_LENGTH: Number = Number::new(HOUR_MS, 0.1, 24.0, " h");
+const INTERVAL: Number = Number::new(MINUTE_MS, 1.0, 1440.0, " min", MINUTES_WIDTH);
+const LENGTH: Number = Number::new(MINUTE_MS, 1.0, 1440.0, " min", MINUTES_WIDTH);
+const PERCENT: Number = Number::new(0.01, 0.0, 100.0, "%", PERCENT_WIDTH);
+const SLEEP_LENGTH: Number = Number::new(HOUR_MS, 0.1, 24.0, " h", MINUTES_WIDTH);
 
 type Field = fn(&mut Config, usize) -> Option<&mut Option<f64>>;
 
@@ -168,7 +174,7 @@ fn number(
             .input(enabled)
             .stepper(false)
             .suffix(div().text_color(theme::COMMENT).child(number.suffix))
-            .w(px(NUMBER_WIDTH)),
+            .w(px(number.width)),
     )
 }
 
@@ -181,6 +187,7 @@ fn auto_number(
     number_of: Number,
     enabled: bool,
     field: Field,
+    stacked: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
@@ -202,8 +209,13 @@ fn auto_number(
     .tooltip("Picked from the account's biometrics");
     div()
         .flex()
-        .items_center()
-        .gap(theme::ITEM_GAP)
+        .map(|this| {
+            if stacked {
+                this.flex_col().items_start().gap(px(2.0))
+            } else {
+                this.items_center().gap(theme::ITEM_GAP)
+            }
+        })
         .child(auto)
         .when_some(value, |this, value| {
             this.child(number(
@@ -219,9 +231,18 @@ fn auto_number(
         })
 }
 
-const ACTIONS_WIDTH: f32 = 70.0;
 const VISIBLE_ROWS: usize = 5;
-const NUMBER_WIDTH: f32 = 80.0;
+const MINUTES_WIDTH: f32 = 80.0;
+const PERCENT_WIDTH: f32 = 64.0;
+const AUTO_WIDTH: f32 = 48.0;
+const CHANCE_WIDTH: f32 = AUTO_WIDTH + 8.0 + PERCENT_WIDTH;
+const STACKED_CHANCE_WIDTH: f32 = PERCENT_WIDTH;
+const COLUMN_GAP: f32 = 12.0;
+const REMOVE_LABEL: &str = "Remove";
+
+fn table_width(chance: f32, remove: Pixels) -> Pixels {
+    px(2.0 * MINUTES_WIDTH + 2.0 * chance + 4.0 * COLUMN_GAP) + remove
+}
 
 pub fn header() -> Div {
     div()
@@ -286,11 +307,10 @@ fn sleep_logout(config: &mut Config, _: usize) -> Option<&mut Option<f64>> {
     Some(&mut config.sleeps.first_mut()?.logout_chance)
 }
 
-fn cell(child: impl IntoElement) -> Div {
+fn cell(width: f32, child: impl IntoElement) -> Div {
     div()
         .flex_1()
-        .min_w_0()
-        .overflow_hidden()
+        .min_w(px(width))
         .flex()
         .items_center()
         .child(child)
@@ -301,12 +321,29 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
     let bar = section_bar(ui, enabled, "breaks", |config| &mut config.breaks_enabled);
     ui.numbers
         .retain(|&(row, _), _| row == SLEEP_ROW || row < config.breaks.len());
+    let labelled_remove = widgets::icon_button_width(window, &[(ICON_CLEAR, REMOVE_LABEL)]);
+    let icon_remove = widgets::icon_only_width(window, &[ICON_CLEAR]);
+    let measured = ui.size.get().width;
+    let compact = measured >= table_width(STACKED_CHANCE_WIDTH, icon_remove)
+        && measured < table_width(CHANCE_WIDTH, labelled_remove);
+    let (chance_width, remove_width) = if compact {
+        (STACKED_CHANCE_WIDTH, icon_remove)
+    } else {
+        (CHANCE_WIDTH, labelled_remove)
+    };
+    let row_height = if compact {
+        theme::interact_height() * 2.0 + px(8.0)
+    } else {
+        theme::row_height()
+    };
+    let line = || div().flex().items_center().gap(px(COLUMN_GAP));
     let head = ["Every", "Length", "Randomness", "Log out"]
         .into_iter()
-        .fold(
-            div().flex().h(theme::row_height()).items_center(),
-            |head, label| head.child(cell(widgets::strong(label))),
-        );
+        .zip([MINUTES_WIDTH, MINUTES_WIDTH, chance_width, chance_width])
+        .fold(line().h(theme::row_height()), |head, (label, width)| {
+            head.child(cell(width, widgets::strong(label)))
+        })
+        .child(div().flex_none().w(remove_width));
     let mut body = div().flex().flex_col();
     for (i, b) in config.breaks.iter().enumerate() {
         let remove = ui.change(move |config| {
@@ -314,64 +351,85 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
                 config.breaks.remove(i);
             }
         });
-        let row = div()
-            .flex()
-            .h(theme::row_height())
-            .items_center()
+        let remove_button = if compact {
+            widgets::icon_only_button(
+                ("remove-break", i),
+                ICON_CLEAR,
+                remove_width,
+                enabled,
+                move |_, _, cx| remove(cx),
+            )
+            .tooltip(widgets::tooltip(REMOVE_LABEL))
+        } else {
+            widgets::icon_button(
+                ("remove-break", i),
+                ICON_CLEAR,
+                REMOVE_LABEL,
+                remove_width,
+                enabled,
+                move |_, _, cx| remove(cx),
+            )
+        };
+        let row = line()
+            .h(row_height)
             .when(i % 2 == 1, |this| this.bg(theme::BG_FLOAT))
-            .child(cell(number(
-                ui,
-                (i, 0),
-                b.interval,
-                INTERVAL,
-                enabled,
-                move |config| break_field(config, i, 0),
-                window,
-                cx,
-            )))
-            .child(cell(number(
-                ui,
-                (i, 1),
-                b.length,
-                LENGTH,
-                enabled,
-                move |config| break_field(config, i, 1),
-                window,
-                cx,
-            )))
-            .child(cell(auto_number(
-                ui,
-                (i, 2),
-                b.randomness,
-                0.33,
-                PERCENT,
-                enabled,
-                break_randomness,
-                window,
-                cx,
-            )))
-            .child(cell(auto_number(
-                ui,
-                (i, 3),
-                b.logout_chance,
-                0.05,
-                PERCENT,
-                enabled,
-                break_logout,
-                window,
-                cx,
-            )))
-            .child(
-                div()
-                    .w(px(ACTIONS_WIDTH))
-                    .flex_none()
-                    .child(widgets::button(
-                        ("remove-break", i),
-                        "Remove",
-                        enabled,
-                        move |_, _, cx| remove(cx),
-                    )),
-            );
+            .child(cell(
+                MINUTES_WIDTH,
+                number(
+                    ui,
+                    (i, 0),
+                    b.interval,
+                    INTERVAL,
+                    enabled,
+                    move |config| break_field(config, i, 0),
+                    window,
+                    cx,
+                ),
+            ))
+            .child(cell(
+                MINUTES_WIDTH,
+                number(
+                    ui,
+                    (i, 1),
+                    b.length,
+                    LENGTH,
+                    enabled,
+                    move |config| break_field(config, i, 1),
+                    window,
+                    cx,
+                ),
+            ))
+            .child(cell(
+                chance_width,
+                auto_number(
+                    ui,
+                    (i, 2),
+                    b.randomness,
+                    0.33,
+                    PERCENT,
+                    enabled,
+                    break_randomness,
+                    compact,
+                    window,
+                    cx,
+                ),
+            ))
+            .child(cell(
+                chance_width,
+                auto_number(
+                    ui,
+                    (i, 3),
+                    b.logout_chance,
+                    0.05,
+                    PERCENT,
+                    enabled,
+                    break_logout,
+                    compact,
+                    window,
+                    cx,
+                ),
+            ))
+            .child(remove_button);
         body = body.child(row);
     }
     let add = ui.change(|config| {
@@ -384,17 +442,30 @@ pub fn breaks_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
     });
     let body_height =
         VISIBLE_ROWS as f32 * (f32::from(theme::row_height()) + f32::from(theme::LINE_GAP));
-    div()
+    let table = div()
         .flex()
         .flex_col()
-        .child(bar)
-        .child(head.pr(px(ACTIONS_WIDTH)))
+        .min_w(table_width(chance_width, remove_width))
+        .child(head)
         .child(
             div()
                 .id("breaks-edit")
                 .h(px(body_height))
                 .overflow_y_scrollbar()
                 .child(body),
+        );
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .child(widgets::measure(ui.size.clone()))
+        .child(bar)
+        .child(
+            div()
+                .id("breaks-table")
+                .w_full()
+                .overflow_x_scrollbar()
+                .child(table),
         )
         .child(
             div()
@@ -501,6 +572,7 @@ pub fn sleeps_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
             SLEEP_LENGTH,
             enabled,
             sleep_length,
+            false,
             window,
             cx,
         ))
@@ -513,6 +585,7 @@ pub fn sleeps_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
             PERCENT,
             enabled,
             sleep_randomness,
+            false,
             window,
             cx,
         ))
@@ -525,6 +598,7 @@ pub fn sleeps_editor(config: &mut Config, ui: &mut Ui, window: &mut Window, cx: 
             PERCENT,
             enabled,
             sleep_logout,
+            false,
             window,
             cx,
         ));
