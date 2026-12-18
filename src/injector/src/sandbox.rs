@@ -314,7 +314,8 @@ fn to_lua<T: Serialize>(lua: &Lua, value: &T) -> mlua::Result<mlua::Value> {
         value,
         SerializeOptions::new()
             .serialize_none_to_null(false)
-            .serialize_unit_to_null(false),
+            .serialize_unit_to_null(false)
+            .set_array_metatable(false),
     )
 }
 
@@ -2521,6 +2522,19 @@ mod tests {
         );
         let error = shape(&format!("{{ {base}, layer = 'hud' }}")).unwrap_err();
         assert!(error.to_string().contains("unknown overlay layer \"hud\""));
+    }
+
+    #[test]
+    fn host_lists_are_plain_tables_scripts_can_clone() {
+        let lua = Lua::new();
+        lua.globals()
+            .set("value", to_lua(&lua, &vec!["a", "b"]).unwrap())
+            .unwrap();
+        let cloned: mlua::Table = lua
+            .load("assert(getmetatable(value) == nil) return table.clone(value)")
+            .eval()
+            .unwrap();
+        assert_eq!(cloned.raw_len(), 2);
     }
 
     #[test]
