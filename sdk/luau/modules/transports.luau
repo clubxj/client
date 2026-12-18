@@ -2426,11 +2426,15 @@ local function charges(id: number): number
 	return count
 end
 
+local function charge_rank(id: number): number
+	local count = charges(id)
+	return if count == 0 then math.huge else count
+end
+
 local function fewest_charges(takes: { [number]: number }): number
 	local fewest = math.huge
 	for id in takes do
-		local count = charges(id)
-		fewest = math.min(fewest, if count == 0 then math.huge else count)
+		fewest = math.min(fewest, charge_rank(id))
 	end
 	return fewest
 end
@@ -2443,7 +2447,7 @@ local function settle_tokens(
 ): ({ ItemToken }?, { [number]: number })
 	local best: { ItemToken }? = nil
 	local best_takes: { [number]: number } = {}
-	local best_charges = -1
+	local best_charges = math.huge
 	for _, from_bank in { false, true } do
 		for _, tokens in ipairs(alternatives) do
 			local takes: { [number]: number } = {}
@@ -2470,7 +2474,7 @@ local function settle_tokens(
 			if all and not from_bank then
 				return tokens, takes
 			end
-			if all and fewest_charges(takes) > best_charges then
+			if all and (best == nil or fewest_charges(takes) < best_charges) then
 				best, best_takes, best_charges = tokens, takes, fewest_charges(takes)
 			end
 		end
@@ -3250,14 +3254,15 @@ local function find_held(ids: { number }): (any?, number?)
 		{ Transports.INVENTORY, "@volcren/inventory" },
 		{ Transports.WORN, "@volcren/wornitems" },
 	}
+	local module: string?, slot: number?, fewest = nil, nil, math.huge
 	for _, m in ipairs(modules) do
 		for _, item in ipairs(Host.item_container(m[1] :: number) or {}) do
-			if wanted[item.id] then
-				return lib(m[2] :: string), item.slot
+			if wanted[item.id] and (module == nil or charge_rank(item.id) < fewest) then
+				module, slot, fewest = m[2] :: string, item.slot, charge_rank(item.id)
 			end
 		end
 	end
-	return nil, nil
+	return if module ~= nil then lib(module) else nil, slot
 end
 
 local function item_options(module: any, slot: number): ({ string }, boolean)

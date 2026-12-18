@@ -448,7 +448,7 @@ Definition:
 ```luau
 function Transports.use_item(choice: Choice): (boolean, boolean?)
 ```
-Uses a teleport item (`kind = "item"`: jewellery, capes, crystals, tablets; the data's `teleportation_items`) held in the inventory or worn. `choice.spell` is the item's name and `choice.option` the destination ("Burthorpe"; a destination behind several menus is written "Fishing Teleports: Fishing Guild"; nil for an item with one). How the destination is picked, in order:
+Uses a teleport item (`kind = "item"`: jewellery, capes, crystals, tablets; the data's `teleportation_items`) held in the inventory or worn; of several pieces the row allows, the one with the fewest charges is used (by the `(n)` in its name; none comes last, then the inventory before the worn one). `choice.spell` is the item's name and `choice.option` the destination ("Burthorpe"; a destination behind several menus is written "Fishing Teleports: Fishing Guild"; nil for an item with one). How the destination is picked, in order:
 
 1. The row's item is written with an option in brackets (`Teleport to House tablet (Outside): Outside the house`): the data adds these rows only when that option isn't the item's left-click default (varbit 4744 for the house tablet), so the option of that name is clicked when the menu has one. An item whose own name ends in brackets (`Enchanted lyre (i)`) has no such option and goes on to 2.
 2. The item's own menu names it (a crystal's "Lletya"): that option is clicked.
@@ -613,7 +613,7 @@ What to take out of the open bank so that a walk from `from` to `goal` can use t
 
 It plans like `Walker.walk`, hop by hop up to `Walker.TRANSPORT_HOPS` with `Walker.PREFER_HOUSE` unless `options` says otherwise, calling `Transports.choose` with `options.held` set to everything in the inventory, worn, in the rune pouch and in the bank.
 
-Each hop takes what it is short of from the bank: a teleport item or piece of jewellery, a spell's runes (plain before combination), a fare, the item an `item_on` passage uses, a fairy ring's Dramen or Lunar staff while `Fairyring.needs_staff`, a balloon's log, and an axe for a canoe once a station has said it keeps none. Of the pieces a row allows, the bank's with the most charges is taken (by the `(n)` in its name; none counts as unlimited). A spell's runes, a balloon's log and a consumable item are used up before the next hop is planned, except a piece left with charges.
+Each hop takes what it is short of from the bank: a teleport item or piece of jewellery, a spell's runes (plain before combination), a fare, the item an `item_on` passage uses, a fairy ring's Dramen or Lunar staff while `Fairyring.needs_staff`, a balloon's log, and an axe for a canoe once a station has said it keeps none. Of the pieces a row allows, the bank's with the fewest charges is taken (by the `(n)` in its name; none counts as unlimited, so it comes last). A spell's runes, a balloon's log and a consumable item are used up before the next hop is planned, except a piece left with charges.
 
 Worn items are never suggested: a staff in the bank doesn't stand in for runes, and a light source that only works worn isn't taken.
 
