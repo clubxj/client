@@ -547,14 +547,9 @@ impl LoaderApp {
         node.color = Some(run.state().color());
         node.folds = true;
         node.children = run
-            .tools_tabs()
+            .tabs()
             .into_iter()
-            .map(|(tab, name)| {
-                Node::page(
-                    (Page::Run(RunPage::Tools(tab)), Some(run.id)),
-                    &name.to_lowercase(),
-                )
-            })
+            .map(|(tab, name)| Node::page((Page::Run(tab), Some(run.id)), &name.to_lowercase()))
             .collect();
         node
     }
@@ -1507,7 +1502,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
 fn running_on(app: &mut LoaderApp, pid: u32) {
     super::sessions::populated(app);
     app.focus_client = Some(pid);
-    app.page = Page::Run(RunPage::Tools(ToolsTab::Trackers));
+    app.page = Page::Run(RunPage::Overview);
     app.active_run = app.live_run_on(pid).map(|run| run.id);
 }
 

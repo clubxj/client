@@ -1382,7 +1382,6 @@ enum ToolsTab {
     Inventory,
     Prayer,
     Breaks,
-    Trackers,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

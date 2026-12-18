@@ -77,25 +77,27 @@ impl Controls {
     }
 }
 
-const TOOLS_TABS: [(ToolsTab, &str); 6] = [
-    (ToolsTab::Settings, "Settings"),
-    (ToolsTab::Equipment, "Equipment"),
-    (ToolsTab::Inventory, "Inventory"),
-    (ToolsTab::Prayer, "Prayer"),
-    (ToolsTab::Breaks, "Breaks"),
-    (ToolsTab::Trackers, "Trackers"),
+const RUN_TABS: [(RunPage, &str); 6] = [
+    (RunPage::Overview, "Overview"),
+    (RunPage::Tools(ToolsTab::Settings), "Settings"),
+    (RunPage::Tools(ToolsTab::Equipment), "Equipment"),
+    (RunPage::Tools(ToolsTab::Inventory), "Inventory"),
+    (RunPage::Tools(ToolsTab::Prayer), "Prayer"),
+    (RunPage::Tools(ToolsTab::Breaks), "Breaks"),
 ];
 
 impl Run {
-    pub(super) fn tools_tabs(&self) -> Vec<(ToolsTab, &'static str)> {
+    pub(super) fn tabs(&self) -> Vec<(RunPage, &'static str)> {
         let has = |kind: Kind| self.form.as_ref().is_some_and(|f| f.has_layout(kind));
-        TOOLS_TABS
+        let live = self.is_live();
+        RUN_TABS
             .into_iter()
             .filter(|&(tab, _)| match tab {
-                ToolsTab::Equipment => has(Kind::Equipment),
-                ToolsTab::Inventory => has(Kind::Inventory),
-                ToolsTab::Prayer => has(Kind::Prayer),
-                ToolsTab::Settings | ToolsTab::Breaks | ToolsTab::Trackers => true,
+                RunPage::Overview => true,
+                RunPage::Tools(ToolsTab::Equipment) => live && has(Kind::Equipment),
+                RunPage::Tools(ToolsTab::Inventory) => live && has(Kind::Inventory),
+                RunPage::Tools(ToolsTab::Prayer) => live && has(Kind::Prayer),
+                RunPage::Tools(ToolsTab::Settings | ToolsTab::Breaks) => live,
             })
             .collect()
     }
@@ -126,10 +128,11 @@ impl LoaderApp {
             .as_ref()
             .map_or("Start", |f| f.submit_label())
             .to_owned();
-        let tabs = run.tools_tabs();
-        let tools_tab = match sub {
-            RunPage::Tools(tab) if tabs.iter().any(|&(shown, _)| shown == tab) => tab,
-            _ => ToolsTab::Settings,
+        let tabs = run.tabs();
+        let sub = if tabs.iter().any(|&(shown, _)| shown == sub) {
+            sub
+        } else {
+            RunPage::Overview
         };
         let run_id = run.id;
         let restartable = !running && !waiting && !run.agent;
@@ -278,41 +281,50 @@ impl LoaderApp {
         } else {
             widgets::tab_strip()
         };
-        let strip = tabs.iter().fold(strip_frame, |strip, &(tab, label)| {
-            strip.child(
-                widgets::tab_value(
-                    ("tools-tab", tab as usize),
-                    label,
-                    tab == tools_tab,
-                    cx.listener(move |app, _: &ClickEvent, _, cx| {
-                        app.go(Page::Run(RunPage::Tools(tab)), Some(run_id));
-                        cx.notify();
+        let strip = tabs
+            .iter()
+            .enumerate()
+            .fold(strip_frame, |strip, (i, &(tab, label))| {
+                strip.child(
+                    widgets::tab_value(
+                        ("run-tab", i),
+                        label,
+                        tab == sub,
+                        cx.listener(move |app, _: &ClickEvent, _, cx| {
+                            app.go(Page::Run(tab), Some(run_id));
+                            cx.notify();
+                        }),
+                    )
+                    .when(stack, |this| {
+                        this.w(widest_tab.max(width)).flex().justify_center()
                     }),
                 )
-                .when(stack, |this| {
-                    this.w(widest_tab.max(width)).flex().justify_center()
-                }),
-            )
-        });
-        let settings = matches!(sub, RunPage::Tools(_));
-        let (body, scroll) = match sub {
+            });
+        let settings = tabs.len() > 1;
+        let (content, scroll) = match sub {
             RunPage::Overview => (
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
-                    .mt(px(16.0))
                     .child(self.render_run_overview(run_id))
-                    .when(!waiting, |this| this.child(self.render_loot())),
+                    .when(!waiting, |this| {
+                        this.child(self.render_loot()).child(self.render_stats())
+                    })
+                    .into_any_element(),
                 0,
             ),
-            RunPage::Tools(_) => (
-                div().mt(px(8.0)).child(
-                    widgets::tab_content()
-                        .child(self.render_tools_tab(tools_tab, run_id, window, cx)),
-                ),
-                1 + tools_tab as usize,
+            RunPage::Tools(tab) => (
+                self.render_tools_tab(tab, run_id, window, cx),
+                1 + tab as usize,
             ),
+        };
+        let body = if settings {
+            div()
+                .mt(px(8.0))
+                .child(widgets::tab_content().child(content))
+        } else {
+            div().mt(px(16.0)).child(content)
         };
         let status = div()
             .flex()
@@ -523,7 +535,6 @@ impl LoaderApp {
                 }
             }
             ToolsTab::Breaks => self.render_breaks(window, cx).into_any_element(),
-            ToolsTab::Trackers => self.render_stats().into_any_element(),
         };
         if !unknown.is_empty() {
             self.describe_items(unknown);
@@ -857,8 +868,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             fakes::on_page(app, id, RunPage::Overview);
         }),
         ("run-stats", |app| {
-            let id = fakes::running(app, RunPage::Tools(ToolsTab::Settings));
-            fakes::on_page(app, id, RunPage::Tools(ToolsTab::Trackers));
+            let id = fakes::running(app, RunPage::Overview);
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
             let skill = |name: &str, level, xp| crate::xp::SkillXp {
                 name: name.into(),
