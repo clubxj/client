@@ -464,15 +464,33 @@ pub struct Item {
     pub variants: Vec<i32>,
 }
 
+const STACK_MAX: i32 = 200;
+const STACK_MIN: i32 = 10;
+
+fn stack_range(quantity: i32) -> (i32, i32) {
+    let max = ((quantity + 99) / 100 * 100).max(STACK_MAX);
+    let tenth = quantity / 10;
+    let min = if tenth >= 100 {
+        tenth / 100 * 100
+    } else {
+        (tenth / 10 * 10).max(STACK_MIN)
+    };
+    (min, max)
+}
+
 impl Item {
     pub fn read(id: i32, quantity: i32, name: String, stackable: bool) -> Self {
-        let amount = if stackable { quantity } else { 1 };
+        let (min, max) = if stackable {
+            stack_range(quantity)
+        } else {
+            (1, 1)
+        };
         Item {
             id,
             name,
             stackable,
-            min: amount,
-            max: amount,
+            min,
+            max,
             doses: None,
             locked: false,
             ids: Vec::new(),
@@ -3214,7 +3232,7 @@ mod tests {
     fn different_layouts_of_one_name_are_renamed_after_their_script() {
         let mut by_script = ByScript::default();
         let bosses = by_script.entry("Bosses".into()).or_default();
-        bosses.inventory.push(inventory("Main", 100));
+        bosses.inventory.push(inventory("Main", 5000));
         bosses.prayer.push(prayer("Main", &["piety"]));
         bosses.prayer.push(prayer("Boost", &["rigour"]));
         let miner = by_script.entry("Miner".into()).or_default();
@@ -3328,12 +3346,29 @@ mod tests {
     }
 
     #[test]
-    fn a_read_stack_wants_exactly_its_amount() {
+    fn a_read_stack_restocks_below_a_tenth_and_tops_up_to_the_next_hundred() {
+        let ranges: Vec<_> = [5000, 1347, 400, 347, 150, 50, 1]
+            .into_iter()
+            .map(stack_range)
+            .collect();
+        assert_eq!(
+            ranges,
+            [
+                (500, 5000),
+                (100, 1400),
+                (40, 400),
+                (30, 400),
+                (10, 200),
+                (10, 200),
+                (10, 200)
+            ]
+        );
+        assert_eq!((item(4151, 1, false).min, item(4151, 1, false).max), (1, 1));
         let old = item(995, 1000, true);
-        assert_eq!((old.min, old.max), (1000, 1000));
+        assert_eq!((old.min, old.max), (100, 1000));
         assert!(!old.locked && old.doses.is_none());
         let value = old.to_value();
-        assert_eq!(value["min"], 1000);
+        assert_eq!(value["min"], 100);
         assert_eq!(value["ids"], json!([995]));
         assert_eq!(value["doses"], Value::Null);
         assert_eq!(
