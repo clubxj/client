@@ -564,7 +564,6 @@ function Walker.distance(a: Tile, b: Tile): number
 end
 
 Walker.MINIMAP_REACH = 0.8
-Walker.MINIMAP_CHANCE = 0.05
 Walker.MINIMAP_ZOOM_MIN = 4
 Walker.MINIMAP_ZOOM_HIGHER_CHANCE = 0.25
 Walker.SHORTER_CHANCE = 0.2
@@ -1496,7 +1495,6 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 						and Walker.on_minimap(t)
 						and clear(t)
 				end
-				local want_map = Biometrics.random_boolean(Walker.MINIMAP_CHANCE)
 				local function pick(): (number?, number?)
 					look()
 					local screen = farthest_shown(p.tiles, from, last, clickable)
@@ -1517,7 +1515,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 					if screen and screen < last and randomize and Biometrics.random_boolean(Walker.SHORTER_CHANCE) then
 						screen = shorter(p.tiles, from, screen, clickable)
 					end
-					local map = if screen == nil or want_map then farthest_shown(p.tiles, from, last, on_map) else nil
+					local map = if screen == nil then farthest_shown(p.tiles, from, last, on_map) else nil
 					return screen, map
 				end
 				local began = time()
@@ -1540,7 +1538,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 						return false
 					end
 					local clicked: number? = nil
-					local use_map = map ~= nil and (on_screen == nil or want_map)
+					local use_map = map ~= nil
 					if use_map and Walker.click_minimap(p.tiles[map :: number]) then
 						clicked = map
 					end
