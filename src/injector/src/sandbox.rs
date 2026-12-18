@@ -4491,7 +4491,7 @@ assert(#items == 1 and items[1].id == 772 and items[1].quantity == 1, 'the staff
     }
 
     #[test]
-    fn withdrawals_take_the_jewellery_with_the_most_charges() {
+    fn withdrawals_take_the_jewellery_with_the_fewest_charges() {
         chooser_test(
             r#"
 local Bankmain = require('@volcren/bankmain')
@@ -4506,8 +4506,8 @@ stage.rows = {
 }
 stage.bank = { { id = 3867, quantity = 1, slot = 0 }, { id = 3853, quantity = 1, slot = 1 } }
 items = T.withdrawals(home, far) :: any
-assert(#items == 1 and items[1].id == 3853, 'the necklace with the most charges')
-stage.inventory = { { id = 3853, quantity = 1, slot = 0 } }
+assert(#items == 1 and items[1].id == 3867, 'the necklace with the fewest charges')
+stage.inventory = { { id = 3867, quantity = 1, slot = 0 } }
 assert(#(T.withdrawals(home, far) :: any) == 0, 'one held is enough')
 "#,
         );
