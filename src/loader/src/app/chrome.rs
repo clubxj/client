@@ -1250,7 +1250,7 @@ impl LoaderApp {
             Page::Accounts => self.render_accounts(window, cx),
             Page::Account(index, tab) => self.render_account_page(index, tab, window, cx),
             Page::Feedback(tab) => self.render_feedback(tab, window, cx),
-            Page::Inbox => self.render_inbox(),
+            Page::Inbox => self.render_inbox(window, cx),
             Page::Antiban => self.render_antiban(cx),
             Page::Settings(tab) => self.render_settings(tab, window, cx),
         }

@@ -1,12 +1,17 @@
 use super::*;
 
+use gpui_kit::Entity;
+use gpui_kit::component::Sizable;
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement;
 
-use crate::api::models::{Message, Messages, MessagesRead};
+use crate::api::models::{Message, MessageReplied, MessageReply, Messages, MessagesRead};
 use crate::ui::{theme, widgets};
 
 const POLL_EVERY: Duration = Duration::from_secs(5 * 60);
 const REPORTS_READ_AFTER: Duration = Duration::from_secs(15);
+const MAX_REPLY_CHARS: usize = 4000;
+const REPLY_ROWS: (usize, usize) = (2, 10);
 
 #[derive(Default)]
 pub(super) struct Inbox {
@@ -21,11 +26,15 @@ pub(super) struct Inbox {
     error: Option<String>,
     next_fetch: Option<Instant>,
     fetch: u64,
+    replies: HashMap<i64, Entity<TextareaState>>,
+    sending: Option<i64>,
+    reply_error: Option<(i64, String)>,
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Arrivals {
     titles: Vec<String>,
+    answered: Vec<String>,
     credited: bool,
     reports: bool,
 }
@@ -52,16 +61,20 @@ impl Inbox {
             .iter()
             .filter(|m| m.read_at.is_none())
             .collect();
-        let new: Vec<&&Message> = unread
+        let (answered, sent): (Vec<&Message>, Vec<&Message>) = unread
             .iter()
-            .filter(|m| self.loaded && !self.fresh.contains(&m.id))
-            .collect();
+            .copied()
+            .filter(|m| self.loaded && !self.fresh.contains(&m.activity))
+            .partition(|m| m.answered());
         let arrivals = Arrivals {
-            titles: new.iter().map(|m| m.title.clone()).collect(),
-            credited: new.iter().any(|m| m.microcredits > 0),
+            titles: sent.iter().map(|m| m.title.clone()).collect(),
+            answered: answered.iter().map(|m| m.title.clone()).collect(),
+            credited: sent.iter().any(|m| m.microcredits > 0),
             reports: self.loaded && list.unread_reports > self.unread_reports,
         };
-        self.fresh.extend(unread.iter().map(|m| m.id));
+        self.fresh.extend(unread.iter().map(|m| m.activity));
+        self.replies
+            .retain(|id, _| list.messages.iter().any(|m| m.id == *id && m.open()));
         self.unread = list.unread;
         self.unread_reports = list.unread_reports;
         self.messages = list.messages;
@@ -79,7 +92,19 @@ impl Inbox {
         if self.marking || self.mark_failed || self.unread == 0 {
             return None;
         }
-        self.messages.first().map(|m| m.id)
+        self.messages.first().map(|m| m.activity)
+    }
+
+    fn replied(&mut self, message: i64, result: Result<MessageReplied, ApiError>) {
+        self.sending = None;
+        match result {
+            Ok(_) => {
+                self.replies.remove(&message);
+                self.reply_error = None;
+                self.next_fetch = None;
+            }
+            Err(error) => self.reply_error = Some((message, error.to_string())),
+        }
     }
 
     fn marked(&mut self, result: Result<MessagesRead, ApiError>) {
@@ -127,6 +152,11 @@ impl LoaderApp {
                         "New message from the VOLCREN team: {title}. Open inbox/ to read it."
                     ));
                 }
+                for title in &arrivals.answered {
+                    self.info(format!(
+                        "The VOLCREN team replied to {title}. Open inbox/ to read it."
+                    ));
+                }
                 if arrivals.reports {
                     self.info(
                         "Something new on your reports. Click the reports badge to read it on the website.",
@@ -145,6 +175,70 @@ impl LoaderApp {
         if fetch == self.inbox.fetch {
             self.inbox.marked(result);
         }
+    }
+
+    pub(super) fn message_replied(
+        &mut self,
+        fetch: u64,
+        message: i64,
+        result: Result<MessageReplied, ApiError>,
+    ) {
+        if fetch == self.inbox.fetch {
+            self.inbox.replied(message, result);
+            self.poll_inbox();
+        }
+    }
+
+    fn send_reply(&mut self, message: i64, cx: &App) {
+        let Some(input) = self.inbox.replies.get(&message) else {
+            return;
+        };
+        let body = input.read(cx).value().trim().to_owned();
+        if body.is_empty() || self.inbox.sending.is_some() {
+            return;
+        }
+        self.inbox.sending = Some(message);
+        self.inbox.reply_error = None;
+        let fetch = self.inbox.fetch;
+        self.api_job(move |api| Event::MessageReplied {
+            fetch,
+            message,
+            result: api.reply_message(message, &body),
+        });
+    }
+
+    fn reply_input(
+        &mut self,
+        message: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        if let Some(input) = self.inbox.replies.get(&message) {
+            return input.clone();
+        }
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(REPLY_ROWS.0, REPLY_ROWS.1)
+                .placeholder("Reply to the VOLCREN team")
+        });
+        cx.subscribe_in(
+            &input,
+            window,
+            |_, input, event: &InputEvent, window, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let text = input.read(cx).value().to_string();
+                if text.chars().count() > MAX_REPLY_CHARS {
+                    let limited: String = text.chars().take(MAX_REPLY_CHARS).collect();
+                    input.update(cx, |state, cx| state.set_value(limited, window, cx));
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        self.inbox.replies.insert(message, input.clone());
+        input
     }
 
     pub(super) fn render_inbox_badge(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -174,7 +268,11 @@ impl LoaderApp {
         })
     }
 
-    pub(super) fn render_inbox(&mut self) -> AnyElement {
+    pub(super) fn render_inbox(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some(up_to) = self.inbox.to_mark() {
             self.inbox.marking = true;
             let fetch = self.inbox.fetch;
@@ -182,6 +280,16 @@ impl LoaderApp {
                 fetch,
                 result: api.read_messages(up_to),
             });
+        }
+        let open: Vec<i64> = self
+            .inbox
+            .messages
+            .iter()
+            .filter(|m| m.open())
+            .map(|m| m.id)
+            .collect();
+        for id in open {
+            self.reply_input(id, window, cx);
         }
         let inbox = &self.inbox;
         let status = if let Some(error) = &inbox.error {
@@ -193,10 +301,38 @@ impl LoaderApp {
         } else {
             None
         };
-        let cards = inbox
+        let cards: Vec<Div> = inbox
             .messages
             .iter()
-            .map(|message| message_card(message, inbox.fresh.contains(&message.id)));
+            .map(|message| {
+                let card = message_card(message, inbox.fresh.contains(&message.activity));
+                let Some(input) = inbox.replies.get(&message.id) else {
+                    return card;
+                };
+                let id = message.id;
+                let sending = inbox.sending == Some(id);
+                let can_send = inbox.sending.is_none() && !input.read(cx).value().trim().is_empty();
+                let error = inbox
+                    .reply_error
+                    .as_ref()
+                    .filter(|(failed, _)| *failed == id)
+                    .map(|(_, error)| widgets::error(format!("Couldn't send the reply: {error}")));
+                card.child(Textarea::new(input).small().w_full().disabled(sending))
+                    .child(
+                        widgets::button(
+                            ("inbox-reply", id as usize),
+                            if sending { "Sending…" } else { "Reply" },
+                            can_send,
+                            cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                app.send_reply(id, cx);
+                                cx.notify();
+                            }),
+                        )
+                        .self_start(),
+                    )
+                    .children(error)
+            })
+            .collect();
         div()
             .id("inbox-page")
             .size_full()
@@ -265,6 +401,11 @@ fn message_card(message: &Message, fresh: bool) -> Div {
                 .child(widgets::weak(crate::feedback::short_time(&message.created_at)).flex_none()),
         )
         .child(div().child(message.body.clone()))
+        .children(message.replies.iter().map(reply_card))
+        .when(
+            message.conversation && message.closed_at.is_some(),
+            |this| this.child(widgets::weak("This conversation is closed.")),
+        )
         .when(message.microcredits > 0, |this| {
             this.child(
                 div()
@@ -278,6 +419,37 @@ fn message_card(message: &Message, fresh: bool) -> Div {
         })
 }
 
+fn reply_card(reply: &MessageReply) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(theme::LINE_GAP)
+        .p(theme::ITEM_GAP)
+        .border_1()
+        .border_color(if reply.from_team {
+            theme::BORDER
+        } else {
+            theme::BLUE
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme::ITEM_GAP)
+                .child(
+                    widgets::strong(if reply.from_team {
+                        "VOLCREN team"
+                    } else {
+                        "You"
+                    })
+                    .flex_1(),
+                )
+                .child(widgets::weak(crate::feedback::short_time(&reply.created_at)).flex_none()),
+        )
+        .child(div().child(reply.body.clone()))
+}
+
 #[cfg(test)]
 fn message(id: i64, title: &str, microcredits: i64, read: bool) -> Message {
     Message {
@@ -287,6 +459,29 @@ fn message(id: i64, title: &str, microcredits: i64, read: bool) -> Message {
         microcredits,
         created_at: "2026-12-12T09:30:00.000+00:00".into(),
         read_at: read.then(|| "2026-12-12T10:00:00.000+00:00".into()),
+        conversation: false,
+        closed_at: None,
+        activity: id,
+        replies: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+fn conversation(id: i64, activity: i64, replies: &[(bool, &str)], read: bool) -> Message {
+    Message {
+        conversation: true,
+        activity,
+        replies: replies
+            .iter()
+            .enumerate()
+            .map(|(i, &(from_team, body))| MessageReply {
+                id: i as i64 + 1,
+                from_team,
+                body: body.into(),
+                created_at: "2026-12-12T11:00:00.000+00:00".into(),
+            })
+            .collect(),
+        ..message(id, "How is it going?", 0, read)
     }
 }
 
@@ -301,10 +496,23 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             app.page = Page::Inbox;
             app.inbox.received(Messages {
                 messages: vec![
+                    conversation(
+                        4,
+                        9,
+                        &[
+                            (false, "Running fine, thanks."),
+                            (true, "Glad to hear it. Anything missing?"),
+                        ],
+                        false,
+                    ),
                     message(3, "Sorry for the outage", 5_000_000, false),
+                    Message {
+                        closed_at: Some("2026-12-12T12:00:00.000+00:00".into()),
+                        ..conversation(1, 1, &[(false, "All good.")], true)
+                    },
                     message(2, "Welcome to VOLCREN", 0, true),
                 ],
-                unread: 1,
+                unread: 2,
                 unread_reports: 2,
             });
             app.inbox.marking = true;
@@ -372,6 +580,50 @@ mod tests {
         inbox.reports_opened(now);
         assert!(!inbox.due(now));
         assert!(inbox.due(now + REPORTS_READ_AFTER));
+    }
+
+    #[test]
+    fn a_team_answer_to_a_read_conversation_is_announced_as_a_reply() {
+        let mut inbox = Inbox::default();
+        inbox.received(list(vec![conversation(1, 1, &[], false)]));
+        let arrivals = inbox.received(list(vec![conversation(
+            1,
+            5,
+            &[(false, "Hi"), (true, "Hello")],
+            false,
+        )]));
+        assert_eq!(arrivals.answered, ["How is it going?"]);
+        assert!(arrivals.titles.is_empty());
+        assert!(inbox.fresh.contains(&5));
+    }
+
+    #[test]
+    fn reading_marks_up_to_the_newest_activity_shown() {
+        let mut inbox = Inbox::default();
+        inbox.received(list(vec![
+            conversation(2, 7, &[(true, "Hello")], false),
+            message(3, "B", 0, false),
+        ]));
+        assert_eq!(inbox.to_mark(), Some(7));
+    }
+
+    #[test]
+    fn a_sent_reply_fetches_again_and_a_failed_one_keeps_its_error() {
+        let mut inbox = Inbox {
+            sending: Some(2),
+            next_fetch: Some(Instant::now() + POLL_EVERY),
+            ..Inbox::default()
+        };
+        inbox.replied(
+            2,
+            Err(ApiError::Refused("This conversation is closed.".into())),
+        );
+        assert_eq!(inbox.sending, None);
+        assert!(inbox.reply_error.as_ref().is_some_and(|(id, _)| *id == 2));
+        assert!(!inbox.due(Instant::now()));
+        inbox.replied(2, Ok(MessageReplied { id: 9 }));
+        assert_eq!(inbox.reply_error, None);
+        assert!(inbox.due(Instant::now()));
     }
 
     #[test]

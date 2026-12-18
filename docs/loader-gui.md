@@ -157,7 +157,8 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 ## Inbox
 
 - `inbox/` shows the account's messages from the team (`GET /launcher/messages`, `database/CLAUDE.md`). It polls at sign-in and every 5 minutes from `tick`, so a hidden or minimised window checks again once it draws. A message that arrives between polls is logged, and one that brings CREDIT refreshes the balance.
-- Opening the page marks read only up to the newest message it shows (`POST /launcher/messages/read`), which clears the badge on the website too. Messages unread when they arrived stay marked new until sign-out.
+- Opening the page marks read only up to the newest activity it shows (`POST /launcher/messages/read`), which clears the badge on the website too. A message is marked new by its activity, so a team answer to one already read is new again and is logged as a reply; messages unread when they arrived stay marked new until sign-out.
+- A conversation that isn't closed has a reply box (`POST /launcher/messages/:id/replies`); sending one fetches the inbox again at once.
 - The same poll returns how many of the account's reports have something new (`unread_reports`). Their badge opens `/reports/unread` on the website, where conversations are read and written; the loader can't mark them read, so it polls again shortly after the click.
 
 ## Notifications

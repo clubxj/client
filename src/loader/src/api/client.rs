@@ -11,9 +11,9 @@ use super::{
     error::{ApiError, ErrorBody},
     models::{
         Achievement, AgentBeat, AgentSession, Announced, Ended, Heartbeat, Impersonation, Me,
-        Messages, MessagesRead, Quote, RecentSession, RecentSessions, Redeemed, Removed, Report,
-        Reported, Scored, ScriptContent, ScriptList, ScriptManifest, StartedSession, Stats,
-        StoreScript,
+        MessageReplied, Messages, MessagesRead, Quote, RecentSession, RecentSessions, Redeemed,
+        Removed, Report, Reported, Scored, ScriptContent, ScriptList, ScriptManifest,
+        StartedSession, Stats, StoreScript,
     },
 };
 
@@ -245,6 +245,13 @@ impl Api {
         self.post(
             "/launcher/messages/read",
             &serde_json::json!({ "up_to": up_to }),
+        )
+    }
+
+    pub fn reply_message(&self, message: i64, body: &str) -> Result<MessageReplied, ApiError> {
+        self.post(
+            &format!("/launcher/messages/{message}/replies"),
+            &serde_json::json!({ "body": body }),
         )
     }
 

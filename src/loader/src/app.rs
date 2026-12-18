@@ -181,6 +181,11 @@ enum Event {
         fetch: u64,
         result: Result<crate::api::models::MessagesRead, ApiError>,
     },
+    MessageReplied {
+        fetch: u64,
+        message: i64,
+        result: Result<crate::api::models::MessageReplied, ApiError>,
+    },
     Scripts {
         fetch: u64,
         offset: usize,
@@ -3363,6 +3368,11 @@ impl LoaderApp {
                 },
                 Event::Messages { fetch, result } => self.messages_loaded(fetch, result),
                 Event::MessagesRead { fetch, result } => self.messages_read(fetch, result),
+                Event::MessageReplied {
+                    fetch,
+                    message,
+                    result,
+                } => self.message_replied(fetch, message, result),
                 Event::Scripts { fetch, offset, result } => {
                     if fetch == self.store.fetch {
                         self.scripts_loaded(offset, result);

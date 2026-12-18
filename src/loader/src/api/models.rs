@@ -114,6 +114,36 @@ pub struct Message {
     pub created_at: String,
     #[serde(default)]
     pub read_at: Option<String>,
+    #[serde(default)]
+    pub conversation: bool,
+    #[serde(default)]
+    pub closed_at: Option<String>,
+    pub activity: i64,
+    #[serde(default)]
+    pub replies: Vec<MessageReply>,
+}
+
+impl Message {
+    pub fn open(&self) -> bool {
+        self.conversation && self.closed_at.is_none()
+    }
+
+    pub fn answered(&self) -> bool {
+        self.replies.last().is_some_and(|reply| reply.from_team)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct MessageReply {
+    pub id: i64,
+    pub from_team: bool,
+    pub body: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct MessageReplied {
+    pub id: i64,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
