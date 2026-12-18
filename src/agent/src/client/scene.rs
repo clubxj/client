@@ -307,8 +307,12 @@ pub fn locs(request: i32, view_id: i32) -> Result<Locs, Unavailable> {
     if read::current_game_state(&memory, layout) != Some(game_state::LOGGED_IN) {
         return Err(Unavailable::NotInGame);
     }
-    let view = view(&memory, rules, (view_id != ipc::state::OWN_VIEW).then_some(view_id))
-        .ok_or(Unavailable::NotInGame)?;
+    let view = view(
+        &memory,
+        rules,
+        (view_id != ipc::state::OWN_VIEW).then_some(view_id),
+    )
+    .ok_or(Unavailable::NotInGame)?;
     let definitions = super::definitions::get()?;
     let s = &rules.scene;
     let planes = match request & locs_request::PLANES {

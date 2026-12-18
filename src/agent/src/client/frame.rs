@@ -75,10 +75,7 @@ unsafe fn hook_draw(app: u64) {
     match detour.enable() {
         Ok(()) => {
             ACTIVE.store(true, Ordering::Release);
-            agent_log!(
-                "Frame draw step hooked at +{:#x}.",
-                address - base
-            );
+            agent_log!("Frame draw step hooked at +{:#x}.", address - base);
         }
         Err(error) => agent_log!("Failed to enable the frame draw step hook: {error}."),
     }

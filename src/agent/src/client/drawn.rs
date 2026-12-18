@@ -38,20 +38,8 @@ type Draw = unsafe extern "system" fn(
     u64,
     u8,
 ) -> u64;
-type PlacedDraw = unsafe extern "system" fn(
-    u64,
-    u64,
-    u64,
-    i32,
-    i32,
-    i32,
-    i32,
-    u64,
-    i32,
-    u64,
-    u64,
-    u8,
-) -> u64;
+type PlacedDraw =
+    unsafe extern "system" fn(u64, u64, u64, i32, i32, i32, i32, u64, i32, u64, u64, u8) -> u64;
 type Pass = unsafe extern "system" fn(u64, u64, u64, u64) -> u8;
 type AnimationHeight = unsafe extern "system" fn(u64) -> i32;
 
@@ -362,7 +350,11 @@ pub unsafe fn hook(module_base: u64, rule: Render, animation_slot: u32) {
     let (draw, pass) = (DRAW.get_or_init(|| draw), PASS.get_or_init(|| pass));
     detour::enable_both(pass, draw, "model draw", "Model draws hooked");
     let Some(placed) = rule.placed_draw.and_then(|placed| {
-        detour::create::<PlacedDraw>(module_base + placed as u64, placed_draw, "placed model draw")
+        detour::create::<PlacedDraw>(
+            module_base + placed as u64,
+            placed_draw,
+            "placed model draw",
+        )
     }) else {
         return;
     };

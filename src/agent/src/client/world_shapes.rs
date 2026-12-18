@@ -60,9 +60,7 @@ pub fn create(pid: u32) {
             world_shapes::SIZE as u32,
             PCSTR(name.as_ptr().cast()),
         ) else {
-            agent_log!(
-                "Cannot create the world shapes mapping; world drawings are off."
-            );
+            agent_log!("Cannot create the world shapes mapping; world drawings are off.");
             return;
         };
         let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, world_shapes::SIZE);

@@ -48,7 +48,9 @@ pub unsafe fn unload(events: &[HANDLE]) {
     unhook_all();
 
     if !wait_for_hook_calls() {
-        agent_log!("Cannot unload: a hook call is still running. agent stays loaded with its hooks off.");
+        agent_log!(
+            "Cannot unload: a hook call is still running. agent stays loaded with its hooks off."
+        );
         return;
     }
 

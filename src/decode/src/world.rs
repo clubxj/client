@@ -556,7 +556,11 @@ fn actors<M: Memory, T>(
 type ActorList = ((u64, u64, i32), (i32, i32));
 
 fn npc_list(memory: &impl Memory, layout: &WorldLayout) -> Option<ActorList> {
-    npc_list_in(memory, layout, world_view(memory, layout, client(memory, layout)?)?)
+    npc_list_in(
+        memory,
+        layout,
+        world_view(memory, layout, client(memory, layout)?)?,
+    )
 }
 
 fn npc_list_in(memory: &impl Memory, layout: &WorldLayout, view: u64) -> Option<ActorList> {
@@ -578,7 +582,9 @@ fn npc_lists(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<(ActorLis
         .chain(std::iter::once(TOP_LEVEL_VIEW))
         .filter(|&view| view != own);
     for view in others {
-        if let Some(list) = table_get(memory, views, view).and_then(|v| npc_list_in(memory, layout, v)) {
+        if let Some(list) =
+            table_get(memory, views, view).and_then(|v| npc_list_in(memory, layout, v))
+        {
             lists.push((list, view));
         }
     }

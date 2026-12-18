@@ -130,7 +130,9 @@ impl MemoryManager {
         let event_name = wide(&frame_event_name(pid));
         let frame_event = unsafe { CreateEventW(None, false, false, PCWSTR(event_name.as_ptr())) }
             .unwrap_or_else(|error| {
-                agent_log!("Cannot create the frame event ({error}); overlays fall back to polling.");
+                agent_log!(
+                    "Cannot create the frame event ({error}); overlays fall back to polling."
+                );
                 HANDLE::default()
             });
 

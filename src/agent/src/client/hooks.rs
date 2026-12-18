@@ -336,7 +336,10 @@ unsafe fn draw_frame() {
             });
         }
 
-        if cursor != cursor_style::OFF && mouse.0 != ipc::MOUSE_UNSEEN && mouse.1 != ipc::MOUSE_UNSEEN {
+        if cursor != cursor_style::OFF
+            && mouse.0 != ipc::MOUSE_UNSEEN
+            && mouse.1 != ipc::MOUSE_UNSEEN
+        {
             let (mouse_x, mouse_y) = (mouse.0 - offset_x, mouse.1 - offset_y_top_down);
             if mouse_x > -1 && mouse_y > -1 && mouse_x < width && mouse_y < height {
                 draw_cursor(

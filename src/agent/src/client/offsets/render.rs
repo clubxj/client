@@ -107,5 +107,3 @@ pub fn find_render(pe: &Pe) -> Result<Render, ScanError> {
         transient,
     })
 }
-
-
