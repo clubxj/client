@@ -1314,6 +1314,7 @@ pub struct Editor<L> {
     pub reading: bool,
     pub error: Option<String>,
     pub invalid: Option<String>,
+    pub same_as: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1321,6 +1322,22 @@ pub struct Editors {
     pub equipment: Editor<Equipment>,
     pub inventory: Editor<Inventory>,
     pub prayer: Editor<Prayer>,
+}
+
+impl Editors {
+    pub fn same_as(&self) -> Option<&str> {
+        self.equipment
+            .same_as
+            .as_deref()
+            .or(self.inventory.same_as.as_deref())
+            .or(self.prayer.same_as.as_deref())
+    }
+
+    pub fn answer_same(&mut self, layouts: &mut Layouts, save: bool) {
+        self.equipment.answer_same(&mut layouts.equipment, save);
+        self.inventory.answer_same(&mut layouts.inventory, save);
+        self.prayer.answer_same(&mut layouts.prayer, save);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1351,6 +1368,7 @@ impl<L: Layout> Editor<L> {
         self.selected = None;
         self.selected_in_pouch = false;
         self.error = None;
+        self.same_as = None;
     }
 
     pub fn finish_read(&mut self, result: Result<Read, String>, apply: impl FnOnce(&mut L, Read)) {
@@ -1381,6 +1399,32 @@ impl<L: Layout> Editor<L> {
     fn begin_read(&mut self) {
         self.reading = true;
         self.error = None;
+    }
+
+    fn identical(&self, saved: &[L]) -> Option<String> {
+        saved
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| Some(i) != self.index)
+            .find(|(_, layout)| {
+                let mut renamed = (*layout).clone();
+                renamed.set_name(self.draft.name().to_owned());
+                renamed == self.draft
+            })
+            .map(|(_, layout)| layout.name().to_owned())
+    }
+
+    fn ask_save(&mut self, saved: &mut Vec<L>) {
+        self.same_as = self.identical(saved);
+        if self.same_as.is_none() {
+            self.save(saved);
+        }
+    }
+
+    fn answer_same(&mut self, saved: &mut Vec<L>, save: bool) {
+        if self.same_as.take().is_some() && save {
+            self.save(saved);
+        }
     }
 
     fn save(&mut self, saved: &mut Vec<L>) {
@@ -1520,7 +1564,7 @@ impl<L: Layout> Editor<L> {
                     .flex()
                     .gap(theme::ITEM_GAP)
                     .child(
-                        button("layout-save", "Save", can_save, Editor::save)
+                        button("layout-save", "Save", can_save, Editor::ask_save)
                             .when(!can_save, |this| this.tooltip(widgets::tooltip(refusal))),
                     )
                     .child(button(
@@ -3644,6 +3688,28 @@ mod tests {
             }),
             ["A", ""]
         );
+    }
+
+    #[test]
+    fn saving_a_copy_of_another_layout_asks_first() {
+        let mut saved = vec![prayer("A", &["piety"]), prayer("B", &["rigour"])];
+        let mut editor: Editor<Prayer> = Editor::default();
+        editor.open(&saved, None);
+        editor.draft = prayer("C", &["piety"]);
+        editor.ask_save(&mut saved);
+        assert_eq!(editor.same_as.as_deref(), Some("A"));
+        assert_eq!(saved.len(), 2);
+        editor.answer_same(&mut saved, false);
+        assert_eq!(editor.same_as, None);
+        assert_eq!(saved.len(), 2);
+        editor.ask_save(&mut saved);
+        editor.answer_same(&mut saved, true);
+        assert_eq!(saved.len(), 3);
+        editor.open(&saved, Some(1));
+        editor.draft.set_name("D".into());
+        editor.ask_save(&mut saved);
+        assert_eq!(editor.same_as, None);
+        assert_eq!(saved[1].name, "D");
     }
 
     #[test]

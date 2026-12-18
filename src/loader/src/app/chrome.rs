@@ -1418,6 +1418,7 @@ impl LoaderApp {
             [
                 self.render_start_prompt(window, cx),
                 self.render_warning(window, cx),
+                self.render_same_layout(window, cx),
             ]
             .into_iter()
             .flatten()

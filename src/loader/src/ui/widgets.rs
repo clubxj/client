@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    App, ClickEvent, DispatchPhase, Div, ElementId, FontWeight, HitboxBehavior,
-    InteractiveElement, IntoElement, ParentElement, Pixels, ScrollEvent, SharedString, Size,
-    Stateful, StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, font,
-    prelude::FluentBuilder, px,
+    App, ClickEvent, DispatchPhase, Div, ElementId, FontWeight, HitboxBehavior, InteractiveElement,
+    IntoElement, ParentElement, Pixels, ScrollEvent, SharedString, Size, Stateful,
+    StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, font, prelude::FluentBuilder,
+    px,
 };
 
 use super::theme;
@@ -121,6 +121,28 @@ pub fn icon_button(
         .gap(ICON_GAP)
         .child(self::icon(icon))
         .child(label.into())
+        .when(enabled, |this| this.on_click(on_click))
+}
+
+pub fn icon_only_width(window: &Window, icons: &[&str]) -> Pixels {
+    icons
+        .iter()
+        .map(|icon| shaped_width(window, icon, theme::MONO.into(), theme::heading(), false))
+        .fold(px(0.0), Pixels::max)
+        + theme::BUTTON_PADDING * 2.0
+}
+
+pub fn icon_only_button(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    width: Pixels,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    button_frame(id, enabled, false)
+        .w(width)
+        .justify_center()
+        .child(self::icon(icon).text_size(theme::heading()))
         .when(enabled, |this| this.on_click(on_click))
 }
 

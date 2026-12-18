@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui_kit::SharedString;
 use gpui_kit::component::scroll::ScrollableElement;
 
 use super::*;
@@ -48,6 +49,32 @@ fn layout_read(cx: &mut Context<LoaderApp>, kind: Kind) -> crate::layouts::OnRea
         })
         .ok();
     })
+}
+
+#[derive(Clone, Copy)]
+struct Controls {
+    icons_only: bool,
+    width: Pixels,
+}
+
+impl Controls {
+    fn button(
+        self,
+        id: &'static str,
+        icon: &'static str,
+        label: SharedString,
+        enabled: bool,
+        tip: Option<SharedString>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let tip = tip.or_else(|| self.icons_only.then(|| label.clone()));
+        if self.icons_only {
+            widgets::icon_only_button(id, icon, self.width, enabled, on_click)
+        } else {
+            widgets::icon_button(id, icon, label, self.width, enabled, on_click)
+        }
+        .when_some(tip, |this, tip| this.tooltip(widgets::tooltip(tip)))
+    }
 }
 
 const TOOLS_TABS: [(ToolsTab, &str); 6] = [
@@ -117,7 +144,7 @@ impl LoaderApp {
             };
         }
         let queue = self.queue_banner(run_id);
-        let width = widgets::icon_button_width(
+        let labeled_width = widgets::icon_button_width(
             window,
             &[
                 (ICON_START, &submit_label),
@@ -130,8 +157,25 @@ impl LoaderApp {
             ],
         );
         let buttons = 3 + usize::from(restartable);
-        let group_width = (width + px(1.0)) * buttons as f32 + px(1.0);
+        let group_width = |width: Pixels| (width + px(1.0)) * buttons as f32 + px(1.0);
         let available = page_width(window);
+        let icons_only = group_width(labeled_width) > available;
+        let width = if icons_only {
+            widgets::icon_only_width(
+                window,
+                &[
+                    ICON_START,
+                    ICON_UPDATE,
+                    ICON_PAUSE,
+                    ICON_STOP,
+                    ICON_CANCEL,
+                    ICON_RESTART,
+                ],
+            )
+        } else {
+            labeled_width
+        };
+        let controls = Controls { icons_only, width };
         let status_width = theme::body() * 0.6
             + theme::ITEM_GAP
             + widgets::text_width(window, state.label(), theme::body(), false);
@@ -141,27 +185,28 @@ impl LoaderApp {
             .collect();
         let tabs_width = tab_widths.iter().fold(px(0.0), |sum, &tab| sum + tab);
         let widest_tab = tab_widths.iter().copied().fold(px(0.0), Pixels::max);
-        let centered = tabs_width + status_width + group_width + theme::ITEM_GAP * 2.0 > available;
-        let stack = tabs_width.max(group_width) > available;
+        let centered =
+            tabs_width + status_width + group_width(width) + theme::ITEM_GAP * 2.0 > available;
+        let stack = tabs_width > available;
         let first = if form_sent {
-            widgets::icon_button(
+            controls.button(
                 "run-update",
                 ICON_UPDATE,
-                "Update",
-                width,
+                "Update".into(),
                 running && !stopping && changed_form,
+                None,
                 cx.listener(|app, _: &ClickEvent, _, cx| {
                     app.push_form_update();
                     cx.notify();
                 }),
             )
         } else {
-            widgets::icon_button(
+            controls.button(
                 "run-start",
                 ICON_START,
-                submit_label,
-                width,
+                submit_label.into(),
                 can_start,
+                None,
                 cx.listener(move |app, _: &ClickEvent, _, cx| {
                     let outcome = app.run().and_then(|r| r.form.as_ref()).map_or_else(
                         || crate::form::Outcome::Submitted(serde_json::json!({})),
@@ -174,35 +219,33 @@ impl LoaderApp {
         };
         let (pause_icon, pause_text) = run_pause_label(paused);
         let can_pause = running && !stopping && !waiting && !agent;
-        let pause = widgets::icon_button(
+        let pause = controls.button(
             "run-pause",
             pause_icon,
-            pause_text,
-            width,
+            pause_text.into(),
             can_pause,
+            (is_store && can_pause)
+                .then_some("Still billed while paused: stop the script to stop billing.".into()),
             cx.listener(|app, _: &ClickEvent, _, cx| {
                 if let Some(id) = app.active_run {
                     app.toggle_pause_of(id);
                 }
                 cx.notify();
             }),
-        )
-        .when(is_store && can_pause, |this| {
-            this.tooltip(widgets::tooltip(
-                "Still billed while paused: stop the script to stop billing.",
-            ))
-        });
+        );
         let (stop_icon, stop_text) = if waiting {
             (ICON_CANCEL, "Cancel")
         } else {
             (ICON_STOP, "Stop")
         };
-        let stop = widgets::icon_button(
+        let stop = controls.button(
             "run-stop",
             stop_icon,
-            stop_text,
-            width,
+            stop_text.into(),
             waiting || (running && !stopping && !agent),
+            (agent && running).then_some(
+                "An agent started this run. Ask it to stop, or stop it from the terminal.".into(),
+            ),
             cx.listener(move |app, _: &ClickEvent, _, cx| {
                 if waiting {
                     app.answer_form(run_id, crate::form::Outcome::Cancelled);
@@ -212,28 +255,20 @@ impl LoaderApp {
                 cx.notify();
             }),
         );
-        let stop = stop.when(agent && running, |this| {
-            this.tooltip(widgets::tooltip(
-                "An agent started this run. Ask it to stop, or stop it from the terminal.",
-            ))
-        });
         let restart = restartable.then(|| {
-            widgets::icon_button(
+            controls.button(
                 "run-restart",
                 ICON_RESTART,
-                "Restart",
-                width,
+                "Restart".into(),
                 restart_refusal.is_none(),
+                restart_refusal.map(Into::into),
                 cx.listener(move |app, _: &ClickEvent, _, cx| {
                     app.restart_run(run_id);
                     cx.notify();
                 }),
             )
-            .when_some(restart_refusal, |this, why| {
-                this.tooltip(widgets::tooltip(why))
-            })
         });
-        let group = widgets::button_group(stack)
+        let group = widgets::button_group(false)
             .child(first)
             .child(pause)
             .child(stop)
@@ -260,37 +295,24 @@ impl LoaderApp {
             )
         });
         let settings = matches!(sub, RunPage::Tools(_));
-        let body = match sub {
-            RunPage::Overview => {
-                let overview = self.render_run_overview(run_id);
+        let (body, scroll) = match sub {
+            RunPage::Overview => (
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
-                    .child(overview)
-                    .when(!waiting, |this| this.child(self.render_loot()))
-                    .overflow_y_scrollbar()
-                    .id("overview-scroll")
-                    .into_any_element()
-            }
-            RunPage::Tools(_) => {
-                let content = self.render_tools_tab(tools_tab, run_id, window, cx);
-                div()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .child(
-                        div().flex_1().min_h_0().mt(px(8.0)).child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(widgets::tab_content().child(content))
-                                .overflow_y_scrollbar()
-                                .id(("tools-scroll", tools_tab as usize)),
-                        ),
-                    )
-                    .into_any_element()
-            }
+                    .mt(px(16.0))
+                    .child(self.render_run_overview(run_id))
+                    .when(!waiting, |this| this.child(self.render_loot())),
+                0,
+            ),
+            RunPage::Tools(_) => (
+                div().mt(px(8.0)).child(
+                    widgets::tab_content()
+                        .child(self.render_tools_tab(tools_tab, run_id, window, cx)),
+                ),
+                1 + tools_tab as usize,
+            ),
         };
         let status = div()
             .flex()
@@ -310,7 +332,6 @@ impl LoaderApp {
         let header = if !centered {
             div()
                 .flex()
-                .flex_none()
                 .items_end()
                 .justify_between()
                 .gap(theme::ITEM_GAP)
@@ -319,7 +340,6 @@ impl LoaderApp {
         } else {
             div()
                 .flex()
-                .flex_none()
                 .flex_col()
                 .items_center()
                 .gap(px(8.0))
@@ -328,27 +348,20 @@ impl LoaderApp {
                 .child(controls)
         };
         div()
+            .id(("run-scroll", scroll))
             .size_full()
             .flex()
             .flex_col()
             .children(queue.map(|progress| {
                 div()
-                    .flex_none()
                     .mt(theme::LINE_GAP)
                     .text_color(theme::BLUE)
                     .child(format!("Queue {progress}"))
             }))
             .child(header.mt(px(4.0)))
             .when(settings, |this| this.child(divider()))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .mt(px(if settings { 0.0 } else { 16.0 }))
-                    .child(body),
-            )
+            .child(body)
+            .overflow_y_scrollbar()
             .into_any_element()
     }
 
@@ -829,6 +842,12 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
         ("run-prayer", |app| {
             let id = fakes::running(app, RunPage::Tools(ToolsTab::Prayer));
             fakes::open_layouts(app, id);
+        }),
+        ("run-same-layout", |app| {
+            let id = fakes::running(app, RunPage::Tools(ToolsTab::Prayer));
+            fakes::open_layouts(app, id);
+            let run = run_in(&mut app.runs, Some(id)).expect("just added");
+            run.editors.prayer.same_as = Some("Boost".into());
         }),
         ("run-new-layout", |app| {
             fakes::running(app, RunPage::Tools(ToolsTab::Inventory));

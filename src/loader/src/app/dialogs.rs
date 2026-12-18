@@ -6,6 +6,7 @@ struct Decision {
     title: &'static str,
     width: Pixels,
     confirm: &'static str,
+    cancel: &'static str,
     decide: fn(&mut LoaderApp, bool),
 }
 
@@ -37,7 +38,7 @@ fn decision_window(
         ))
         .child(widgets::button(
             ElementId::Name(format!("{}-cancel", decision.id).into()),
-            "Cancel",
+            decision.cancel,
             true,
             answer(decision.decide, false, cx),
         ));
@@ -188,6 +189,7 @@ impl LoaderApp {
                 title,
                 width: px(440.0),
                 confirm: "Confirm",
+                cancel: "Cancel",
                 decide: |app, confirmed| {
                     if let Some(prompt) = app.start_prompt.take()
                         && confirmed
@@ -232,6 +234,7 @@ impl LoaderApp {
                 title: "Community script",
                 width: px(420.0),
                 confirm: "Run anyway",
+                cancel: "Cancel",
                 decide: |app, confirmed| {
                     if let Some(start) = app.warning.take()
                         && confirmed
@@ -240,6 +243,35 @@ impl LoaderApp {
                             app.confirmed.confirm(&start.script.id, revision);
                         }
                         app.start_store_script(start);
+                    }
+                },
+            },
+            body,
+            window,
+            cx,
+        ))
+    }
+
+    pub(super) fn render_same_layout(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let editors = &run_in(&mut self.runs, self.active_run)?.editors;
+        let name = editors.same_as()?.to_owned();
+        let body = div().pb(px(6.0)).child(format!(
+            "This layout is the exact same as {name}, do you want to save it anyway?"
+        ));
+        Some(decision_window(
+            Decision {
+                id: "same-layout",
+                title: "Same layout",
+                width: px(400.0),
+                confirm: "Yes",
+                cancel: "No",
+                decide: |app, save| {
+                    if let Some(run) = run_in(&mut app.runs, app.active_run) {
+                        run.editors.answer_same(&mut app.layouts, save);
                     }
                 },
             },
