@@ -262,7 +262,7 @@ const HEIGHT: f32 = 340.0;
 fn window_options(cx: &mut App) -> WindowOptions {
     let bounds = size(px(WIDTH), px(HEIGHT));
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(bounds, cx)),
+        window_bounds: Some(WindowBounds::centered(None, bounds, cx)),
         window_min_size: Some(bounds),
         titlebar: Some(TitlebarOptions {
             title: Some("Volcren: agent approval".into()),
@@ -304,10 +304,13 @@ pub fn serve() {
             gpui_kit::init(cx);
             theme::install(cx, ui_font);
             let options = window_options(cx);
-            gpui_kit::open_window(options, cx, |_, cx| {
+            let window = gpui_kit::open_window(options, cx, |_, cx| {
                 cx.new(|_| Approval { ask, always: false })
+            });
+            cx.spawn(async move |_| {
+                window.await.expect("the window opens");
             })
-            .expect("the window opens");
+            .detach();
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             cx.activate(true);
             cx.spawn(async move |cx| {
@@ -398,22 +401,21 @@ mod tests {
             ..sample()
         };
         for (name, ask) in [("approval", sample()), ("approval-fee-only", free)] {
-            let (handle, _) = cx
-                .update(|cx| {
-                    let options = WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds {
-                            origin: Default::default(),
-                            size: size(px(WIDTH), px(HEIGHT)),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    };
-                    gpui_kit::open_window(options, cx, |_, cx| {
-                        cx.new(|_| Approval { ask, always: true })
-                    })
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Default::default(),
+                    size: size(px(WIDTH), px(HEIGHT)),
+                })),
+                focus: false,
+                show: false,
+                ..Default::default()
+            };
+            let window = cx.update(|cx| {
+                gpui_kit::open_window(options, cx, |_, cx| {
+                    cx.new(|_| Approval { ask, always: true })
                 })
-                .unwrap();
+            });
+            let (handle, _) = cx.foreground_executor().block_test(window).unwrap();
             for _ in 0..3 {
                 cx.run_until_parked();
                 cx.update_window(handle, |_, window, cx| window.render_frame(cx))

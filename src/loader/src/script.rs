@@ -635,7 +635,11 @@ mod tests {
             );
         });
         let test_exe = std::env::current_exe().unwrap();
-        let profile_dir = test_exe.parent().and_then(Path::parent).unwrap();
+        let profile_dir = test_exe
+            .ancestors()
+            .skip_while(|dir| !dir.ends_with("build"))
+            .nth(1)
+            .expect("tests run from <profile>/build/loader/<hash>/out");
         let mut command =
             Command::new(profile_dir.join(format!("injector{}", std::env::consts::EXE_SUFFIX)));
         command.arg("run");

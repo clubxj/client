@@ -117,37 +117,36 @@ fn render() {
         {
             continue;
         }
-        let (handle, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds {
-                            origin: Default::default(),
-                            size: window_size(),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |_, cx| {
-                        cx.new(|cx| {
-                            let mut app = LoaderApp::new(
-                                Storage::at(None),
-                                config(),
-                                update::Instance::none(),
-                                Wake::default(),
-                                None,
-                                Chrome::new(cx),
-                            );
-                            app.auth = Auth::SignedIn(me());
-                            setup(&mut app);
-                            app
-                        })
-                    },
-                )
-            })
-            .unwrap();
+        let window = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Default::default(),
+                        size: window_size(),
+                    })),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                move |_, cx| {
+                    cx.new(move |cx| {
+                        let mut app = LoaderApp::new(
+                            Storage::at(None),
+                            config(),
+                            update::Instance::none(),
+                            Wake::default(),
+                            None,
+                            Chrome::new(cx),
+                        );
+                        app.auth = Auth::SignedIn(me());
+                        setup(&mut app);
+                        app
+                    })
+                },
+            )
+        });
+        let (handle, _) = cx.foreground_executor().block_test(window).unwrap();
         for _ in 0..3 {
             cx.run_until_parked();
             cx.update_window(handle, |_, window, cx| window.render_frame(cx))

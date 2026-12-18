@@ -4,9 +4,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Pixels, SharedString, Size, Stateful, StatefulInteractiveElement, Styled, TextRun, Window,
-    canvas, div, font, prelude::FluentBuilder, px,
+    App, ClickEvent, DispatchPhase, Div, ElementId, FontWeight, HitboxBehavior,
+    InteractiveElement, IntoElement, ParentElement, Pixels, ScrollEvent, SharedString, Size,
+    Stateful, StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, font,
+    prelude::FluentBuilder, px,
 };
 
 use super::theme;
@@ -277,6 +278,25 @@ pub fn measure(cell: Rc<Cell<Size<Pixels>>>) -> impl IntoElement {
             }
         },
         |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+pub fn wheel_before_scroll_areas(
+    listener: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
+                    listener(event, window, cx);
+                }
+            });
+        },
     )
     .absolute()
     .top_0()

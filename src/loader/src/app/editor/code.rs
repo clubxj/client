@@ -1493,27 +1493,19 @@ struct CodeElement {
     editor: Entity<CodeEditor>,
 }
 
-impl IntoElement for CodeElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 struct Painted {
     text: Hitbox,
     gutter: Hitbox,
     under: Vec<PaintQuad>,
     numbers: Vec<(ShapedLine, Point<Pixels>)>,
-    arrows: Vec<gpui_kit::Path<Pixels>>,
+    arrows: Vec<gpui_kit::Path>,
     lines: Vec<(ShapedLine, Point<Pixels>)>,
     over: Vec<PaintQuad>,
     cursor: Option<PaintQuad>,
     row: Pixels,
 }
 
-fn arrow(center: Point<Pixels>, half: Pixels, folded: bool) -> Option<gpui_kit::Path<Pixels>> {
+fn arrow(center: Point<Pixels>, half: Pixels, folded: bool) -> Option<gpui_kit::Path> {
     let points = if folded {
         [
             center + point(-half * 0.6, -half),
@@ -1882,23 +1874,22 @@ mod tests {
             theme::install(cx, theme::UiFont::default());
         });
         let text = "local x = 1\nfunction f()\n\tx()\nend";
-        let (handle, editor) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds {
-                            origin: Point::default(),
-                            size: size(px(600.0), px(400.0)),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |_, cx| cx.new(|cx| CodeEditor::new(text, cx)),
-                )
-            })
-            .unwrap();
+        let window = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(600.0), px(400.0)),
+                    })),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| cx.new(|cx| CodeEditor::new(text, cx)),
+            )
+        });
+        let (handle, editor) = cx.foreground_executor().block_test(window).unwrap();
         let folds = Rc::new(RefCell::new(Vec::new()));
         cx.update(|cx| {
             let folds = folds.clone();

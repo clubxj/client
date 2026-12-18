@@ -258,12 +258,12 @@ impl LoaderApp {
         cx: &mut App,
         storage: Storage,
         instance: update::Instance,
-    ) -> gpui_kit::Result<()> {
+    ) {
         let ui_font = storage.get(UI_FONT_KEY).unwrap_or_default();
         theme::install(cx, ui_font);
         let (wake, wakes) = Wake::channel();
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(900.0), px(640.0)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(900.0), px(640.0)), cx)),
             window_min_size: Some(size(px(520.0), px(300.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Volcren".into()),
@@ -273,7 +273,7 @@ impl LoaderApp {
             window_decorations: Some(WindowDecorations::Server),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, move |window, cx| {
+        let window = gpui_kit::open_window(options, cx, move |window, cx| {
             let gpu = window.gpu_specs().map(|gpu| {
                 format!(
                     "{} ({}, {})",
@@ -299,9 +299,12 @@ impl LoaderApp {
                 .detach();
                 app
             })
-        })?;
+        });
+        cx.spawn(async move |_| {
+            window.await.expect("the window opens");
+        })
+        .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        Ok(())
     }
 
     fn drive(&mut self, wakes: async_channel::Receiver<Option<Duration>>, cx: &mut Context<Self>) {
@@ -607,12 +610,12 @@ impl LoaderApp {
                     let row =
                         sidebar_row((id, i), selected, node.dim, guide, (node.label, node.color))
                             .when_some(node.list, |row, view| {
-                                row.on_scroll(cx.listener(
-                                    move |app, event: &ScrollEvent, _, cx| {
+                                row.relative().child(widgets::wheel_before_scroll_areas(
+                                    cx.listener(move |app, event: &ScrollEvent, _, cx| {
                                         let height = theme::interact_height();
                                         let rows = event.delta.pixel_delta(height).y / height;
                                         app.scroll_scripts(-rows, view, cx);
-                                    },
+                                    }),
                                 ))
                             });
                     if let (Some(view), Some(pages)) = (node.list, node.pages) {

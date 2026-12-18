@@ -19,7 +19,7 @@ It runs on Windows, and on Linux with the game client running under Wine.
 
 ### Dependencies
 
-- [Rust](https://rustup.rs) (stable, edition 2024 support, so a recent toolchain).
+- [Rust](https://rustup.rs) 1.100 or newer, the version `release.yml` pins; GPUI needs it.
 - A C/C++ compiler (Luau is built from source): `gcc`/`g++` on Linux.
 - For the Windows binaries, the Windows GNU target and MinGW-w64:
   ```sh

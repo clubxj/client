@@ -79,7 +79,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            app::LoaderApp::open_window(cx, storage, instance).expect("the window opens");
+            app::LoaderApp::open_window(cx, storage, instance);
         });
     #[cfg(not(windows))]
     update::relaunch_after_exit();

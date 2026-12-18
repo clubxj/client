@@ -1337,25 +1337,22 @@ mod tests {
         for i in 0..500 {
             log.push(false, format!("line {i}"));
         }
-        let (window, harness) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(800.0), px(600.0)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| Harness {
-                        view: LogView::default(),
-                        log,
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (window, harness) = crate::ui::open_test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(800.0), px(600.0)),
+                })),
+                ..Default::default()
+            },
+            |_, cx| {
+                cx.new(|_| Harness {
+                    view: LogView::default(),
+                    log,
+                })
+            },
+        );
         let offset = |cx: &mut TestAppContext| harness.read_with(cx, |h, _| h.view.offset().y);
         for _ in 0..3 {
             cx.update_window(window, |_, window, cx| window.render_frame(cx))

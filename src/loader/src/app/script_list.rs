@@ -107,7 +107,8 @@ impl ScriptList {
 mod tests {
     use gpui_kit::test::{TestEventExt, TestWindowExt};
     use gpui_kit::{
-        Bounds, InputEvent, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext,
+        AnyWindowHandle, Bounds, Entity, InputEvent, MouseButton, Point, ScrollDelta, ScrollEvent,
+        TestAppContext,
     };
 
     use super::*;
@@ -195,48 +196,64 @@ mod tests {
         assert!(!list.scroll(1.0, view));
     }
 
-    #[gpui_kit::test]
-    fn the_wheel_and_the_arrows_move_the_list_and_settings_stays_in_view(cx: &mut TestAppContext) {
+    fn open_sidebar(cx: &mut TestAppContext, height: Pixels) -> (AnyWindowHandle, Entity<LoaderApp>) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::ui::theme::install(cx, Default::default());
         });
-        let (window, app) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(900.0), px(900.0)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        let mut app = LoaderApp::new(
-                            Storage::at(None),
-                            Config::from_env(),
-                            update::Instance::none(),
-                            Wake::default(),
-                            None,
-                            Chrome::new(cx),
-                        );
-                        app.auth = Auth::SignedIn(super::super::snapshots::me());
-                        many_scripts(&mut app);
-                        app
-                    })
-                },
-            )
-            .unwrap()
-        });
+        crate::ui::open_test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(900.0), height),
+                })),
+                ..Default::default()
+            },
+            |_, cx| {
+                cx.new(|cx| {
+                    let mut app = LoaderApp::new(
+                        Storage::at(None),
+                        Config::from_env(),
+                        update::Instance::none(),
+                        Wake::default(),
+                        None,
+                        Chrome::new(cx),
+                    );
+                    app.auth = Auth::SignedIn(super::super::snapshots::me());
+                    many_scripts(&mut app);
+                    app
+                })
+            },
+        )
+    }
+
+    fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+    }
+
+    fn wheel_at(position: Point<Pixels>, lines: f32) -> impl Fn(&mut Window, &mut App) {
+        move |window: &mut Window, cx: &mut App| {
+            let event = ScrollEvent {
+                position,
+                delta: ScrollDelta::Lines(point(0.0, lines)),
+                ..Default::default()
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_wheel_and_the_arrows_move_the_list_and_settings_stays_in_view(cx: &mut TestAppContext) {
+        let (window, app) = open_sidebar(cx, px(900.0));
         let act = |cx: &mut TestAppContext, act: &dyn Fn(&mut Window, &mut App)| {
             cx.update_window(window, |_, window, cx| act(window, cx))
                 .unwrap();
-            for _ in 0..3 {
-                cx.run_until_parked();
-                cx.update_window(window, |_, window, cx| window.render_frame(cx))
-                    .unwrap();
-            }
+            settle(cx, window);
             app.read_with(cx, |app, _| app.chrome.script_list.position)
         };
         assert_eq!(act(cx, &|_, _| {}), 0.0);
@@ -259,16 +276,7 @@ mod tests {
             })
             .unwrap();
         let row = |index: usize| point(px(60.0), rows_top + row_height * (index as f32 + 0.5));
-        let wheel = |lines: f32| {
-            move |window: &mut Window, cx: &mut App| {
-                let event = ScrollEvent {
-                    position: row(first + 1),
-                    delta: ScrollDelta::Lines(point(0.0, lines)),
-                    ..Default::default()
-                };
-                window.dispatch_event(event.to_platform_input(), cx);
-            }
-        };
+        let wheel = |lines: f32| wheel_at(row(first + 1), lines);
         let click = |index: usize| {
             move |window: &mut Window, cx: &mut App| {
                 window.pointer_down(row(index), MouseButton::Left, cx);
@@ -282,5 +290,58 @@ mod tests {
         act(cx, &click(settings));
         let page = app.read_with(cx, |app, _| app.page);
         assert_eq!(page, Page::Settings(SettingsTab::System));
+    }
+
+    #[gpui_kit::test]
+    fn in_a_scrolling_sidebar_the_wheel_moves_the_list_to_its_end_before_the_sidebar(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, app) = open_sidebar(cx, px(560.0));
+        settle(cx, window);
+        let row_height = crate::ui::theme::interact_height();
+        let (sidebar, header, search) = app.read_with(cx, |app, _| {
+            let list = &app.chrome.script_list;
+            let (search, _) = app.sidebar_search.as_ref().unwrap();
+            (
+                list.sidebar.get().height,
+                list.header.get().height,
+                ElementId::from(("input", search.entity_id())),
+            )
+        });
+        let rows_top = cx
+            .update_window(window, |_, window, _| {
+                window.find(search).bounds().top() - px(6.0) - sidebar + header + SIDEBAR_PADDING
+            })
+            .unwrap();
+        let script = point(px(60.0), rows_top + row_height * 11.5);
+        let act = |cx: &mut TestAppContext, act: &dyn Fn(&mut Window, &mut App)| {
+            cx.update_window(window, |_, window, cx| act(window, cx))
+                .unwrap();
+            settle(cx, window);
+            app.read_with(cx, |app, _| {
+                (app.chrome.script_list.position, app.page, app.open_script.clone())
+            })
+        };
+        let click = |window: &mut Window, cx: &mut App| {
+            window.pointer_down(script, MouseButton::Left, cx);
+            window.pointer_up(script, MouseButton::Left, cx);
+        };
+        let (mut position, page, _) = act(cx, &click);
+        assert_eq!(page, Page::Script);
+        let mut moves = 0;
+        loop {
+            let (moved, ..) = act(cx, &wheel_at(script, -1.0));
+            if moved == position {
+                break;
+            }
+            position = moved;
+            moves += 1;
+            assert!(moves < 100);
+        }
+        assert!(moves > 0);
+        let (_, page, open) = act(cx, &click);
+        act(cx, &wheel_at(script, -10.0));
+        let (_, page_after, open_after) = act(cx, &click);
+        assert_ne!((page_after, open_after), (page, open));
     }
 }

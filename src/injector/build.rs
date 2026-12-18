@@ -30,8 +30,9 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let profile_dir = out_dir
         .ancestors()
-        .nth(3)
-        .expect("OUT_DIR is <target dir>/[<triple>/]<profile>/build/<crate>/out");
+        .skip_while(|dir| !dir.ends_with("build"))
+        .nth(1)
+        .expect("OUT_DIR is <target dir>/[<triple>/]<profile>/build/<crate>/<hash>/out");
     let profile_dir_name = profile_dir
         .file_name()
         .and_then(|name| name.to_str())

@@ -365,26 +365,24 @@ mod tests {
     fn a_number_box_never_settles_outside_its_limits(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let saved = Rc::new(RefCell::new(5.0));
-        let (window, probe) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(400.0), px(300.0)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| Probe {
-                        field: None,
-                        saved: saved.clone(),
-                        home: cx.focus_handle(),
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let probe_saved = saved.clone();
+        let (window, probe) = crate::ui::open_test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(400.0), px(300.0)),
+                })),
+                ..Default::default()
+            },
+            move |_, cx| {
+                cx.new(|cx| Probe {
+                    field: None,
+                    saved: probe_saved,
+                    home: cx.focus_handle(),
+                })
+            },
+        );
         let act = |cx: &mut TestAppContext, act: Act| {
             cx.update_window(window, |_, window, cx| act(window, cx))
                 .unwrap();

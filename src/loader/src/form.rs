@@ -1740,8 +1740,8 @@ mod tests {
         let mut form = Form::new(loot_spec(json!({ "npc": 101 })), None);
         loot(&mut form).arrived((Ok(table(vec![row("Item O", 1, 1)])), None));
         assert_eq!(picks(&form), json!({ "item_o": "leave" }));
-        let (window, harness) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+        let (window, harness) =
+            crate::ui::open_test_window(cx, WindowOptions::default(), |_, cx| {
                 cx.new(|cx: &mut Context<Harness>| {
                     let harness = cx.weak_entity();
                     Harness {
@@ -1757,9 +1757,7 @@ mod tests {
                         icons: Icons::default(),
                     }
                 })
-            })
-            .unwrap()
-        });
+            });
         let mut click = |id: &'static str| {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
