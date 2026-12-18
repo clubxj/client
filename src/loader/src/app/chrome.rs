@@ -254,11 +254,7 @@ pub(super) fn sidebar_row(
 }
 
 impl LoaderApp {
-    pub fn open_window(
-        cx: &mut App,
-        storage: Storage,
-        instance: update::Instance,
-    ) {
+    pub fn open_window(cx: &mut App, storage: Storage, instance: update::Instance) {
         let ui_font = storage.get(UI_FONT_KEY).unwrap_or_default();
         theme::install(cx, ui_font);
         let (wake, wakes) = Wake::channel();

@@ -196,7 +196,10 @@ mod tests {
         assert!(!list.scroll(1.0, view));
     }
 
-    fn open_sidebar(cx: &mut TestAppContext, height: Pixels) -> (AnyWindowHandle, Entity<LoaderApp>) {
+    fn open_sidebar(
+        cx: &mut TestAppContext,
+        height: Pixels,
+    ) -> (AnyWindowHandle, Entity<LoaderApp>) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::ui::theme::install(cx, Default::default());
@@ -319,7 +322,11 @@ mod tests {
                 .unwrap();
             settle(cx, window);
             app.read_with(cx, |app, _| {
-                (app.chrome.script_list.position, app.page, app.open_script.clone())
+                (
+                    app.chrome.script_list.position,
+                    app.page,
+                    app.open_script.clone(),
+                )
             })
         };
         let click = |window: &mut Window, cx: &mut App| {
