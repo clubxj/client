@@ -138,6 +138,7 @@ pub struct ObjDef {
     pub tradeable: bool,
     pub drinkable: bool,
     pub named_after: Option<u16>,
+    pub note: Option<u16>,
     pub inventory_ops: [Option<String>; 5],
     pub submenus: decode::definitions::Submenus,
 }
@@ -284,6 +285,7 @@ pub fn decode_obj(data: &[u8]) -> Option<ObjDef> {
         match r.u8()? {
             0 => {
                 def.named_after = (0..3).find(|&i| templated[i]).and_then(|i| links[i]);
+                def.note = links[0].filter(|_| !templated[0]);
                 def.two_handed = wear == [Some(WEAPON_SLOT), Some(SHIELD_SLOT)];
                 def.wearable = wear[0].is_some();
                 return Some(def);
@@ -523,6 +525,15 @@ mod tests {
         assert!(!decode_obj(&hex("62031f00")).unwrap().placeholder);
         assert!(!decode_obj(&hex("02580000")).unwrap().placeholder);
         assert!(decode_obj(&hex("62031f00")).unwrap().copy);
+    }
+
+    #[test]
+    fn reads_an_items_note_but_not_the_item_a_note_is_for() {
+        let plain = decode_obj(&hex("6101c600")).unwrap();
+        assert_eq!((plain.note, plain.named_after), (Some(454), None));
+        let note = decode_obj(&hex("6101c562031f00")).unwrap();
+        assert_eq!((note.note, note.named_after), (None, Some(453)));
+        assert_eq!(decode_obj(&hex("02580000")).unwrap().note, None);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 const WIKI_API: &str = "https://oldschool.runescape.wiki/api.php";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BODY: u64 = 32 * 1024 * 1024;
@@ -20,6 +20,7 @@ const PRICES_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 pub struct Row {
     pub id: String,
     pub name: String,
+    pub noted: bool,
     pub rarity: String,
     pub qty_low: u64,
     pub qty_high: u64,
@@ -32,6 +33,7 @@ impl Row {
         Self {
             id: injector::form::loot_row_id(name),
             name: name.to_owned(),
+            noted: name.ends_with(NOTED),
             rarity: String::new(),
             qty_low: 0,
             qty_high: 0,
@@ -289,6 +291,7 @@ pub fn merge(lines: &[Line]) -> Vec<Row> {
                 rows.push(Row {
                     id,
                     name,
+                    noted: line.noted,
                     rarity: line.rarity.clone(),
                     qty_low: line.low,
                     qty_high: line.high,
@@ -658,14 +661,22 @@ mod tests {
         ]);
         let found: Vec<_> = rows
             .iter()
-            .map(|r| (r.id.as_str(), r.name.as_str(), r.qty_low, r.qty_high))
+            .map(|r| {
+                (
+                    r.id.as_str(),
+                    r.name.as_str(),
+                    r.noted,
+                    r.qty_low,
+                    r.qty_high,
+                )
+            })
             .collect();
         assert_eq!(
             found,
             [
-                ("item_a", "Item A", 1, 1),
-                ("item_a_noted_", "Item A (noted)", 5, 10),
-                ("item_b", "Item B", 10, 20),
+                ("item_a", "Item A", false, 1, 1),
+                ("item_a_noted_", "Item A (noted)", true, 5, 10),
+                ("item_b", "Item B", true, 10, 20),
             ]
         );
         let prices = Prices::of(&[("Item A", Some(100)), ("Item B", Some(7))]);

@@ -148,7 +148,12 @@ impl LootValue {
         let prices = self.prices.as_deref();
         let grid = self.spec.grid(rows.into_iter().map(|row| {
             let column = loot::column(&row, prices, &self.spec);
-            (row.id, row.name, column)
+            spec_form::LootItem {
+                id: row.id,
+                name: row.name,
+                noted: row.noted,
+                column,
+            }
         }));
         let saved = self.value();
         let query = self.grid.take().map(|g| g.query).unwrap_or_default();
@@ -629,6 +634,9 @@ fn field_ui(
                 .text_size((theme::body() + theme::heading()) / 2.0),
             None => text(label, usable),
         }
+        .when(spec_form::warning(field), |this| {
+            this.text_color(theme::RED)
+        })
         .into_any_element(),
         ("list", Some(FieldValue::List(rows))) => {
             let list = rows.iter().enumerate().fold(
@@ -1025,8 +1033,11 @@ fn grid_ui(
                     .when(!usable, |this| this.text_color(theme::COMMENT))
                     .when(pictures, |this| {
                         this.child(
-                            icons::slot(place.icons.named(loot::item_of(&item.label)), &item.label)
-                                .mr(theme::ITEM_GAP),
+                            icons::slot(
+                                place.icons.named(loot::item_of(&item.label), item.noted),
+                                &item.label,
+                            )
+                            .mr(theme::ITEM_GAP),
                         )
                     })
                     .child(name),
@@ -1559,6 +1570,7 @@ mod tests {
         loot::Row {
             id: spec_form::loot_row_id(name),
             name: name.into(),
+            noted: false,
             rarity: "1/128".into(),
             qty_low: qty,
             qty_high: qty,

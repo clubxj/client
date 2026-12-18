@@ -10,7 +10,7 @@ use gpui_kit::{
     Div, ImageSource, ObjectFit, ParentElement, RenderImage, Size, Styled, StyledImage, div, img,
     px,
 };
-use injector::{Image, ItemIconRequest};
+use injector::{Image, ItemIconRequest, NamedItem};
 
 use crate::ui::theme;
 
@@ -55,7 +55,7 @@ pub struct Icons {
     known: HashMap<Key, Entry>,
     wanted: BTreeSet<Key>,
     in_flight: Vec<Key>,
-    ids: HashMap<String, Option<i32>>,
+    ids: HashMap<String, Option<NamedItem>>,
     wanted_names: BTreeSet<String>,
     names_in_flight: Vec<String>,
     retry_at: Option<Instant>,
@@ -194,9 +194,13 @@ impl Icons {
         }
     }
 
-    pub fn named(&mut self, name: &str) -> Option<Arc<RenderImage>> {
+    pub fn named(&mut self, name: &str, noted: bool) -> Option<Arc<RenderImage>> {
         match self.ids.get(name) {
-            Some(id) => self.image(Key::item((*id)?, 1, false)),
+            Some(item) => {
+                let item = (*item)?;
+                let id = item.note.filter(|_| noted).unwrap_or(item.id);
+                self.image(Key::item(id, 1, false))
+            }
             None => {
                 if !self.names_in_flight.iter().any(|asked| asked == name) {
                     self.wanted_names.insert(name.to_owned());
@@ -245,7 +249,7 @@ impl Icons {
         &mut self,
         now: Instant,
         pictures: Vec<(Key, Option<Image>)>,
-        ids: Vec<(String, Option<i32>)>,
+        ids: Vec<(String, Option<NamedItem>)>,
         error: Option<String>,
     ) {
         let keys = std::mem::take(&mut self.in_flight);
@@ -327,28 +331,32 @@ mod tests {
             loaded_file: true,
             ..Default::default()
         };
-        assert!(icons.named("Item A").is_none() && icons.named("Item B").is_none());
+        assert!(icons.named("Item A", false).is_none() && icons.named("Item B", false).is_none());
         assert!(icons.due(now));
         let batch = icons.start();
         assert_eq!(batch.names, ["Item A", "Item B"]);
-        icons.named("Item A");
+        icons.named("Item A", true);
         assert!(!icons.due(now), "they are on the way");
         icons.finish(
             now,
             vec![],
-            vec![("Item A".into(), Some(7)), ("Item B".into(), None)],
+            vec![
+                (
+                    "Item A".into(),
+                    Some(NamedItem {
+                        id: 7,
+                        note: Some(8),
+                    }),
+                ),
+                ("Item B".into(), None),
+            ],
             None,
         );
-        assert!(icons.named("Item B").is_none() && !icons.due(now));
-        icons.named("Item A");
-        assert_eq!(
-            icons.start().items,
-            [ItemIconRequest {
-                id: 7,
-                quantity: 1,
-                show_count: false
-            }]
-        );
+        assert!(icons.named("Item B", false).is_none() && !icons.due(now));
+        icons.named("Item A", false);
+        icons.named("Item A", true);
+        let asked: Vec<i32> = icons.start().items.iter().map(|item| item.id).collect();
+        assert_eq!(asked, [7, 8]);
     }
 
     #[test]

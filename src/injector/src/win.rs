@@ -86,8 +86,8 @@ use ipc::{
 };
 
 use crate::{
-    Client, Connection, DisplayName, GameState, Image, ItemIconRequest, Layer, LoadReport, Overlay,
-    Position, Proxy, ProxyStatus, Rgba, TotalXp, Widget, dll_version,
+    Client, Connection, DisplayName, GameState, Image, ItemIconRequest, Layer, LoadReport,
+    NamedItem, Overlay, Position, Proxy, ProxyStatus, Rgba, TotalXp, Widget, dll_version,
     memory::Memory,
     projection::{self, Terrain},
     state,
@@ -989,21 +989,27 @@ pub fn set_proxy(pid: u32, proxy: Option<&Proxy>) -> Result<ProxyStatus, String>
 }
 
 pub fn item_names(pid: u32, ids: &[i32]) -> Result<Vec<Option<String>>, String> {
-    let names = disk(pid)?.item_names()?;
-    Ok(ids.iter().map(|id| names.get(id).cloned()).collect())
+    let items = disk(pid)?.items()?;
+    Ok(ids.iter().map(|id| items.names.get(id).cloned()).collect())
 }
 
-pub fn item_ids(pid: u32, names: &[String]) -> Result<Vec<Option<i32>>, String> {
-    let known = disk(pid)?.item_names()?;
-    let mut ids: HashMap<String, i32> = HashMap::with_capacity(known.len());
-    for (&id, name) in known.iter() {
+pub fn item_ids(pid: u32, names: &[String]) -> Result<Vec<Option<NamedItem>>, String> {
+    let items = disk(pid)?.items()?;
+    let mut ids: HashMap<String, i32> = HashMap::with_capacity(items.names.len());
+    for (&id, name) in &items.names {
         ids.entry(name.to_lowercase())
             .and_modify(|lowest| *lowest = (*lowest).min(id))
             .or_insert(id);
     }
     Ok(names
         .iter()
-        .map(|name| ids.get(&name.to_lowercase()).copied())
+        .map(|name| {
+            let id = *ids.get(&name.to_lowercase())?;
+            Some(NamedItem {
+                id,
+                note: items.notes.get(&id).copied(),
+            })
+        })
         .collect())
 }
 
@@ -1457,7 +1463,12 @@ struct DiskCache {
     store: decode::js5::Store,
     references: Mutex<HashMap<u32, Arc<decode::js5::Reference>>>,
     groups: Mutex<HashMap<(u32, u32), Files>>,
-    item_names: OnceLock<Arc<HashMap<i32, String>>>,
+    items: OnceLock<Arc<Items>>,
+}
+
+struct Items {
+    names: HashMap<i32, String>,
+    notes: HashMap<i32, i32>,
 }
 
 const CACHED_GROUPS: usize = 64;
@@ -1475,7 +1486,7 @@ fn disk(pid: u32) -> Result<Arc<DiskCache>, String> {
         store: decode::client_cache::open(pid)?,
         references: Mutex::new(HashMap::new()),
         groups: Mutex::new(HashMap::new()),
-        item_names: OnceLock::new(),
+        items: OnceLock::new(),
     });
     *slot = Some((pid, disk.clone()));
     Ok(disk)
@@ -1483,7 +1494,7 @@ fn disk(pid: u32) -> Result<Arc<DiskCache>, String> {
 
 pub fn check_cache(pid: u32) -> Result<(), String> {
     let disk = disk(pid)?;
-    disk.item_names()
+    disk.items()
         .map(drop)
         .map_err(|error| format!("{error} in {}", disk.store.location()))
 }
@@ -1535,9 +1546,9 @@ impl DiskCache {
             .ok_or_else(|| format!("cache index {index} has no archive {group}"))
     }
 
-    fn item_names(&self) -> Result<Arc<HashMap<i32, String>>, String> {
-        if let Some(names) = self.item_names.get() {
-            return Ok(names.clone());
+    fn items(&self) -> Result<Arc<Items>, String> {
+        if let Some(items) = self.items.get() {
+            return Ok(items.clone());
         }
         let objs: HashMap<i32, crate::config::ObjDef> = self
             .group(
@@ -1557,7 +1568,14 @@ impl DiskCache {
                 Some((id, named.name.clone().filter(|n| !n.is_empty())?))
             })
             .collect();
-        Ok(self.item_names.get_or_init(|| Arc::new(names)).clone())
+        let notes = objs
+            .iter()
+            .filter_map(|(&id, def)| Some((id, i32::from(def.note?))))
+            .collect();
+        Ok(self
+            .items
+            .get_or_init(|| Arc::new(Items { names, notes }))
+            .clone())
     }
 }
 
@@ -3572,9 +3590,9 @@ pub fn ground_items(pid: u32) -> Result<Vec<crate::GroundItem>, String> {
             worker::ground_items(&memory, &layout)
         }
     };
-    let names = disk(pid)?.item_names()?;
+    let known = disk(pid)?.items()?;
     for item in &mut items {
-        item.name = names.get(&item.id).cloned();
+        item.name = known.names.get(&item.id).cloned();
     }
     Ok(items)
 }

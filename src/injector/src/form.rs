@@ -596,6 +596,7 @@ pub struct GridItem {
     pub label: String,
     pub detail: Option<String>,
     pub column: usize,
+    pub noted: bool,
     allowed: Vec<bool>,
 }
 
@@ -666,6 +667,7 @@ impl Grid {
                         label: text_of(item, "label")?.unwrap_or(id).to_owned(),
                         detail: text_of(item, "detail")?.map(str::to_owned),
                         column,
+                        noted: false,
                         allowed,
                     })
                 };
@@ -842,6 +844,13 @@ pub struct LootTable {
     pub below: usize,
 }
 
+pub struct LootItem {
+    pub id: String,
+    pub name: String,
+    pub noted: bool,
+    pub column: usize,
+}
+
 impl LootTable {
     pub fn parse(field: &Value) -> Result<Self, String> {
         let npc_id = |id: &Value| {
@@ -925,16 +934,17 @@ impl LootTable {
         })
     }
 
-    pub fn grid(&self, rows: impl IntoIterator<Item = (String, String, usize)>) -> Grid {
+    pub fn grid(&self, rows: impl IntoIterator<Item = LootItem>) -> Grid {
         Grid {
             columns: self.columns.clone(),
             items: rows
                 .into_iter()
-                .map(|(id, label, column)| GridItem {
-                    id,
-                    label,
+                .map(|item| GridItem {
+                    id: item.id,
+                    label: item.name,
                     detail: None,
-                    column,
+                    column: item.column,
+                    noted: item.noted,
                     allowed: vec![true; self.columns.len()],
                 })
                 .collect(),
@@ -1216,6 +1226,13 @@ pub fn heading(field: &Value) -> Option<u64> {
     field.get("heading").and_then(Value::as_u64)
 }
 
+pub fn warning(field: &Value) -> bool {
+    field
+        .get("warning")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 pub fn row(field: &Value) -> Option<&str> {
     field.get("row").and_then(Value::as_str)
 }
@@ -1374,6 +1391,14 @@ pub fn validate(spec: &Value) -> Result<(), String> {
             && !(kind == "label" && matches!(heading(field), Some(1 | 2)))
         {
             return Err(format!("field {}: `heading` is 1 or 2, on a label", i + 1));
+        }
+        if field.get("warning").is_some()
+            && !(kind == "label" && field.get("warning").is_some_and(Value::is_boolean))
+        {
+            return Err(format!(
+                "field {}: `warning` is true or false, on a label",
+                i + 1
+            ));
         }
         if field.get("box_first").is_some()
             && !(kind == "number" && field.get("box_first").is_some_and(Value::is_boolean))
@@ -2091,6 +2116,12 @@ mod tests {
             );
         }
         assert!(validate(&json!({ "fields": [{ "kind": "label", "heading": 3 }] })).is_err());
+        assert!(validate(&json!({ "fields": [{ "id": "a", "warning": true }] })).is_err());
+        assert!(validate(&json!({ "fields": [{ "kind": "label", "warning": "red" }] })).is_err());
+        assert_eq!(
+            validate(&json!({ "fields": [{ "kind": "label", "text": "A", "warning": true }] })),
+            Ok(())
+        );
         assert!(validate(&json!({ "row_gap": -1, "fields": [] })).is_err());
         assert_eq!(validate(&json!({ "row_gap": 12, "fields": [] })), Ok(()));
         assert!(validate(&json!({ "heading_gap": 501, "fields": [] })).is_err());

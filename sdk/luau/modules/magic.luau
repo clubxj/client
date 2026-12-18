@@ -765,6 +765,10 @@ function Magic.summon_thrall(thrall: Thrall): boolean
 		Log.log("Magic", "summon_thrall: still on cooldown")
 		return false
 	end
+	if not Magic.open() then
+		Log.log("Magic", "summon_thrall: couldn't open the spellbook")
+		return false
+	end
 	for _, tier in ipairs(Magic.THRALL_TIERS) do
 		local name = `Resurrect {tier} {thrall}`
 		if Magic.can_cast(name) then

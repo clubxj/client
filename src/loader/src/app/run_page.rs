@@ -50,14 +50,13 @@ fn layout_read(cx: &mut Context<LoaderApp>, kind: Kind) -> crate::layouts::OnRea
     })
 }
 
-const TOOLS_TABS: [(ToolsTab, &str); 7] = [
+const TOOLS_TABS: [(ToolsTab, &str); 6] = [
     (ToolsTab::Settings, "Settings"),
     (ToolsTab::Equipment, "Equipment"),
     (ToolsTab::Inventory, "Inventory"),
     (ToolsTab::Prayer, "Prayer"),
     (ToolsTab::Breaks, "Breaks"),
     (ToolsTab::Trackers, "Trackers"),
-    (ToolsTab::Loot, "Loot tracker"),
 ];
 
 impl Run {
@@ -69,7 +68,7 @@ impl Run {
                 ToolsTab::Equipment => has(Kind::Equipment),
                 ToolsTab::Inventory => has(Kind::Inventory),
                 ToolsTab::Prayer => has(Kind::Prayer),
-                ToolsTab::Settings | ToolsTab::Breaks | ToolsTab::Trackers | ToolsTab::Loot => true,
+                ToolsTab::Settings | ToolsTab::Breaks | ToolsTab::Trackers => true,
             })
             .collect()
     }
@@ -264,13 +263,12 @@ impl LoaderApp {
         let body = match sub {
             RunPage::Overview => {
                 let overview = self.render_run_overview(run_id);
-                let ended_with_loot = self.run().is_some_and(|r| !r.is_live() && r.loot.is_some());
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
                     .child(overview)
-                    .when(ended_with_loot, |this| this.child(self.render_loot()))
+                    .when(!waiting, |this| this.child(self.render_loot()))
                     .overflow_y_scrollbar()
                     .id("overview-scroll")
                     .into_any_element()
@@ -513,7 +511,6 @@ impl LoaderApp {
             }
             ToolsTab::Breaks => self.render_breaks(window, cx).into_any_element(),
             ToolsTab::Trackers => self.render_stats().into_any_element(),
-            ToolsTab::Loot => self.render_loot().into_any_element(),
         };
         if !unknown.is_empty() {
             self.describe_items(unknown);
@@ -822,26 +819,26 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             run.form = Some(crate::form::Form::new(fakes::tasks_spec(), None));
         }),
         ("run-equipment", |app| {
-            let id = fakes::running(app, ToolsTab::Equipment);
+            let id = fakes::running(app, RunPage::Tools(ToolsTab::Equipment));
             fakes::open_layouts(app, id);
         }),
         ("run-inventory", |app| {
-            let id = fakes::running(app, ToolsTab::Inventory);
+            let id = fakes::running(app, RunPage::Tools(ToolsTab::Inventory));
             fakes::open_layouts(app, id);
         }),
         ("run-prayer", |app| {
-            let id = fakes::running(app, ToolsTab::Prayer);
+            let id = fakes::running(app, RunPage::Tools(ToolsTab::Prayer));
             fakes::open_layouts(app, id);
         }),
         ("run-new-layout", |app| {
-            fakes::running(app, ToolsTab::Inventory);
+            fakes::running(app, RunPage::Tools(ToolsTab::Inventory));
         }),
         ("run-overview", |app| {
             let id = fakes::add_run(app, Some(Script::idle(false)), true);
             fakes::on_page(app, id, RunPage::Overview);
         }),
         ("run-stats", |app| {
-            let id = fakes::running(app, ToolsTab::Settings);
+            let id = fakes::running(app, RunPage::Tools(ToolsTab::Settings));
             fakes::on_page(app, id, RunPage::Tools(ToolsTab::Trackers));
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
             let skill = |name: &str, level, xp| crate::xp::SkillXp {
@@ -886,7 +883,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             ]);
         }),
         ("run-loot-tracker", |app| {
-            let id = fakes::running(app, ToolsTab::Loot);
+            let id = fakes::running(app, RunPage::Overview);
             app.prices
                 .finish(Instant::now(), Ok(Arc::new(fakes::prices())));
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
@@ -894,7 +891,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             run.loot = Some(fakes::loot_report());
         }),
         ("run-loot-tracker-ended", |app| {
-            let id = fakes::running(app, ToolsTab::Loot);
+            let id = fakes::running(app, RunPage::Overview);
             app.prices
                 .finish(Instant::now(), Ok(Arc::new(fakes::prices())));
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
@@ -903,7 +900,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             run.script.as_mut().expect("just added").finish_now();
         }),
         ("run-loot-tracker-empty", |app| {
-            let id = fakes::running(app, ToolsTab::Loot);
+            let id = fakes::running(app, RunPage::Overview);
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
             run.loot = Some(injector::ledger::Report {
                 unseen: vec!["bank".into(), "looting bag".into()],
@@ -911,10 +908,10 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             });
         }),
         ("run-loot-tracker-waiting", |app| {
-            fakes::running(app, ToolsTab::Loot);
+            fakes::running(app, RunPage::Overview);
         }),
         ("run-breaks", |app| {
-            let id = fakes::running(app, ToolsTab::Breaks);
+            let id = fakes::running(app, RunPage::Tools(ToolsTab::Breaks));
             app.settings.antiban.breaks[0].randomness = Some(0.25);
             let run = run_in(&mut app.runs, Some(id)).expect("just added");
             run.breaks.update(
@@ -940,7 +937,7 @@ pub(super) fn snapshots() -> Vec<super::snapshots::State> {
             );
         }),
         ("run-sleeps", |app| {
-            fakes::running(app, ToolsTab::Breaks);
+            fakes::running(app, RunPage::Tools(ToolsTab::Breaks));
             app.breaks_tab = BreaksTab::Sleeps;
             if let Some(sleep) = app.settings.antiban.sleeps.first_mut() {
                 sleep.time = Some("25:00".into());
@@ -1128,6 +1125,7 @@ mod fakes {
         .map(|(name, low, high, value)| crate::loot::Row {
             id: injector::form::loot_row_id(name),
             name: name.into(),
+            noted: false,
             rarity: "1/128".into(),
             qty_low: low,
             qty_high: high,
@@ -1293,9 +1291,9 @@ mod fakes {
         app.page = Page::Run(sub);
     }
 
-    pub(super) fn running(app: &mut LoaderApp, tab: ToolsTab) -> u64 {
+    pub(super) fn running(app: &mut LoaderApp, sub: RunPage) -> u64 {
         let id = add_run(app, Some(Script::idle(false)), false);
-        app.page = Page::Run(RunPage::Tools(tab));
+        app.page = Page::Run(sub);
         id
     }
 

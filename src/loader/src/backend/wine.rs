@@ -478,7 +478,7 @@ pub fn item_ids(
     target: &Target,
     settings: &Settings,
     names: &[String],
-) -> Result<Vec<Option<i32>>, String> {
+) -> Result<Vec<Option<injector::NamedItem>>, String> {
     call(target, settings, "item-ids", &strs(names))
 }
 

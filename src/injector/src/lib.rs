@@ -306,6 +306,12 @@ pub struct ItemPage {
 
 pub const ITEM_CHANGES_NOW: u64 = u64::MAX;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedItem {
+    pub id: i32,
+    pub note: Option<i32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ItemIconRequest {
     pub id: i32,

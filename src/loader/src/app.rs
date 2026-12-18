@@ -152,7 +152,7 @@ enum Event {
     },
     Icons {
         pictures: Vec<(crate::icons::Key, Option<injector::Image>)>,
-        ids: Vec<(String, Option<i32>)>,
+        ids: Vec<(String, Option<injector::NamedItem>)>,
         error: Option<String>,
     },
     LayoutRead {
@@ -1378,7 +1378,6 @@ enum ToolsTab {
     Prayer,
     Breaks,
     Trackers,
-    Loot,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

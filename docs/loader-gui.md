@@ -18,7 +18,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 | `update.rs`, `update/` | Signed manifest, Linux archive, Windows MSI |
 | `backend/` | `Settings` and the platform facade: `native.rs` (Windows, the `injector` lib), `wine.rs` (Linux helper) |
 | `mcp.rs`, `mcp/`, `workspace.rs`, `agent_runs.rs`, `approval.rs` | `loader mcp` ([mcp.md](mcp.md)), the run records the window reads and the window that approves spending credits |
-| `earnings.rs`, `app/loot_page.rs` | The Loot tracker tab: pricing a run's `LOOT` report ([injector-and-sandbox.md](injector-and-sandbox.md)) |
+| `earnings.rs`, `app/loot_page.rs` | The loot tracker on a run's `running/` page: pricing a run's `LOOT` report ([injector-and-sandbox.md](injector-and-sandbox.md)) |
 | `log_view.rs`, `vars.rs`, `script_log.rs`, `inventory.rs`, `widgets.rs`, `packets.rs` | Development inspectors |
 | `fake_api.rs`, `flow_tests.rs` | Test API and flow tests |
 
