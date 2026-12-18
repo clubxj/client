@@ -501,25 +501,55 @@ local function reveal_tile(tile: Tile)
 	end
 end
 
+Walker.MINIMAP_AFTER = 3
+Walker.NEARBY_DETOUR = 2
+Walker.TURN_MIN_DEGREES = 15
+Walker.TURN_MAX_DEGREES = 40
+
+local function turn_a_little(): boolean
+	local facing = Camera.yaw_degrees()
+	if facing == nil or not Camera.face_enabled then
+		return false
+	end
+	local by = Random.int(Walker.TURN_MIN_DEGREES, Walker.TURN_MAX_DEGREES) * (if Random.chance(0.5) then 1 else -1)
+	debug(`turning the camera {by} deg to click again`)
+	return Camera.set_yaw_degrees(facing + by)
+end
+
 function Walker.click_tile(tile: Tile): boolean
 	Camera.face(tile)
 	reveal_tile(tile)
-	local ok, half, elsewhere = click_projected(tile)
-	if not ok then
-		return elsewhere ~= nil and Walker.on_minimap(tile) and Walker.click_minimap(tile)
-	end
-	local dest = walk_destination(tile)
-	if dest and (dest.x ~= tile.x or dest.y ~= tile.y) then
-		Log.log("Walker", `the click walks to {dest.x},{dest.y}, not {tile.x},{tile.y}: clicking the tile's other half`)
-		if click_projected(tile, nil, nil, 3 - half) then
-			dest = walk_destination(tile)
+	local function arrives(): boolean
+		local dest = walk_destination(tile)
+		if dest and (dest.x ~= tile.x or dest.y ~= tile.y) then
+			Log.log("Walker", `the click walks to {dest.x},{dest.y}, not {tile.x},{tile.y}`)
+			return false
 		end
-		if dest and (dest.x ~= tile.x or dest.y ~= tile.y) and Walker.on_minimap(tile) then
-			Log.log("Walker", `still walking to {dest.x},{dest.y}: clicking {tile.x},{tile.y} on the minimap`)
-			Walker.click_minimap(tile)
+		return true
+	end
+	local walked = false
+	for try = 0, Walker.MINIMAP_AFTER do
+		if try > 0 then
+			turn_a_little()
+			reveal_tile(tile)
+		end
+		local ok, half, elsewhere = click_projected(tile)
+		if not ok and elsewhere == nil then
+			return walked
+		end
+		walked = walked or ok
+		if ok and arrives() then
+			return true
+		end
+		if ok and click_projected(tile, nil, nil, 3 - half) and arrives() then
+			return true
 		end
 	end
-	return true
+	if Walker.on_minimap(tile) then
+		Log.log("Walker", `clicking {tile.x},{tile.y} on the minimap`)
+		return Walker.click_minimap(tile) or walked
+	end
+	return walked
 end
 
 function Walker.hover_tile_async(tile: Tile, at: Tile?): boolean
@@ -837,6 +867,61 @@ local function farthest_shown(tiles: { NavTile }, from: number, to: number, show
 	return nil
 end
 
+local function project_quads(tiles: { NavTile }, here: NavTile): { [number]: Geometry.Quad }
+	local quads: { [number]: Geometry.Quad } = {}
+	local base = Projection.base()
+	if base == nil then
+		return quads
+	end
+	local wanted: { number } = {}
+	local points: { Host.FinePoint } = {}
+	for i, t in ipairs(tiles) do
+		if t.plane == here.plane and Walker.distance(t, here) <= Walker.SCREEN_REACH and in_scene(t, base :: Tile) then
+			local x, y = (t.x - base.x) * Projection.TILE, (t.y - base.y) * Projection.TILE
+			local on = { x = t.x - base.x, y = t.y - base.y }
+			table.insert(wanted, i)
+			table.insert(points, { x = x, y = y, z = 0, tile = on })
+			table.insert(points, { x = x, y = y + Projection.TILE, z = 0, tile = on })
+			table.insert(points, { x = x + Projection.TILE, y = y + Projection.TILE, z = 0, tile = on })
+			table.insert(points, { x = x + Projection.TILE, y = y, z = 0, tile = on })
+		end
+	end
+	local screen = if #points > 0 then Projection.points(points) else nil
+	for n, i in ipairs(wanted) do
+		local c = if screen then screen[n * 4 - 3] else nil
+		if c then
+			local corners = screen :: { Geometry.Point }
+			quads[i] = Geometry.Quad.new(c, corners[n * 4 - 2], corners[n * 4 - 1], corners[n * 4])
+		end
+	end
+	return quads
+end
+
+type Nearby = { tile: NavTile, along: number }
+
+local function beside_path(tiles: { NavTile }, from: number, to: number): ({ NavTile }, { number })
+	local taken: { [string]: boolean } = {}
+	for _, t in ipairs(tiles) do
+		taken[`{t.x},{t.y},{t.plane}`] = true
+	end
+	local found: { NavTile } = {}
+	local along: { number } = {}
+	for i = to, from, -1 do
+		local t = tiles[i]
+		for dx = -1, 1 do
+			for dy = -1, 1 do
+				local key = `{t.x + dx},{t.y + dy},{t.plane}`
+				if not taken[key] then
+					taken[key] = true
+					table.insert(found, { x = t.x + dx, y = t.y + dy, plane = t.plane })
+					table.insert(along, i)
+				end
+			end
+		end
+	end
+	return found, along
+end
+
 function Walker.here(): NavTile?
 	local p = game_state().position
 	if p == nil or p.plane == nil then
@@ -1069,6 +1154,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	local moved_ms: number? = nil
 	local last_spot = ""
 	local still_clicks = 0
+	local misses = 0
 	local ahead_ms = math.random(Walker.CLICK_AHEAD_MIN_MS, Walker.CLICK_AHEAD_MAX_MS)
 	local steered_at = 0
 	local fidget_at: number? = nil
@@ -1442,35 +1528,9 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 				local function look()
 					shown_at, shown_without_windows = {}, {}
 					local panels = Toplevel.panel_blockers()
-					local base = Projection.base()
-					local wanted: { number } = {}
-					local points: { Host.FinePoint } = {}
-					for i = from, last do
-						local t = p.tiles[i]
-						if
-							base
-							and t.plane == here.plane
-							and Walker.distance(t, here) <= Walker.SCREEN_REACH
-							and in_scene(t, base :: Tile)
-						then
-							local x, y = (t.x - base.x) * Projection.TILE, (t.y - base.y) * Projection.TILE
-							local on = { x = t.x - base.x, y = t.y - base.y }
-							table.insert(wanted, i)
-							table.insert(points, { x = x, y = y, z = 0, tile = on })
-							table.insert(points, { x = x, y = y + Projection.TILE, z = 0, tile = on })
-							table.insert(points, { x = x + Projection.TILE, y = y + Projection.TILE, z = 0, tile = on })
-							table.insert(points, { x = x + Projection.TILE, y = y, z = 0, tile = on })
-						end
-					end
-					local screen = if #points > 0 then Projection.points(points) else nil
-					for n, i in ipairs(wanted) do
-						local c = if screen then screen[n * 4 - 3] else nil
-						if c then
-							local corners = screen :: { Geometry.Point }
-							local quad = Geometry.Quad.new(c, corners[n * 4 - 2], corners[n * 4 - 1], corners[n * 4])
-							shown_at[i] = quad_on_screen(quad, view, blockers)
-							shown_without_windows[i] = quad_on_screen(quad, view, panels)
-						end
+					for n, quad in project_quads(table.move(p.tiles, from, last, 1, {}), here) do
+						shown_at[from + n - 1] = quad_on_screen(quad, view, blockers)
+						shown_without_windows[from + n - 1] = quad_on_screen(quad, view, panels)
 					end
 				end
 				local origin: Tile = if server and server.plane == here.plane then server :: Tile else here
@@ -1495,7 +1555,34 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 						and Walker.on_minimap(t)
 						and clear(t)
 				end
-				local function pick(): (number?, number?)
+				local function reaches(t: NavTile, along: number): boolean
+					local route = scene_route({ x = origin.x, y = origin.y }, { x = t.x, y = t.y })
+					return route ~= nil
+						and route.reached
+						and #route.tiles - 1 <= math.max(along - progress, 0) + Walker.NEARBY_DETOUR
+				end
+				local function nearby(): { Nearby }
+					local tiles, along = beside_path(p.tiles, from, last)
+					local quads = project_quads(tiles, here)
+					local found: { Nearby } = {}
+					for n, t in ipairs(tiles) do
+						if #found >= Walker.MINIMAP_AFTER - misses then
+							break
+						end
+						local quad = quads[n]
+						if
+							quad
+							and quad_on_screen(quad, view, blockers)
+							and not (moving and Walker.distance(t, here) <= Walker.SETTLE_TILES)
+							and reaches(t, along[n])
+							and clear(t)
+						then
+							table.insert(found, { tile = t, along = along[n] })
+						end
+					end
+					return found
+				end
+				local function pick(): number?
 					look()
 					local screen = farthest_shown(p.tiles, from, last, clickable)
 					if screen == nil and Toplevel.has_interface() then
@@ -1515,40 +1602,53 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 					if screen and screen < last and randomize and Biometrics.random_boolean(Walker.SHORTER_CHANCE) then
 						screen = shorter(p.tiles, from, screen, clickable)
 					end
-					local map = if screen == nil then farthest_shown(p.tiles, from, last, on_map) else nil
-					return screen, map
+					return screen
 				end
 				local began = time()
 				if flag == nil then
 					steered_at = time()
 					steer(p.tiles, progress + 1, last, here, false)
 				end
-				local on_screen, map = pick()
-				local shown = on_screen or map
-				if shown and moving and Walker.distance(p.tiles[shown :: number], here) <= Walker.SETTLE_TILES then
-					shown = nil
-				elseif shown == nil and not steer(p.tiles, progress + 1, last, here, true) then
-					Camera.face(p.tiles[math.min(progress + 4, last)], true)
+				local on_screen = pick()
+				local settling = on_screen ~= nil
+					and moving
+					and Walker.distance(p.tiles[on_screen :: number], here) <= Walker.SETTLE_TILES
+				local beside: { Nearby } = if on_screen == nil then nearby() else {}
+				local map: number? = nil
+				if on_screen == nil and #beside == 0 then
+					if misses >= Walker.MINIMAP_AFTER then
+						map = farthest_shown(p.tiles, from, last, on_map)
+					end
+					if map == nil then
+						misses += 1
+						debug(`nothing on the way to click, turning the camera (miss {misses})`)
+						if not steer(p.tiles, progress + 1, last, here, true) then
+							turn_a_little()
+						end
+					end
 				end
-				if shown then
-					local target = p.tiles[shown :: number]
-					local step = if opts.before_click or opts.after_click then click_step(target, here) else {}
-					if opts.before_click and opts.before_click({ x = target.x, y = target.y }, here, step) == false then
+				local target: NavTile? = if settling
+					then nil
+					elseif on_screen then p.tiles[on_screen :: number]
+					elseif beside[1] then beside[1].tile
+					elseif map then p.tiles[map :: number]
+					else nil
+				if target then
+					local aimed = target :: NavTile
+					local step = if opts.before_click or opts.after_click then click_step(aimed, here) else {}
+					if opts.before_click and opts.before_click({ x = aimed.x, y = aimed.y }, here, step) == false then
 						Log.log("Walker", "stopped")
 						return false
 					end
-					local clicked: number? = nil
-					local use_map = map ~= nil
-					if use_map and Walker.click_minimap(p.tiles[map :: number]) then
-						clicked = map
-					end
-					if clicked == nil and on_screen then
+					local landed: NavTile? = nil
+					local along = last
+					if on_screen then
 						local tried = on_screen :: number
 						for attempt = 1, Walker.SCREEN_FALLBACKS + 1 do
 							local nearer = farthest_shown(p.tiles, from, tried - 1, clickable)
 							local menu = nearer == nil or attempt == Walker.SCREEN_FALLBACKS + 1
 							if click_projected(p.tiles[tried], opts.accept, menu) then
-								clicked = tried
+								landed, along = p.tiles[tried], tried
 								break
 							end
 							if nearer == nil then
@@ -1556,41 +1656,69 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 							end
 							tried = nearer :: number
 						end
-					end
-					if clicked == nil and not use_map then
-						map = map or farthest_shown(p.tiles, from, last, on_map)
-						if map and Walker.click_minimap(p.tiles[map :: number]) then
-							clicked = map
+						if landed == nil then
+							beside = nearby()
 						end
 					end
-					local done = if clicked then p.tiles[clicked :: number] else target
+					local tries = 0
+					for _, c in ipairs(beside) do
+						if landed ~= nil or misses >= Walker.MINIMAP_AFTER then
+							break
+						end
+						tries += 1
+						if click_projected(c.tile, opts.accept, misses + 1 >= Walker.MINIMAP_AFTER) then
+							debug(`clicked {c.tile.x}, {c.tile.y} beside the path`)
+							landed, along = c.tile, c.along
+						else
+							misses += 1
+						end
+					end
+					if landed == nil and map == nil then
+						if tries == 0 then
+							misses += 1
+						end
+						if misses >= Walker.MINIMAP_AFTER then
+							map = farthest_shown(p.tiles, from, last, on_map)
+						end
+						if map == nil then
+							turn_a_little()
+						end
+					end
+					if landed == nil and map then
+						Log.log("Walker", `nothing on screen took the click after {misses} tries, using the minimap`)
+						if Walker.click_minimap(p.tiles[map :: number]) then
+							landed, along = p.tiles[map :: number], map :: number
+						end
+					end
+					local done = landed or aimed
 					debug(
-						`{if clicked then "clicked" else "didn't click"} {done.x}, {done.y} in {math.floor(
+						`{if landed then "clicked" else "didn't click"} {done.x}, {done.y} in {math.floor(
 							time() - began
 						)} ms, {if flag then "flag left " .. math.floor(left) .. " ms" else "no flag"}`
 					)
-					if clicked then
+					if landed then
+						local at = landed :: NavTile
+						misses = 0
 						ahead_ms = math.random(Walker.CLICK_AHEAD_MIN_MS, Walker.CLICK_AHEAD_MAX_MS)
 						if not (clicked_at and clicked_at.x == here.x and clicked_at.y == here.y) then
 							still_clicks = 0
 						end
-						clicked_at, clicked_ms, clicked_tile_at = here, time(), p.tiles[clicked :: number]
-						table.insert(steps, p.tiles[clicked :: number])
+						clicked_at, clicked_ms, clicked_tile_at = here, time(), at
+						table.insert(steps, at)
 						if opts.after_click then
-							local landed = p.tiles[clicked :: number]
 							opts.after_click(
-								{ x = landed.x, y = landed.y },
+								{ x = at.x, y = at.y },
 								here,
-								if clicked == shown then step else click_step(landed, here)
+								if at == aimed then step else click_step(at, here)
 							)
 						end
 						steered_at = time()
 						fidget_chance = Walker.FIDGET_CHANCE
 						fidget_at = time() + Random.int(Walker.FIDGET_DELAY_MIN_MS, Walker.FIDGET_DELAY_MAX_MS)
-						if (clicked :: number) < last then
+						if along < last then
 							steer(p.tiles, progress + 1, last, here, on_screen == nil)
 						else
-							Camera.face(p.tiles[clicked :: number], on_screen == nil)
+							Camera.face(at, on_screen == nil)
 						end
 					end
 				end
