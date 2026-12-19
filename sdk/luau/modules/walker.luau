@@ -552,6 +552,11 @@ function Walker.click_tile(tile: Tile): boolean
 	return walked
 end
 
+function Walker.tap_tile(tile: Tile): boolean
+	local ok = click_projected(tile, nil, false)
+	return ok
+end
+
 function Walker.hover_tile_async(tile: Tile, at: Tile?): boolean
 	local quad = if at then Projection.tile(tile, nil, at) else aim_quad(tile)
 	if quad == nil or not quad_walkable(quad) then
@@ -1728,6 +1733,15 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	end
 end
 
+local function wilderness_limit_below(level: number): number?
+	for _, limit in ipairs(Walker.WILDERNESS_TELEPORT_LEVELS) do
+		if level > limit then
+			return limit
+		end
+	end
+	return nil
+end
+
 local function walk(to: Tile, options: WalkOptions?): boolean
 	local opts: WalkOptions = options or {}
 	if opts.transports == false or opts.straight then
@@ -1748,37 +1762,55 @@ local function walk(to: Tile, options: WalkOptions?): boolean
 	choices.on_step = opts.on_step
 	choices.prefer_house = if opts.prefer_house ~= nil then opts.prefer_house else Walker.PREFER_HOUSE
 	local hops, failures = 0, 0
-	while hops < Walker.TRANSPORT_HOPS do
-		local here = Walker.here()
-		if here == nil then
-			break
-		end
-		local goal = { x = to.x, y = to.y, plane = opts.plane or here.plane }
-		local used, failed = Transports.travel(here, goal, choices :: any)
-		if used then
-			hops += 1
-		elseif failed then
-			failures += 1
-			if failures >= Walker.TRANSPORT_FAILURES then
+	local arrived = false
+	repeat
+		while hops < Walker.TRANSPORT_HOPS do
+			local here = Walker.here()
+			if here == nil then
 				break
 			end
-		else
-			break
+			local goal = { x = to.x, y = to.y, plane = opts.plane or here.plane }
+			local used, failed = Transports.travel(here, goal, choices :: any)
+			if used then
+				hops += 1
+			elseif failed then
+				failures += 1
+				if failures >= Walker.TRANSPORT_FAILURES then
+					break
+				end
+			else
+				break
+			end
 		end
-	end
-	local here = Walker.here()
-	if here ~= nil then
-		local goal = { x = to.x, y = to.y, plane = opts.plane or here.plane }
-		if
-			not Transports.walkable(here, goal, choices :: any)
-			and not (goal.plane ~= here.plane and Walker.climb_toward(goal.plane))
-		then
-			error(
-				`no way from {here.x}, {here.y} (plane {here.plane}) to {goal.x}, {goal.y} (plane {goal.plane}): it can't be walked, and no transport that can be used leads there`
-			)
+		local here = Walker.here()
+		if here ~= nil then
+			local goal = { x = to.x, y = to.y, plane = opts.plane or here.plane }
+			if
+				not Transports.walkable(here, goal, choices :: any)
+				and not (goal.plane ~= here.plane and Walker.climb_toward(goal.plane))
+			then
+				error(
+					`no way from {here.x}, {here.y} (plane {here.plane}) to {goal.x}, {goal.y} (plane {goal.plane}): it can't be walked, and no transport that can be used leads there`
+				)
+			end
 		end
-	end
-	local arrived = walk_plan(to, opts)
+		local limit = if here then wilderness_limit_below(Transports.wilderness_level(here.x, here.y)) else nil
+		local crossed = false
+		local walk_opts = opts
+		if limit ~= nil and hops < Walker.TRANSPORT_HOPS then
+			local caller_step = opts.on_step
+			walk_opts = table.clone(opts)
+			walk_opts.on_step = function(tile: Tile): boolean?
+				if Transports.wilderness_level(tile.x, tile.y) <= limit then
+					crossed = true
+					Log.log("Walker", `down to level {limit} Wilderness, looking for a transport again`)
+					return false
+				end
+				return if caller_step then caller_step(tile) else nil
+			end
+		end
+		arrived = walk_plan(to, walk_opts)
+	until not crossed
 	for _ = 1, Walker.CLIMB_TRIES do
 		local now = Walker.here()
 		local plane = opts.plane or (now and now.plane)
@@ -1791,6 +1823,7 @@ local function walk(to: Tile, options: WalkOptions?): boolean
 end
 
 Walker.TRANSPORT_HOPS = 6
+Walker.WILDERNESS_TELEPORT_LEVELS = { 30, 20 }
 Walker.TRANSPORT_FAILURES = 4
 Walker.CLIMB_REACH = 10
 Walker.CLIMB_TRIES = 2

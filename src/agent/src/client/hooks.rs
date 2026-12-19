@@ -50,7 +50,7 @@ use super::offsets::{
     find_menu_filters, find_menu_layout, find_menu_open, find_menu_order, find_menu_settings,
     find_menu_swaps, find_minimap, find_model_faces, find_model_vertices, find_npc_head_icons,
     find_npc_model, find_packet_layouts, find_packet_names, find_packets, find_projectiles,
-    find_projection, find_render, find_run_energy, find_scene, find_script_runs, find_selection,
+    find_loc_animation, find_projection, find_render, find_run_energy, find_scene, find_script_runs, find_selection,
     find_skills, find_spot_anims, find_tick_count, find_varc_setters, find_varcs, find_varps,
     find_world_select, guarded, NamedPacket, PacketAnchors, Pe, ScanError, World,
 };
@@ -1003,6 +1003,7 @@ unsafe fn find_offsets() {
                 configs,
                 plane: projection.plane,
                 item_pile,
+                animation: found("Loc animation", guarded(|| find_loc_animation(pe))),
             });
         }
     }

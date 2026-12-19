@@ -154,6 +154,13 @@ Facts about the client's internals that the code does not state, and the steps f
 - `pathX` and `pathY` are `int[10]`; the archive tests pin each build's offsets.
 - The receive hook compares the server tile at its start (see Packets).
 
+## Animated objects (`offsets/loc_animation.rs`, `client/scene.rs`)
+
+- An object whose model plays a sequence has an animated renderable in place of its model. Its constructor stores one vtable at `+0` and sets up two sequence players `0x20` apart, each with its frame state at `+0x14` set to `0xffff0000`.
+- Anchor: the sequence setter `test edx, edx; js; cmp [rcx+seq], edx; je; mov [rcx+seq], edx`. The rule takes that setter's callers that look like the constructor, and the sequence field is the first player plus the setter's offset (`0x50` in 243.1).
+- A scene object's renderables with that vtable give `Loc.animation`. Object animations arrive inside the zone batch packet, so a named top-level packet hook never sees them.
+- Found from 232.1 on; 231.1 and older builds lay the renderable out differently.
+
 ## Movement poses (`decode::world::PLAYER_MOVEMENT`)
 
 - Eight `i32`s at `+0x280`, right after the size: stand, turn left, turn right, walk, walk back, walk left, walk right and run.

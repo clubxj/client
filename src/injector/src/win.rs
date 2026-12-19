@@ -1432,6 +1432,7 @@ fn loc_list(reply: &decode::locs::Locs, view: Option<i32>) -> Vec<crate::Loc> {
             shape: l.shape,
             rotation: l.rotation,
             clickable: l.clickable,
+            animation: l.animation,
         })
         .collect()
 }
@@ -2203,6 +2204,7 @@ fn cache_climbables(
                 shape: Some(p.shape),
                 rotation: Some(p.rotation),
                 clickable: true,
+                animation: crate::NO_ANIMATION,
             })
         })
         .collect();

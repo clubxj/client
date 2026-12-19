@@ -14,6 +14,7 @@ mod highlights;
 mod item_icon;
 mod item_setter;
 mod items;
+mod loc_animation;
 mod local_projection;
 mod login_provider;
 mod menu;
@@ -44,6 +45,7 @@ pub use ground_items::{find_ground_item_ownership, find_ground_items, find_item_
 pub use hider::{find_hider, Hider};
 pub use item_icon::find_item_icon;
 pub use item_setter::find_item_setter;
+pub use loc_animation::{find_loc_animation, LocAnimation};
 pub use local_projection::find_local_projection;
 pub use login_provider::find_login_provider;
 pub use menu::{
@@ -2025,6 +2027,13 @@ mod tests {
         );
         let decoration = find_decoration_layout(&pe, &scene).expect("decoration layout not found");
         assert_eq!(find_item_pile(&pe, &decoration), Ok(0x120));
+        assert_eq!(
+            find_loc_animation(&pe),
+            Ok(LocAnimation {
+                vtable: 0xc16620,
+                sequence: 0x50
+            })
+        );
         let local = find_local_projection(&pe, client, interfaces.canvas, &projection, &scene)
             .expect("local projection not found");
         println!("{local:x?}");
@@ -2391,6 +2400,7 @@ mod tests {
                 find_decoration_layout(pe, &scene),
             );
             found("item pile", build, find_item_pile(pe, &decoration));
+            found("loc animation", build, find_loc_animation(pe));
             found(
                 "local projection",
                 build,
@@ -2606,6 +2616,7 @@ mod no_panics {
                 }
                 let decoration = guard(|| find_decoration_layout(pe, s));
                 put("decoration layout", r(&decoration));
+                put("loc animation", r(&guard(|| find_loc_animation(pe))));
                 if let Ok(d) = &decoration {
                     put("item pile", r(&guard(|| find_item_pile(pe, d))));
                 }

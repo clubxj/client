@@ -21,7 +21,7 @@ pub mod state;
 pub mod varc_log;
 pub mod world_shapes;
 
-pub const PROTOCOL_VERSION: u8 = 82;
+pub const PROTOCOL_VERSION: u8 = 83;
 
 pub const MOUSE_UNSEEN: i32 = i32::MIN;
 

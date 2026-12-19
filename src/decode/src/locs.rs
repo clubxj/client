@@ -21,6 +21,7 @@ pub struct Loc {
     pub clickable: bool,
     pub name: Option<u16>,
     pub decoration_height: i16,
+    pub animation: i32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

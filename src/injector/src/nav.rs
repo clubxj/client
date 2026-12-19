@@ -862,6 +862,7 @@ mod tests {
             shape,
             rotation,
             clickable,
+            animation: crate::NO_ANIMATION,
         }
     }
 

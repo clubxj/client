@@ -22,12 +22,12 @@ All are plain tables; see `host.luau` for every field.
 | `Widget` | One interface component: position, size, text, sprite, hidden, scroll, `action`, `name`, `item_id`/`item_quantity`. |
 | `ItemSlot` | `slot`, item `id`, `quantity`. |
 | `ItemChange` / `Packet` / `ScriptRun` | What `Host.on_item_change`, `Host.on_packet` and `Host.on_script` pass. |
-| `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `animation` (-1 none), `head_icons` and `view`, the world view they're in: 0 for the main map, which aboard a boat lists the sea's NPCs after the boat's own (its crew), and another boat's view for the NPCs aboard it, listed last with their tile on the main map; an index only works with the other NPC functions together with its view; players have `combat_level` (-1 when it can't be read), `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
+| `Npc` / `PlayerInfo` | `index`, `name`, world and local tile. NPCs have `server_x`/`server_y`, the tile the server has them on, which `x`/`y` (where the client draws them) reach up to a tick later, and the drawn tile when the client's path can't be read; `animation` (-1 none), `head_icons` and `view`, the world view they're in: 0 for the main map, which aboard a boat lists the sea's NPCs after the boat's own (its crew), and another boat's view for the NPCs aboard it, listed last with their tile on the main map; an index only works with the other NPC functions together with its view; players have `combat_level` (-1 when it can't be read), `pose` and `movement` (their stand/turn/walk/run poses; a `pose` outside it is an obstacle, emote or ride). |
 | `NpcModel` | On-screen outline of an actor or object this frame (box corners, hull, faces). |
 | `Hitsplat` | `slot`, `kind`, `damage`, `cycle`. |
 | `Collision` | Corner `x`, `y`, `width`, `height`, `plane`, per-tile `flags`. |
 | `CacheLoc` / `CacheLocFilter` | An object the cache places on the map (`name`, tile, `plane`, size, `shape`, `rotation`, `actions`), and the filter for `Host.cache_locs`. |
-| `Loc` / `LocView` | A scene object with tile, `map_x`/`map_y` (its tile in its own view's map, which menu entries use), size, shape and `clickable`; how an object id looks now (`name`, `actions`). |
+| `Loc` / `LocView` | A scene object with tile, `map_x`/`map_y` (its tile in its own view's map, which menu entries use), size, shape, `clickable` and `animation`, the sequence its model plays now (-1 none; how wizard statues and fires show their state); how an object id looks now (`name`, `actions`). |
 | `GroundItem` | An item on the ground. |
 | `Projectile` | Graphic `id`, endpoints, start/end `cycle`, current position. See [Projectiles](projectiles.md). |
 | `SpotAnim` | Graphic `id`, tile, `plane`, start. See [Spot animations](spot_anims.md). |

@@ -142,6 +142,22 @@ local ok = Walker.click_tile(assert(Walker.relative(2, 0)))
 print(ok)
 ```
 
+## Walker.tap_tile
+
+Definition:
+```luau
+function Walker.tap_tile(tile: Tile): boolean
+```
+Clicks "Walk here" on a tile once, where it's shown now: no camera turn or zoom, no right-click menu, and no wait for the walk to start. It's for loops that act every game tick and check the walk themselves, where [Walker.click_tile](#walkerclick_tile)'s camera turns and its wait for the destination (up to `CLICK_CHECK_MS`) would cost ticks. `false` when the tile is off screen, behind a panel, offers no "Walk here" for this tile, or the game acted on another option.
+
+Example:
+```luau
+local Walker = require("@volcren/walker")
+
+local ok = Walker.tap_tile(assert(Walker.relative(0, 2)))
+print(ok)
+```
+
 ## Walker.hover_tile_async
 
 Definition:
@@ -247,6 +263,8 @@ function Walker.walk(to: Tile, options: WalkOptions?): boolean
 Walks to a tile on any plane, using transports, doors, ladders, stairs and agility shortcuts. Returns `false` when it times out, is stopped, can't plan, or stops getting closer. `Walker.DEBUG = true` logs each step.
 
 **A goal with no way raises `no way from ... to ...`** (stopping the script unless caught with `pcall`): before moving, it takes usable transports (`Transports.travel`, up to `Walker.TRANSPORT_HOPS`), then asks `Transports.walkable`, and tries `climb_toward` once when the goal is on another plane. With `transports = false` or `straight` it skips all that and returns `false` instead.
+
+**Transports are chosen when a walk starts, and again in the Wilderness.** Most teleports work only up to level 20 and some up to 30 (`Walker.WILDERNESS_TELEPORT_LEVELS`), so a walk that starts deeper stops once it crosses down to one of those levels and asks `Transports.travel` again. Without that, a walk out of level 23 that started on foot stayed on foot all the way to Ferox Enclave, past where a ring of dueling would have taken it.
 
 How it walks (all tunable via the `Walker.*` constants in the source):
 - **Zoom and pitch.** Before anything else, a zoom or pitch outside its antiban range is brought inside it ([`Tasks.apply_zoom_range`, `Tasks.apply_pitch_range`](antiban_tasks.md)).

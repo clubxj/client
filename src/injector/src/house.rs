@@ -79,6 +79,7 @@ mod tests {
             shape: None,
             rotation: None,
             clickable: true,
+            animation: crate::NO_ANIMATION,
         }
     }
 

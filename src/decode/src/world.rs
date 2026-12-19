@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use ipc::read::{Table, local_player, table_get};
-use ipc::state::{Layout, WorldLayout, part};
+use ipc::state::{Layout, PathLayout, WorldLayout, part};
 use serde::{Deserialize, Serialize};
 
 use crate::memory::{Memory, Snapshot, TABLE_BUCKETS, TABLE_COUNT, byte, i32_pair, read_string};
@@ -173,6 +173,8 @@ pub struct Npc {
     pub y: i32,
     pub local_x: i32,
     pub local_y: i32,
+    pub server_x: i32,
+    pub server_y: i32,
     pub animation: i32,
     pub height: i32,
     pub pose: i32,
@@ -310,12 +312,16 @@ fn actor_span(layout: &WorldLayout, own: &[(u64, u64)]) -> usize {
     span(&[&shared[..], own].concat())
 }
 
-fn npc_fields(layout: &WorldLayout) -> [(u64, u64); 3] {
-    [
+fn npc_fields(layout: &WorldLayout, path: Option<&PathLayout>) -> Vec<(u64, u64)> {
+    let mut fields = vec![
         (layout.npc_definition as u64, 8),
         (layout.npc_name_override as u64, 24),
         (layout.npc_head_icons as u64, 8),
-    ]
+    ];
+    if let Some(path) = path {
+        fields.extend([(path.x as u64, 4), (path.y as u64, 4)]);
+    }
+    fields
 }
 
 fn player_fields(layout: &WorldLayout, combat_level: Option<u32>) -> [(u64, u64); 4] {
@@ -643,19 +649,25 @@ pub fn player_objects(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<
     })
 }
 
-pub fn npcs(memory: &impl Memory, layout: &WorldLayout) -> Option<Vec<Npc>> {
+pub fn npcs(
+    memory: &impl Memory,
+    layout: &WorldLayout,
+    path: Option<&PathLayout>,
+) -> Option<Vec<Npc>> {
     let own = own_view_id(memory, layout)?;
     let mut found = Vec::new();
     for ((list, base), view) in npc_lists(memory, layout)? {
         if view == own || view == TOP_LEVEL_VIEW {
-            found.extend(npcs_in(memory, layout, list, base, view)?);
+            found.extend(npcs_in(memory, layout, path, list, base, view)?);
             continue;
         }
         let Some(placed) = main_placer(memory, layout, view) else {
             continue;
         };
-        for mut npc in npcs_in(memory, layout, list, base, view).unwrap_or_default() {
+        for mut npc in npcs_in(memory, layout, path, list, base, view).unwrap_or_default() {
+            let server = [npc.server_x - base.0, npc.server_y - base.1].map(|t| t * 128 + 64);
             [npc.x, npc.y] = placed.tile([npc.local_x, npc.local_y]);
+            [npc.server_x, npc.server_y] = placed.tile(server);
             found.push(npc);
         }
     }
@@ -691,6 +703,7 @@ pub fn main_placer(memory: &impl Memory, layout: &WorldLayout, view: i32) -> Opt
 fn npcs_in(
     memory: &impl Memory,
     layout: &WorldLayout,
+    path: Option<&PathLayout>,
     list: (u64, u64, i32),
     base: (i32, i32),
     view: i32,
@@ -700,8 +713,11 @@ fn npcs_in(
         layout,
         list,
         base,
-        &npc_fields(layout),
+        &npc_fields(layout, path),
         |m, npc, a| {
+            let server = path
+                .and_then(|p| Some((m.i32(npc + p.x as u64)?, m.i32(npc + p.y as u64)?)))
+                .map_or((a.x, a.y), |(x, y)| (base.0 + x, base.1 + y));
             let definition = m.ptr(npc + layout.npc_definition as u64);
             let id = definition
                 .and_then(|d| m.i32(d + layout.definition_id as u64))
@@ -726,6 +742,8 @@ fn npcs_in(
                 y: a.y,
                 local_x: a.local_x,
                 local_y: a.local_y,
+                server_x: server.0,
+                server_y: server.1,
                 animation: a.animation,
                 height: a.height,
                 pose: a.pose,
@@ -1406,6 +1424,12 @@ mod tests {
         reserved: 0,
     };
     const CLIENT: u64 = 0x10_0000;
+    const PATH: PathLayout = PathLayout {
+        x: 0x3f0,
+        y: 0x418,
+        length: 0x3ec,
+        reserved: 0,
+    };
 
     fn grand_exchange() -> Fake {
         let mut m = Fake::default();
@@ -1477,6 +1501,8 @@ mod tests {
             m.put_u64(npc + LAYOUT.npc_definition as u64, definition);
             m.put_i32(definition, id);
         }
+        m.put_i32(clerk + PATH.x as u64, 52);
+        m.put_i32(clerk + PATH.y as u64, 49);
         m.put_short_string(banker + 0x8000 + 8, "Banker");
         m.put_long_string(clerk + 0x8000 + 8, 0x54_0000, "Grand Exchange Clerk");
 
@@ -1557,7 +1583,7 @@ mod tests {
     #[test]
     fn reads_npcs_and_players() {
         let m = grand_exchange();
-        let npcs = npcs(&m, &LAYOUT).unwrap();
+        let npcs = npcs(&m, &LAYOUT, Some(&PATH)).unwrap();
         assert_eq!(npcs.len(), 2);
         assert_eq!(
             npcs[0],
@@ -1570,6 +1596,8 @@ mod tests {
                 y: 3488,
                 local_x: 6720,
                 local_y: 6208,
+                server_x: 3164,
+                server_y: 3489,
                 animation: -1,
                 height: -1,
                 pose: -1,
@@ -1583,6 +1611,7 @@ mod tests {
             (npcs[1].id, npcs[1].name.as_str(), npcs[1].x, npcs[1].y),
             (6528, "Banker", 3163, 3490)
         );
+        assert_eq!((npcs[1].server_x, npcs[1].server_y), (3163, 3490));
         let players = players(&m, &LAYOUT, None).unwrap();
         assert_eq!(
             players,
@@ -1627,7 +1656,7 @@ mod tests {
         let mut m = grand_exchange();
         let client = m.ptr(LAYOUT.module_base + LAYOUT.client as u64).unwrap();
         let view = world_view(&m, &LAYOUT, client).unwrap();
-        let npc_span = actor_span(&LAYOUT, &npc_fields(&LAYOUT));
+        let npc_span = actor_span(&LAYOUT, &npc_fields(&LAYOUT, Some(&PATH)));
         let player_span = actor_span(&LAYOUT, &player_fields(&LAYOUT, None));
         let npcs_in = ipc::read::table_entries(&m, view + LAYOUT.npc_table as u64)
             .into_iter()
@@ -1652,7 +1681,7 @@ mod tests {
                 reads: Default::default(),
             };
             let decoded = (
-                npcs(&memory, &LAYOUT).unwrap(),
+                npcs(&memory, &LAYOUT, Some(&PATH)).unwrap(),
                 players(&memory, &LAYOUT, None).unwrap(),
             );
             let reads = memory.reads.into_inner();

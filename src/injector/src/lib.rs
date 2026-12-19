@@ -199,6 +199,14 @@ pub struct Loc {
     pub shape: Option<u8>,
     pub rotation: Option<u8>,
     pub clickable: bool,
+    #[serde(default = "no_animation")]
+    pub animation: i32,
+}
+
+pub const NO_ANIMATION: i32 = -1;
+
+fn no_animation() -> i32 {
+    NO_ANIMATION
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

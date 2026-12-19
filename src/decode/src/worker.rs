@@ -27,7 +27,9 @@ fn in_game<M: Memory, T>(
 }
 
 pub fn npcs(memory: &impl Memory, layout: &Layout) -> Vec<Npc> {
-    in_game(memory, layout, |m, l| world::npcs(m, &l.world))
+    in_game(memory, layout, |m, l| {
+        world::npcs(m, &l.world, l.has(part::PATH).then_some(&l.path))
+    })
 }
 
 pub fn players(memory: &impl Memory, layout: &Layout) -> Vec<Player> {

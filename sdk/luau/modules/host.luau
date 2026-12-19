@@ -575,6 +575,8 @@ export type Npc = {
 	y: number,
 	local_x: number,
 	local_y: number,
+	server_x: number,
+	server_y: number,
 	animation: number,
 	interacting_npc: number,
 	interacting_player: number,
@@ -620,6 +622,7 @@ export type Loc = {
 	shape: number?,
 	rotation: number?,
 	clickable: boolean,
+	animation: number,
 }
 
 export type LocView = {

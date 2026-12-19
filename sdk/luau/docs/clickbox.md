@@ -25,6 +25,7 @@ Clickbox.REVEAL_SLACK = 12
 Clickbox.REVEAL_MARGIN = 0.08
 Clickbox.REVEAL_SHOWN = 0.85
 Clickbox.ATTEMPTS = 5
+Clickbox.UNDRAWN_WAIT_MS = 50
 Clickbox.MISCLICK_ATTEMPTS = 3
 Clickbox.ANCHOR_HEIGHT = 200
 Clickbox.WALK_REACTION_MS = 30
@@ -52,6 +53,7 @@ Clickbox.APPROACH_TIMEOUT_MS = 30000
 - `REVEAL_MARGIN`: share of the viewport's width and height kept clear around a view's box.
 - `REVEAL_SHOWN`: share of the thing's predicted box that must be inside that inset and clear of interfaces.
 - `ATTEMPTS`: aims before `hover` gives up; confirmation waits are [Track](track.md)'s `CONFIRM_MS`.
+- `UNDRAWN_WAIT_MS`: wait before `hover` looks again when the thing isn't drawn; the client skips a model for a frame or so while the camera turns or the player moves, so only the last attempt gives up on it.
 - `MISCLICK_ATTEMPTS`: retries when the client did something else.
 - `ANCHOR_HEIGHT`: default anchor height (fine units) for `walking`.
 - `WALK_REACTION_MS`: delay from the mouse landing to the click while walking.

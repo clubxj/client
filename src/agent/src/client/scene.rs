@@ -12,7 +12,7 @@ use ipc::{
 use super::{
     definitions::Definitions,
     hooks::client_image,
-    offsets::{loc_kind, render_slots, GameObjectLayout, LocConfigs, Scene},
+    offsets::{loc_kind, render_slots, GameObjectLayout, LocAnimation, LocConfigs, Scene},
     own::{OwnMemory, LAYOUT},
 };
 
@@ -34,6 +34,29 @@ pub struct Rules {
     pub configs: Option<LocConfigs>,
     pub plane: u32,
     pub item_pile: Option<u32>,
+    pub animation: Option<LocAnimation>,
+}
+
+const NO_ANIMATION: i32 = -1;
+
+fn animation(memory: &OwnMemory, rules: &Rules, renderable: u64) -> Option<i32> {
+    let animated = rules.animation?;
+    (memory.u64(renderable)? == rules.module_base + animated.vtable as u64)
+        .then(|| memory.i32(renderable + animated.sequence as u64))
+        .flatten()
+}
+
+fn object_animation(
+    memory: &OwnMemory,
+    rules: &Rules,
+    cache: &mut HashMap<u64, Vec<u32>>,
+    object: u64,
+) -> i32 {
+    let mut found = None;
+    object_renderables(memory, rules, cache, object, |renderable| {
+        found = found.or_else(|| animation(memory, rules, renderable));
+    });
+    found.unwrap_or(NO_ANIMATION)
 }
 
 static RULES: OnceLock<Rules> = OnceLock::new();
@@ -335,6 +358,8 @@ pub fn locs(request: i32, view_id: i32) -> Result<Locs, Unavailable> {
         });
     };
     let mut blocks = Blocks::new(rules);
+    let mut cache = SLOTS.lock().map_err(|_| Unavailable::NotFound)?;
+    let cache = cache.get_or_insert_with(HashMap::new);
     for plane in planes {
         let Some(tiles) = Tiles::new(&memory, rules, view.scene, plane) else {
             continue;
@@ -364,6 +389,7 @@ pub fn locs(request: i32, view_id: i32) -> Result<Locs, Unavailable> {
                     clickable: false,
                     name: None,
                     decoration_height: 0,
+                    animation: NO_ANIMATION,
                 };
                 for (slot, kind, config) in single_slots(rules) {
                     let Some(object) = tile.ptr(slot) else {
@@ -383,6 +409,7 @@ pub fn locs(request: i32, view_id: i32) -> Result<Locs, Unavailable> {
                             kind,
                             shape,
                             rotation,
+                            animation: object_animation(&memory, rules, cache, object),
                             ..base
                         },
                         tag,
@@ -394,6 +421,10 @@ pub fn locs(request: i32, view_id: i32) -> Result<Locs, Unavailable> {
                         continue;
                     }
                     let (shape, rotation) = shape_rotation(object.config);
+                    let animation = memory
+                        .ptr(object.object + rules.game.renderable as u64)
+                        .and_then(|renderable| animation(&memory, rules, renderable))
+                        .unwrap_or(NO_ANIMATION);
                     push(
                         Loc {
                             kind: loc_kind::GAME,
@@ -401,6 +432,7 @@ pub fn locs(request: i32, view_id: i32) -> Result<Locs, Unavailable> {
                             size_y: (object.y2 - object.y1 + 1).clamp(1, 255) as u8,
                             shape: Some(shape),
                             rotation: Some(rotation),
+                            animation,
                             ..base
                         },
                         object.tag,

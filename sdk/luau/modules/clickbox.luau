@@ -598,6 +598,7 @@ function Clickbox.reveal(clickbox: Aim, tile: () -> Tile?, what: string): boolea
 end
 
 Clickbox.ATTEMPTS = 5
+Clickbox.UNDRAWN_WAIT_MS = 50
 
 local function bounds(polygon: Polygon): Box
 	local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
@@ -632,8 +633,12 @@ function Clickbox.hover(clickbox: Aim, hovered: () -> boolean, what: string, til
 		Clickbox.reveal(clickbox, tile, what)
 	end
 	clear_menu(clickbox)
-	for _ = 1, Clickbox.ATTEMPTS do
+	for attempt = 1, Clickbox.ATTEMPTS do
 		local box = clickbox()
+		if box == nil and attempt < Clickbox.ATTEMPTS then
+			Host.sleep(Clickbox.UNDRAWN_WAIT_MS)
+			continue
+		end
 		if box and Clickbox.target(box, what) == nil and close_window_over(box, what) then
 			box = clickbox()
 		end
