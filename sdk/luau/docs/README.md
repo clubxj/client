@@ -127,6 +127,7 @@
 - [Mushtree](mushtree.md)
 - [Nexus](nexus.md)
 - [Obelisk](obelisk.md)
+- [PuzzleBox](puzzle_box.md)
 - [Quetzal](quetzal.md)
 - [Runepouch](runepouch.md)
 - [Scrollbook](scrollbook.md)

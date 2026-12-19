@@ -33,7 +33,7 @@ const INSTRUCTIONS: &str = "VOLCREN automates a popular MMORPG's game client thr
 Workflow:
 1. clients lists the game clients. load_agent injects the agent into one that isn't loaded or is outdated.
 2. game_state reads the game. Ask only for the sections you need (include), and narrow NPCs, objects and items with name and radius.
-3. For a single action, use the built-in actions: they act at once, with no script to write. interact picks an option on an NPC, object, ground item or inventory item; use_item_on uses an inventory item on one; talk talks to an NPC and returns the dialogue, so use it at once for a random event NPC interacting with the player (they leave within about a minute); open_bank opens the nearest bank; travel walks or teleports to a tile, and travel_plan shows how it would get there without moving, and with the bank open what to withdraw for a quicker way.
+3. For a single action, use the built-in actions: they act at once, with no script to write. interact picks an option on an NPC, object, ground item or inventory item; use_item_on uses an inventory item on one; talk talks to an NPC and returns the dialogue, so use it at once for a random event NPC interacting with the player (they leave within about a minute); open_bank opens the nearest bank; solve_puzzle opens a clue puzzle box from the inventory and solves it; travel walks or teleports to a tile, and travel_plan shows how it would get there without moving, and with the bank open what to withdraw for a quicker way.
 4. Before you write a script for a whole activity (training a skill, killing a boss, running a minigame, gathering or making items), check whether the store already covers it: store_scripts lists every official script. Do the same when single requests add up to one: after a few actions, ask yourself what the user is building towards, like chopping, banking and walking back, or going through a boss fight step by step. If a script fits, read its page with store_scripts, then tell the user its name, what it does and its price, and let them choose between it and carrying on your way. Suggest a script once; if they pass on it or want their own, carry on without bringing it up again. Don't check for a lone action or a question.
 5. For anything longer that the store doesn't cover, or that the user wants their own script for, write one. Before using an SDK module, find it with sdk_docs (search, then read the page). Don't guess function names or signatures.
 6. check_luau a script before running it.
@@ -306,6 +306,12 @@ fn tools() -> Vec<Value> {
             &["pid"],
         ),
         tool(
+            "solve_puzzle",
+            "Solves a clue scroll's sliding puzzle box: the open puzzle, or a puzzle box it opens from the inventory. A shuffled box takes a minute or more: follow it with run_output.",
+            json!({ "pid": pid, "wait_seconds": wait(MAX_WAIT) }),
+            &["pid"],
+        ),
+        tool(
             "travel",
             "Goes to a tile, using the teleports, ships, doors and shortcuts the account can use, and returns where the player ended up. A long trip outlasts the wait: follow it with run_output.",
             json!({
@@ -417,6 +423,14 @@ fn call(context: &Context, params: &Value) -> Result<Value, Failure> {
         "use_item_on" => interact(context, &args, true),
         "talk" => talk(context, &args),
         "open_bank" => builtin(context, &args, MAX_WAIT, OPEN_BANK, "open bank", json!({})),
+        "solve_puzzle" => builtin(
+            context,
+            &args,
+            MAX_WAIT,
+            SOLVE_PUZZLE,
+            "solve puzzle",
+            json!({}),
+        ),
         "travel" => travel(context, &args, false),
         "travel_plan" => travel(context, &args, true),
         "store_scripts" => store::scripts(context, &args),
@@ -600,6 +614,7 @@ fn snippet_path(workspace: &Path, pid: u32, source: &str) -> Result<PathBuf, Str
 const TALK: &str = include_str!("mcp/talk.luau");
 const INTERACT: &str = include_str!("mcp/interact.luau");
 const OPEN_BANK: &str = include_str!("mcp/open_bank.luau");
+const SOLVE_PUZZLE: &str = include_str!("mcp/solve_puzzle.luau");
 const TRAVEL: &str = include_str!("mcp/travel.luau");
 
 fn builtin(
@@ -934,6 +949,7 @@ mod tests {
             "interact",
             "use_item_on",
             "open_bank",
+            "solve_puzzle",
             "travel",
             "travel_plan",
             "store_scripts",
