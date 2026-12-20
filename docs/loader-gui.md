@@ -76,7 +76,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Agent runs
 
-- `loader mcp` appends each run to `<data>/agent-runs/<unix>-<process>-<run>.jsonl`. The window polls the folder every second and shows each record as a run of its client; its log, state and trackers work, but the window can't pause, stop or restart it, since only the agent's process owns the script.
+- `loader mcp` appends each run to `<data>/agent-runs/<unix>-<process>-<run>.jsonl`. The window polls the folder every second and shows each record as a run of its client; its log, state, trackers, script counters and notifications work (the record carries the script's `counters` and `notify` lines). The window can't restart it, since only the agent's process owns the script, but it can stop, pause and resume it and push settings changes: it appends commands to `<record>.control` beside the record, and the agent's process applies them as it polls the script and writes a `paused` entry once a pause or resume took. The record's start entry carries the settings spec and the values the run started with, so the window's settings tab shows them.
 - A record without an end is live while its client's lock is held (`script::client_held`); when the lock is free, the run is marked ended.
 - On start the window skips records that ended before it opened. Records are deleted after 24 h without writes.
 - A record started with `history: false` is shown only while live, so an agent's many short snippets don't fill the history. The file stays, since `run_output` points to it.
@@ -174,7 +174,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 - The loader posts to the user's webhook itself, from one thread, so a slow webhook never holds up the window or a run. At most 50 wait; past that one is dropped and logged. A 429 waits for Discord's `retry_after` (at most 60 s, 3 times); any other failure drops the message.
 - The URLs are kept in `app.ron` and never pass through the whitelist: putting a webhook's host on it would let every script post to any webhook on that host. Scripts reach the user's channels only through `NOTIFY` lines, and the loader decides what is sent. The URLs are never logged.
-- Only the window's own runs notify: not MCP runs, the queue's log-out run or runs the user stopped. A read whose account hash differs from the run's last one sends no level-up, so switching accounts can't look like one.
+- The window's own runs and MCP runs notify, through the window's notifier, which `loader mcp` doesn't have: not the queue's log-out run or runs the user stopped. MCP runs announce nothing to the Discord, since the window doesn't know their store session. A read whose account hash differs from the run's last one sends no level-up, so switching accounts can't look like one.
 - Script notifications are capped at `SCRIPT_LIMIT` per run per minute, counting only those the user's filters would send. Texts go through `feedback::scrub` and are escaped as Discord markdown with `allowed_mentions` empty, so nothing a script sends can ping or format.
 - The account label is never the real name, and a hash is cut to 12 characters: the full hash would let anyone match it to a name.
 

@@ -311,6 +311,18 @@ enum Source {
     Agent,
 }
 
+struct AgentRun {
+    record: std::path::PathBuf,
+    paused: bool,
+    stopping: bool,
+}
+
+impl AgentRun {
+    fn send(&self, command: &crate::agent_runs::Command) -> Result<(), String> {
+        crate::agent_runs::send(&self.record, command)
+    }
+}
+
 struct Run {
     id: u64,
     title: String,
@@ -337,7 +349,7 @@ struct Run {
     xp_read: Option<Duration>,
     xp_reading: bool,
     editors: crate::layouts::Editors,
-    agent: bool,
+    agent: Option<AgentRun>,
     history: bool,
     injector: Option<crate::injectors::Pinned>,
     account: Option<String>,
@@ -382,7 +394,7 @@ impl Run {
             xp_read: None,
             xp_reading: false,
             editors: Default::default(),
-            agent: false,
+            agent: None,
             history: true,
             injector: None,
             account: None,
@@ -394,7 +406,7 @@ impl Run {
 
     fn is_running(&self) -> bool {
         self.script.as_ref().is_some_and(Script::is_running)
-            || (self.agent && self.finished.is_none())
+            || (self.agent.is_some() && self.finished.is_none())
     }
 
     fn ending(&self) -> Option<crate::notifications::Ending> {
@@ -416,6 +428,31 @@ impl Run {
             }
             ((Ok(()), false), _) => Some(Ending::Finished(reason)),
         }
+    }
+
+    fn take_notification(
+        &mut self,
+        notification: injector::form::Notification,
+        settings: &crate::notifications::Settings,
+    ) -> (crate::notifications::Event, bool) {
+        let event = match crate::notifications::Event::from_script(notification) {
+            crate::notifications::Event::Message(text) => {
+                crate::notifications::Event::Message(feedback::scrub(&text, &self.names))
+            }
+            event => event,
+        };
+        let wanted = settings.wants(event.clone()).is_some();
+        let sent = wanted && self.notices.take(Instant::now());
+        if wanted && !sent {
+            self.log.push_tone(
+                Tone::Warning,
+                format!(
+                    "Notification dropped: a script sends at most {} a minute.",
+                    crate::notifications::SCRIPT_LIMIT
+                ),
+            );
+        }
+        (event, sent)
     }
 
     fn end_agent_run(&mut self, result: Result<(), String>, stopped: bool) {
@@ -441,7 +478,7 @@ impl Run {
     }
 
     fn is_configuring(&self) -> bool {
-        self.script.is_none() && !self.agent
+        self.script.is_none() && self.agent.is_none()
     }
 
     fn start_hint(&self) -> String {
@@ -459,10 +496,32 @@ impl Run {
 
     fn stop_requested(&self) -> bool {
         self.script.as_ref().is_some_and(Script::stop_requested)
+            || self.agent.as_ref().is_some_and(|agent| agent.stopping)
     }
 
     fn is_paused(&self) -> bool {
         self.script.as_ref().is_some_and(Script::is_paused)
+            || self.agent.as_ref().is_some_and(|agent| agent.paused)
+    }
+
+    fn request_stop(&mut self) {
+        let Some(agent) = self.agent.as_mut() else {
+            self.stop();
+            return;
+        };
+        match agent.send(&crate::agent_runs::Command::Stop) {
+            Ok(()) => agent.stopping = true,
+            Err(error) => self.error(error),
+        }
+    }
+
+    fn push_update(&self, values: &serde_json::Value) -> Result<(), String> {
+        match &self.agent {
+            Some(agent) => agent.send(&crate::agent_runs::Command::Update {
+                values: values.clone(),
+            }),
+            None => self.send(|s| s.push_update(values)),
+        }
     }
 
     fn send(&self, line: impl FnOnce(&Script) -> Result<(), String>) -> Result<(), String> {
@@ -1855,7 +1914,7 @@ impl LoaderApp {
     }
 
     fn restart_refusal(&self, run: &Run) -> Option<String> {
-        if run.agent {
+        if run.agent.is_some() {
             return Some("An agent started this run. Ask it to run the script again.".into());
         }
         if run.store.is_none() {
@@ -2226,7 +2285,7 @@ impl LoaderApp {
     fn watch_agent_runs(&mut self) {
         use crate::agent_runs::Entry;
         let now = Instant::now();
-        if self.runs.iter().any(|r| r.agent && r.is_running()) {
+        if self.runs.iter().any(|r| r.agent.is_some() && r.is_running()) {
             self.wake.wake_after(crate::agent_runs::POLL_EVERY);
         }
         let Some(seen) = self.agent_watch.poll(now) else {
@@ -2238,6 +2297,8 @@ impl LoaderApp {
                     pid,
                     title,
                     history,
+                    settings,
+                    values,
                 } => {
                     let Some(target) = self.target_of(pid).cloned() else {
                         self.agent_watch.rewind(&file);
@@ -2245,7 +2306,21 @@ impl LoaderApp {
                     };
                     let id = self.next_run_id();
                     let mut run = Run::new(id, title, None, Some(target), None, &self.settings);
-                    run.agent = true;
+                    run.agent = Some(AgentRun {
+                        record: file.clone(),
+                        paused: false,
+                        stopping: false,
+                    });
+                    if let (Some(spec), Some(serde_json::Value::Object(values))) = (settings, &values) {
+                        let mut form = crate::form::Form::new(spec, Some(values));
+                        form.title = run.title.clone();
+                        if let crate::form::Outcome::Submitted(sent) =
+                            form.submitted(&self.layouts, &self.known_items)
+                        {
+                            run.form_sent = Some(sent);
+                        }
+                        run.form = Some(form);
+                    }
                     run.history = history;
                     run.source = Some(Source::Agent);
                     run.info("An agent started this run.");
@@ -2262,14 +2337,40 @@ impl LoaderApp {
                         run.loot = Some(report);
                     }
                 }
-                Entry::End { error, stopped } => {
+                Entry::Counters { counters } => {
                     if let Some(run) = self.agent_run(&file) {
-                        run.end_agent_run(error.map_or(Ok(()), Err), stopped);
+                        run.counters.update(counters);
+                    }
+                }
+                Entry::Paused { paused } => {
+                    if let Some(agent) = self.agent_run(&file).and_then(|run| run.agent.as_mut()) {
+                        agent.paused = paused;
+                    }
+                }
+                Entry::Notify { notification } => {
+                    let settings = self.notifier.settings.clone();
+                    let Some(run) = self.agent_run(&file) else {
+                        continue;
+                    };
+                    let id = run.id;
+                    let (event, sent) = run.take_notification(notification, &settings);
+                    if sent {
+                        self.notify(id, event);
+                    }
+                }
+                Entry::End { error, stopped } => {
+                    let Some(run) = self.agent_run(&file) else {
+                        continue;
+                    };
+                    run.end_agent_run(error.map_or(Ok(()), Err), stopped);
+                    let (id, ending) = (run.id, run.ending());
+                    if let Some(ending) = ending {
+                        self.notify(id, crate::notifications::Event::RunEnded(ending));
                     }
                 }
             }
         }
-        for run in self.runs.iter_mut().filter(|r| r.agent && r.is_running()) {
+        for run in self.runs.iter_mut().filter(|r| r.agent.is_some() && r.is_running()) {
             if run
                 .target
                 .as_ref()
@@ -2284,7 +2385,7 @@ impl LoaderApp {
         let forgotten: Vec<u64> = self
             .runs
             .iter()
-            .filter(|r| r.agent && !r.history && !r.is_running())
+            .filter(|r| r.agent.is_some() && !r.history && !r.is_running())
             .map(|r| r.id)
             .collect();
         for id in forgotten {
@@ -3875,26 +3976,11 @@ impl LoaderApp {
                     }
                     ScriptEvent::Loot(report) => run.loot = Some(report),
                     ScriptEvent::Notify(notification) => {
-                        let event = match crate::notifications::Event::from_script(notification) {
-                            crate::notifications::Event::Message(text) => {
-                                crate::notifications::Event::Message(feedback::scrub(
-                                    &text, &run.names,
-                                ))
-                            }
-                            event => event,
-                        };
+                        let (event, sent) =
+                            run.take_notification(notification, &self.notifier.settings);
                         announce.push(event.clone());
-                        let sent = self.notifier.settings.wants(event.clone()).is_some();
-                        if sent && run.notices.take(Instant::now()) {
+                        if sent {
                             notices.push(event);
-                        } else if sent {
-                            run.log.push_tone(
-                                Tone::Warning,
-                                format!(
-                                    "Notification dropped: a script sends at most {} a minute.",
-                                    crate::notifications::SCRIPT_LIMIT
-                                ),
-                            );
                         }
                     }
                     ScriptEvent::Breaks(plan) => {
@@ -3940,7 +4026,7 @@ impl LoaderApp {
             crate::notifications::Announce::Named => true,
         };
         let (levels, drops) = (settings.discord_levels, settings.discord_drops);
-        let Some(run) = self.run_by_id(id).filter(|run| !run.agent && run.notify) else {
+        let Some(run) = self.run_by_id(id).filter(|run| run.agent.is_none() && run.notify) else {
             return;
         };
         let Some((session_id, announcements)) = run.store.as_ref().and_then(|store| {
@@ -4008,7 +4094,7 @@ impl LoaderApp {
     }
 
     fn notify(&mut self, id: u64, event: crate::notifications::Event) {
-        let Some(run) = self.run_by_id(id).filter(|run| !run.agent && run.notify) else {
+        let Some(run) = self.run_by_id(id).filter(|run| run.notify) else {
             return;
         };
         let hash = run.account.clone();
@@ -4109,7 +4195,7 @@ impl LoaderApp {
             self.remember_form(id);
         }
         if let Some(run) = self.run_mut() {
-            match run.send(|s| s.push_update(&values)) {
+            match run.push_update(&values) {
                 Ok(()) => {
                     run.form_sent = Some(values);
                     run.info("Settings updated.");
@@ -4177,6 +4263,18 @@ impl LoaderApp {
             return;
         };
         let paused = run.is_paused();
+        if let Some(agent) = &run.agent {
+            let asked = agent.send(&crate::agent_runs::Command::Pause { paused: !paused });
+            run.report(
+                asked,
+                if paused {
+                    "Asked the agent's run to resume."
+                } else {
+                    "Asked the agent's run to pause."
+                },
+            );
+            return;
+        }
         let Some(script) = run.script.as_mut() else {
             return;
         };

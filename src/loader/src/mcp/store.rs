@@ -248,8 +248,9 @@ pub fn run(context: &Context, args: &Value) -> Result<String, String> {
     let target = free(context, settings, pid)?;
 
     let script = find(api, id)?;
+    let manifest = manifest(api, &script)?;
     let (values, notes) = values(
-        &manifest(api, &script)?,
+        &manifest,
         &given,
         &saved_layouts(),
         |items| layouts::describe(&target, settings, items),
@@ -310,6 +311,7 @@ pub fn run(context: &Context, args: &Value) -> Result<String, String> {
             target: &target,
             settings,
             launch: &Launch::with(values),
+            form: manifest.settings.as_ref(),
             swap_back: Box::new(swap_back.clone()),
         })
     });

@@ -257,9 +257,8 @@ fn number_bounds(spec: &Value, field: &Value, values: &HashMap<String, FieldValu
 
 fn value_of(field: &Value, saved: Option<&Value>) -> Option<FieldValue> {
     if layout_kind(field).is_some() {
-        return Some(FieldValue::Layout(
-            saved.and_then(Value::as_str).map(str::to_owned),
-        ));
+        let name = saved.and_then(|v| v.as_str().or_else(|| v.get("name")?.as_str()));
+        return Some(FieldValue::Layout(name.map(str::to_owned)));
     }
     if spec_form::kind(field) == "grid" {
         let grid = spec_form::Grid::parse(field).ok()?;

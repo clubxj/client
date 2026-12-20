@@ -13,7 +13,7 @@ use loader::backend::{Settings, Target};
 
 use injector::ledger::Report;
 
-use crate::agent_runs::{Entry, Record};
+use crate::agent_runs::{Command, Commands, Entry, Record};
 use crate::api::{AgentSession, Api, models::credits_label};
 use crate::script::{Host, Launch, Process, Script, ScriptEvent, lock};
 use crate::session::{self, Kept, Prepared};
@@ -148,6 +148,45 @@ impl Run {
         lock(&self.record).write(&Entry::Loot { report });
     }
 
+    fn record_counters(&self, counters: Vec<injector::form::Counter>) {
+        lock(&self.record).write(&Entry::Counters { counters });
+    }
+
+    fn record_notify(&self, notification: injector::form::Notification) {
+        lock(&self.record).write(&Entry::Notify { notification });
+    }
+
+    fn commands(&self) -> Commands {
+        Commands::of(lock(&self.record).path.as_deref())
+    }
+
+    fn obey(&self, script: &mut Script, command: Command) {
+        match command {
+            Command::Stop => {
+                self.push("The loader window stopped the run.".into());
+                script.stop();
+            }
+            Command::Pause { paused } => match script.set_paused(paused) {
+                Ok(()) => {
+                    lock(&self.record).write(&Entry::Paused { paused });
+                    self.push(
+                        if paused {
+                            "The loader window paused the run."
+                        } else {
+                            "The loader window resumed the run."
+                        }
+                        .into(),
+                    );
+                }
+                Err(error) => self.push(format!("warning: {error}")),
+            },
+            Command::Update { values } => match script.push_update(&values) {
+                Ok(()) => self.push("The loader window updated the settings.".into()),
+                Err(error) => self.push(format!("warning: {error}")),
+            },
+        }
+    }
+
     fn finish(&self, status: Status) {
         lock(&self.record).write(&Entry::End {
             error: match &status {
@@ -263,9 +302,17 @@ pub struct Start<'a> {
     pub settings: &'a Settings,
     pub launch: &'a Launch,
     pub history: bool,
+    pub form: Option<&'a serde_json::Value>,
 }
 
 type SwapBack = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+struct Shown<'a> {
+    title: &'a str,
+    history: bool,
+    form: Option<&'a serde_json::Value>,
+    values: &'a serde_json::Value,
+}
 
 pub struct StoreStart<'a> {
     pub title: &'a str,
@@ -275,6 +322,7 @@ pub struct StoreStart<'a> {
     pub target: &'a Target,
     pub settings: &'a Settings,
     pub launch: &'a Launch,
+    pub form: Option<&'a serde_json::Value>,
     pub swap_back: SwapBack,
 }
 
@@ -299,7 +347,17 @@ impl Runs {
                 return Err(error);
             }
         };
-        let run = self.add(&script, start.target, start.title, start.history, false);
+        let run = self.add(
+            &script,
+            start.target,
+            Shown {
+                title: start.title,
+                history: start.history,
+                form: start.form,
+                values: &start.launch.values,
+            },
+            false,
+        );
         let (meter, pumped) = (Metered::new(start.api, session), run.clone());
         thread::spawn(move || pump(script, &pumped, meter));
         Ok(run)
@@ -332,7 +390,17 @@ impl Runs {
             }
         };
         let pinned = !injector.is_bundled();
-        let run = self.add(&script, start.target, start.title, true, pinned);
+        let run = self.add(
+            &script,
+            start.target,
+            Shown {
+                title: start.title,
+                history: true,
+                form: start.form,
+                values: &start.launch.values,
+            },
+            pinned,
+        );
         let billed = Billed::keep(
             start.api.clone(),
             session.session_id,
@@ -345,14 +413,7 @@ impl Runs {
         Ok(run)
     }
 
-    fn add(
-        &self,
-        script: &Script,
-        target: &Target,
-        title: &str,
-        history: bool,
-        pinned: bool,
-    ) -> Arc<Run> {
+    fn add(&self, script: &Script, target: &Target, shown: Shown<'_>, pinned: bool) -> Arc<Run> {
         let (id, pid) = (
             self.next.fetch_add(1, Ordering::Relaxed) + 1,
             target.client.pid,
@@ -367,7 +428,16 @@ impl Runs {
                 lines: VecDeque::new(),
                 status: Status::Running,
             }),
-            record: Mutex::new(Record::create(id, pid, title, history)),
+            record: Mutex::new(Record::create(
+                id,
+                &Entry::Start {
+                    pid,
+                    title: shown.title.to_owned(),
+                    history: shown.history,
+                    settings: shown.form.cloned(),
+                    values: Some(shown.values.clone()),
+                },
+            )),
             changed: Condvar::new(),
         });
         let mut list = lock(&self.list);
@@ -517,7 +587,11 @@ impl Meter for Billed {
 }
 
 fn pump(mut script: Script, run: &Run, mut meter: impl Meter) {
+    let mut commands = run.commands();
     loop {
+        for command in commands.take() {
+            run.obey(&mut script, command);
+        }
         for event in script.poll() {
             match event {
                 ScriptEvent::Output(line) => run.push(line),
@@ -532,7 +606,9 @@ fn pump(mut script: Script, run: &Run, mut meter: impl Meter) {
                     }
                     (injector::form::ExitStatus::Blocked, None) => "exit: blocked".into(),
                 }),
-                ScriptEvent::Breaks(_) | ScriptEvent::Counters(_) | ScriptEvent::Notify(_) => {}
+                ScriptEvent::Breaks(_) => {}
+                ScriptEvent::Counters(counters) => run.record_counters(counters),
+                ScriptEvent::Notify(notification) => run.record_notify(notification),
                 ScriptEvent::Loot(report) => run.record_loot(report),
                 ScriptEvent::Finished { result, stopped } => {
                     meter.end(run);

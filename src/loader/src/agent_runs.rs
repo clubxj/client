@@ -18,6 +18,8 @@ pub enum Entry {
         pid: u32,
         title: String,
         history: bool,
+        settings: Option<serde_json::Value>,
+        values: Option<serde_json::Value>,
     },
     Line {
         text: String,
@@ -25,10 +27,81 @@ pub enum Entry {
     Loot {
         report: injector::ledger::Report,
     },
+    Counters {
+        counters: Vec<injector::form::Counter>,
+    },
+    Notify {
+        notification: injector::form::Notification,
+    },
+    Paused {
+        paused: bool,
+    },
     End {
         error: Option<String>,
         stopped: bool,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Command {
+    Stop,
+    Pause { paused: bool },
+    Update { values: serde_json::Value },
+}
+
+fn control_of(record: &Path) -> PathBuf {
+    record.with_extension("control")
+}
+
+pub fn send(record: &Path, command: &Command) -> Result<(), String> {
+    let mut line = serde_json::to_string(command).map_err(|e| e.to_string())?;
+    line.push('\n');
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(control_of(record))
+        .and_then(|mut file| file.write_all(line.as_bytes()))
+        .map_err(|e| format!("Couldn't reach the agent's run: {e}"))
+}
+
+pub struct Commands {
+    path: Option<PathBuf>,
+    offset: u64,
+}
+
+impl Commands {
+    pub fn of(record: Option<&Path>) -> Self {
+        Self {
+            path: record.map(control_of),
+            offset: 0,
+        }
+    }
+
+    pub fn take(&mut self) -> Vec<Command> {
+        let Some(path) = &self.path else {
+            return Vec::new();
+        };
+        let (offset, lines) = read_lines(path, self.offset);
+        self.offset = offset;
+        lines
+    }
+}
+
+fn read_lines<T: serde::de::DeserializeOwned>(path: &Path, offset: u64) -> (u64, Vec<T>) {
+    let mut text = String::new();
+    let read = fs::File::open(path).and_then(|mut file| {
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_to_string(&mut text)
+    });
+    let Some(end) = read.ok().and_then(|_| text.rfind('\n')) else {
+        return (offset, Vec::new());
+    };
+    let lines = text[..end]
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    (offset + end as u64 + 1, lines)
 }
 
 fn dir() -> Option<PathBuf> {
@@ -41,7 +114,7 @@ pub struct Record {
 }
 
 impl Record {
-    pub fn create(run: u64, pid: u32, title: &str, history: bool) -> Self {
+    pub fn create(run: u64, start: &Entry) -> Self {
         let name = format!(
             "{}-{}-{run}.jsonl",
             crate::paths::unix_secs(),
@@ -64,11 +137,7 @@ impl Record {
             .ok()
             .unzip();
         let mut record = Self { file, path };
-        record.write(&Entry::Start {
-            pid,
-            title: title.to_owned(),
-            history,
-        });
+        record.write(start);
         record
     }
 
@@ -142,6 +211,7 @@ impl Watcher {
                 .is_some_and(|age| age > KEEP)
             {
                 let _ = fs::remove_file(&path);
+                let _ = fs::remove_file(control_of(&path));
                 self.offsets.remove(&path);
                 continue;
             }
@@ -162,23 +232,9 @@ impl Watcher {
 
     fn read_new(&mut self, path: &PathBuf) -> Vec<Entry> {
         let offset = self.offsets.get(path).copied().unwrap_or(0);
-        let mut text = String::new();
-        let read = fs::File::open(path).and_then(|mut file| {
-            file.seek(SeekFrom::Start(offset))?;
-            file.read_to_string(&mut text)
-        });
-        if read.is_err() {
-            return Vec::new();
-        }
-        let Some(end) = text.rfind('\n') else {
-            self.offsets.entry(path.clone()).or_insert(offset);
-            return Vec::new();
-        };
-        self.offsets.insert(path.clone(), offset + end as u64 + 1);
-        text[..end]
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
+        let (next, entries) = read_lines(path, offset);
+        self.offsets.insert(path.clone(), next);
+        entries
     }
 }
 
@@ -196,6 +252,9 @@ mod tests {
                 Entry::Start { .. } => "start",
                 Entry::Line { .. } => "line",
                 Entry::Loot { .. } => "loot",
+                Entry::Counters { .. } => "counters",
+                Entry::Notify { .. } => "notify",
+                Entry::Paused { .. } => "paused",
                 Entry::End { .. } => "end",
             })
             .collect()
@@ -213,6 +272,8 @@ mod tests {
                 pid: 7,
                 title: "old".into(),
                 history: true,
+                settings: None,
+                values: None,
             }) + &line(&Entry::End {
                 error: None,
                 stopped: false,
@@ -227,6 +288,8 @@ mod tests {
             pid: 7,
             title: "live".into(),
             history: true,
+            settings: None,
+            values: None,
         });
         let first = line(&Entry::Line {
             text: "hello".into(),
@@ -247,6 +310,25 @@ mod tests {
         assert!(watcher.scan(&dir).is_empty());
         watcher.rewind(&live);
         assert_eq!(kinds(&watcher.scan(&dir)), ["start", "line", "end"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commands_reach_the_run_once_each_in_order() {
+        let dir = std::env::temp_dir().join(format!("agent-commands-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let record = dir.join("1-1-1.jsonl");
+        let mut commands = Commands::of(Some(&record));
+        assert!(commands.take().is_empty());
+        send(&record, &Command::Pause { paused: true }).unwrap();
+        send(&record, &Command::Stop).unwrap();
+        let taken = commands.take();
+        assert!(matches!(
+            taken[..],
+            [Command::Pause { paused: true }, Command::Stop]
+        ));
+        assert!(commands.take().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -135,8 +135,7 @@ impl LoaderApp {
             RunPage::Overview
         };
         let run_id = run.id;
-        let restartable = !running && !waiting && !run.agent;
-        let agent = run.agent;
+        let restartable = !running && !waiting && run.agent.is_none();
         let restart_refusal = self.restart_refusal(run);
         let state = run.state();
         if self.run_ui.run != Some(run_id) {
@@ -221,7 +220,7 @@ impl LoaderApp {
             )
         };
         let (pause_icon, pause_text) = run_pause_label(paused);
-        let can_pause = running && !stopping && !waiting && !agent;
+        let can_pause = running && !stopping && !waiting;
         let pause = controls.button(
             "run-pause",
             pause_icon,
@@ -245,15 +244,13 @@ impl LoaderApp {
             "run-stop",
             stop_icon,
             stop_text.into(),
-            waiting || (running && !stopping && !agent),
-            (agent && running).then_some(
-                "An agent started this run. Ask it to stop, or stop it from the terminal.".into(),
-            ),
+            waiting || (running && !stopping),
+            None,
             cx.listener(move |app, _: &ClickEvent, _, cx| {
                 if waiting {
                     app.answer_form(run_id, crate::form::Outcome::Cancelled);
                 } else if let Some(run) = app.run_mut() {
-                    run.stop();
+                    run.request_stop();
                 }
                 cx.notify();
             }),

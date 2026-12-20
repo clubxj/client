@@ -33,7 +33,7 @@ const INSTRUCTIONS: &str = "VOLCREN automates a popular MMORPG's game client thr
 Workflow:
 1. clients lists the game clients. load_agent injects the agent into one that isn't loaded or is outdated.
 2. game_state reads the game. Ask only for the sections you need (include), and narrow NPCs, objects and items with name and radius.
-3. For a single action, use the built-in actions: they act at once, with no script to write. interact picks an option on an NPC, object, ground item or inventory item; use_item_on uses an inventory item on one; talk talks to an NPC and returns the dialogue, so use it at once for a random event NPC interacting with the player (they leave within about a minute); open_bank opens the nearest bank; solve_puzzle opens a clue puzzle box from the inventory and solves it; travel walks or teleports to a tile, and travel_plan shows how it would get there without moving, and with the bank open what to withdraw for a quicker way.
+3. For a single action, use the built-in actions: they act at once, with no script to write. interact picks an option on an NPC, object, ground item or inventory item; use_item_on uses an inventory item on one; talk talks to an NPC and returns the dialogue, so use it at once for a random event NPC interacting with the player (they leave within about a minute); open_bank opens the nearest bank; solve_puzzle opens a clue puzzle box or light box from the inventory and solves it; travel walks or teleports to a tile, and travel_plan shows how it would get there without moving, and with the bank open what to withdraw for a quicker way.
 4. Before you write a script for a whole activity (training a skill, killing a boss, running a minigame, gathering or making items), check whether the store already covers it: store_scripts lists every official script. Do the same when single requests add up to one: after a few actions, ask yourself what the user is building towards, like chopping, banking and walking back, or going through a boss fight step by step. If a script fits, read its page with store_scripts, then tell the user its name, what it does and its price, and let them choose between it and carrying on your way. Suggest a script once; if they pass on it or want their own, carry on without bringing it up again. Don't check for a lone action or a question.
 5. For anything longer that the store doesn't cover, or that the user wants their own script for, write one. Before using an SDK module, find it with sdk_docs (search, then read the page). Don't guess function names or signatures.
 6. check_luau a script before running it.
@@ -307,7 +307,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "solve_puzzle",
-            "Solves a clue scroll's sliding puzzle box: the open puzzle, or a puzzle box it opens from the inventory. A shuffled box takes a minute or more: follow it with run_output.",
+            "Solves a clue scroll's sliding puzzle box or light box: the open one, or one it opens from the inventory. A shuffled puzzle box takes a minute or more: follow it with run_output.",
             json!({ "pid": pid, "wait_seconds": wait(MAX_WAIT) }),
             &["pid"],
         ),
@@ -632,7 +632,7 @@ fn builtin(
     let path = snippet_path(&workspace, pid, source)?;
     let launch = crate::script::Launch::with(values);
     start(
-        context, pid, waiting, &saved, source, &path, title, &launch, true,
+        context, pid, waiting, &saved, source, &path, title, &launch, true, None,
     )
 }
 
@@ -720,7 +720,7 @@ fn run_luau(context: &Context, args: &Value) -> Result<String, String> {
         }
         _ => return Err("Give either source or path.".into()),
     };
-    let (launch, notes) = launch(args, text(args, "path")?.map(Path::new))?;
+    let (launch, form, notes) = launch(args, text(args, "path")?.map(Path::new))?;
     let title = match text(args, "path")? {
         Some(_) => path.file_name().map_or_else(
             || "agent file".to_owned(),
@@ -729,7 +729,16 @@ fn run_luau(context: &Context, args: &Value) -> Result<String, String> {
         None => "agent snippet".to_owned(),
     };
     let output = start(
-        context, pid, waiting, &saved, &source, &path, &title, &launch, history,
+        context,
+        pid,
+        waiting,
+        &saved,
+        &source,
+        &path,
+        &title,
+        &launch,
+        history,
+        form.as_ref(),
     )?;
     Ok(notes
         .into_iter()
@@ -749,6 +758,7 @@ fn start(
     title: &str,
     launch: &crate::script::Launch,
     history: bool,
+    form: Option<&Value>,
 ) -> Result<String, String> {
     let api = context.signed_in()?;
     if let Some(run) = context.runs.running_on(pid) {
@@ -770,6 +780,7 @@ fn start(
         settings: &saved.settings,
         launch,
         history,
+        form,
     })?;
     Ok(first_page(&run, waiting))
 }
@@ -831,7 +842,7 @@ fn loot_picks(fields: &[Value], given: &Map<String, Value>) -> (Map<String, Valu
 fn launch(
     args: &Value,
     path: Option<&Path>,
-) -> Result<(crate::script::Launch, Vec<String>), String> {
+) -> Result<(crate::script::Launch, Option<Value>, Vec<String>), String> {
     let manifest = match path {
         Some(path) => injector::manifest::Manifest::beside(path)?.unwrap_or_default(),
         None => injector::manifest::Manifest::default(),
@@ -847,7 +858,7 @@ fn launch(
         values.extend(picked);
         values.extend(given);
     }
-    Ok((crate::script::Launch::with(values), notes))
+    Ok((crate::script::Launch::with(values), manifest.settings, notes))
 }
 
 fn run(context: &Context, args: &Value) -> Result<Arc<runs::Run>, String> {
