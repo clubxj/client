@@ -53,7 +53,7 @@ local function offers(option: string, id: number?, index: number?): boolean
 	return Widgets.wait_for(function(): boolean
 		local entry = Minimenu.first_entry({ "Cancel" })
 		return entry ~= nil
-			and entry.option == option
+			and string.sub(entry.option, 1, #option) == option
 			and (id == nil or entry.id == id)
 			and (index == nil or entry.index == index)
 	end, Minigames.HOVER_TIMEOUT_MS, Minigames.POLL_MS)
@@ -388,7 +388,7 @@ function Grouping.teleport(name: string): boolean
 	end
 	Mouse.move(button)
 	sleep(Minigames.SETTLE_MS)
-	if not offers(`{Grouping.TELEPORT} {chosen}`) then
+	if not offers(Grouping.TELEPORT, button.id) then
 		Log.log("Minigames", `the menu didn't offer the teleport to {chosen}`)
 		return false
 	end

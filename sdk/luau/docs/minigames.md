@@ -306,7 +306,7 @@ Definition:
 ```luau
 function Grouping.teleport(name: string): boolean
 ```
-`choose`s the activity, then clicks the button once the menu offers "Teleport to <activity>", starting the cast (or the pit dialogue).
+`choose`s the activity, then clicks the button once the menu offers its "Teleport to", starting the cast (or the pit dialogue). Only the "Teleport to" and the button are matched, not the activity: the game cuts the option at an apostrophe ("Teleport to Shades of Mort'").
 
 Example:
 ```luau
