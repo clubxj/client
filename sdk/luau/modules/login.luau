@@ -1,11 +1,13 @@
 --!strict
 local Host = require("@volcren/host")
 local game_state = Host.game_state
+type ClientState = Host.ClientState
 local GameState = require("@volcren/game_state")
 local Log = require("@volcren/log")
 local Mouse = require("@volcren/mouse")
 local RecommendSurvey = require("@volcren/recommend_survey")
 local TitleScreen = require("@volcren/titlescreen")
+local Toplevel = require("@volcren/toplevel")
 local WelcomeScreen = require("@volcren/welcome_screen")
 
 local Login = {}
@@ -45,8 +47,12 @@ end
 
 local POLL_MS = 250
 local PRESS_MS = 1000
-local LOBBY_TIMEOUT_MS = 8000
 local SURVEY_TIMEOUT_MS = 2000
+
+local function in_game(state: ClientState): boolean
+	local root = state.root_interface
+	return state.game_state == GameState.LOGGED_IN and root ~= nil and Toplevel.LAYOUT[root] ~= nil
+end
 
 function Login.sign_in(timeout_ms: number?): boolean
 	local limit = timeout_ms or 60000
@@ -60,7 +66,7 @@ function Login.sign_in(timeout_ms: number?): boolean
 
 	while true do
 		local state = game_state()
-		if state.game_state == GameState.LOGGED_IN then
+		if in_game(state) then
 			break
 		end
 		local layout = state.login
@@ -68,33 +74,13 @@ function Login.sign_in(timeout_ms: number?): boolean
 			Log.log("Login", "invalid credentials")
 			return false
 		end
-		local pressed = Login.login()
+		local pressed = Login.login() or WelcomeScreen.play()
 		if not wait(if pressed then PRESS_MS else POLL_MS) then
-			Log.log("Login", "timed out logging in")
+			Log.log(
+				"Login",
+				if WelcomeScreen.is_open(game_state()) then "timed out on the lobby" else "timed out logging in"
+			)
 			return false
-		end
-	end
-
-	local lobby_waited = 0
-	local played = false
-	while true do
-		local state = game_state()
-		if WelcomeScreen.is_open(state) then
-			WelcomeScreen.play()
-			played = true
-			if not wait(PRESS_MS) then
-				Log.log("Login", "timed out on the lobby")
-				return false
-			end
-		else
-			if played or lobby_waited >= LOBBY_TIMEOUT_MS then
-				break
-			end
-			if not wait(POLL_MS) then
-				Log.log("Login", "timed out waiting for the lobby")
-				return false
-			end
-			lobby_waited += POLL_MS
 		end
 	end
 

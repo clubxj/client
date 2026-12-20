@@ -25,7 +25,7 @@ Definition:
 ```luau
 function Login.sign_in(timeout_ms: number?): boolean
 ```
-Logs in fully from any point, including already in game: presses `Login.login` until logged in, clicks play on the lobby (waiting up to 8 seconds for it), then skips the recommend survey if it shows within 2 seconds. `false` on invalid credentials or when `timeout_ms` (default 60000, covering the whole process) runs out.
+Logs in fully from any point, including already in game: presses `Login.login` on the login screen and play on the lobby until the game shows a gameplay root interface, so a lobby that opens late or after a loading phase is still entered, then skips the recommend survey if it shows within 2 seconds. `false` on invalid credentials or when `timeout_ms` (default 60000, covering the whole process) runs out.
 
 Example:
 ```luau
