@@ -504,11 +504,17 @@ function Prayer.set_quick_prayers(prayers: PrayerRef | { read PrayerRef }): bool
 	end
 	local wanted: { [string]: boolean } = {}
 	for _, p in ipairs(list) do
-		wanted[p.key] = true
+		wanted[p.replaces or p.key] = true
+	end
+	local slots: { Info } = {}
+	for _, p in ipairs(Prayer.PRAYERS) do
+		if p.replaces == nil then
+			table.insert(slots, p)
+		end
 	end
 	local changes = false
 	local mask = Varbits.get(Prayer.QUICK_SELECTED_VARBIT)
-	for _, p in ipairs(Prayer.PRAYERS) do
+	for _, p in ipairs(slots) do
 		if quick_selected_in(mask, p) ~= (wanted[p.key] == true) then
 			changes = true
 		end
@@ -521,7 +527,7 @@ function Prayer.set_quick_prayers(prayers: PrayerRef | { read PrayerRef }): bool
 	end
 	local result = true
 	for _, selected in ipairs({ false, true }) do
-		for _, p in ipairs(Prayer.PRAYERS) do
+		for _, p in ipairs(slots) do
 			if (wanted[p.key] == true) == selected and not toggle_quick(p, selected) then
 				result = false
 			end

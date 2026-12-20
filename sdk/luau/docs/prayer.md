@@ -444,7 +444,7 @@ Definition:
 ```luau
 function Prayer.set_quick_prayers(prayers: PrayerRef | { read PrayerRef }): boolean
 ```
-Makes exactly these the quick prayers: opens the setup only if something differs, deselects the extras, selects the missing ones and closes it. False when any wanted prayer didn't end up selected, such as one you can't use yet or two that exclude each other.
+Makes exactly these the quick prayers: opens the setup only if something differs, deselects the extras, selects the missing ones and closes it. False when any wanted prayer didn't end up selected, such as one you can't use yet or two that exclude each other. An upgrade such as `zeal` and its base prayer share one slot, so either selects it.
 
 Example:
 ```luau
