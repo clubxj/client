@@ -158,6 +158,28 @@ local ok = Walker.tap_tile(assert(Walker.relative(0, 2)))
 print(ok)
 ```
 
+## Walker.tap_tile_on
+
+Definition:
+```luau
+function Walker.tap_tile_on(tile: Tile, ready: () -> boolean, timeout_ms: number?): boolean
+```
+Like [Walker.tap_tile](#walkertap_tile), but keeps the mouse on the tile while it slides ([Track.follow](track.md#trackfollow)) and clicks only once `ready()` is true, such as on the tick you reach the tile before it. Right after you stop, the camera is still catching up, so a tile shown then is moving and a plain tap needs a few mouse moves (400-600 ms) to catch it; following it from before then clicks within about one frame of `ready`. Gives up after `timeout_ms` (default `Walker.ARRIVAL_TAP_MS`, 1800) without clicking. Same `false` cases as `tap_tile`, plus losing the tile or the timeout.
+
+Example:
+```luau
+local Host = require("@volcren/host")
+local Walker = require("@volcren/walker")
+
+local stop = assert(Walker.relative(4, 0))
+Walker.tap_tile(stop)
+local ok = Walker.tap_tile_on(assert(Walker.relative(4, 3)), function()
+	local me = Host.server_tile()
+	return me ~= nil and me.x == stop.x and me.y == stop.y
+end)
+print(ok)
+```
+
 ## Walker.hover_tile_async
 
 Definition:

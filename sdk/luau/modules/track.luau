@@ -26,6 +26,8 @@ Track.SETTLE_MS = 60
 Track.CONFIRM_MS = 80
 Track.SPEED_WINDOW_MS = 120
 Track.MAX_LEAD_PX = 60
+Track.MOVING_PX = 2
+Track.FOLLOW_PX = 12
 Track.HEAT_CELL = 6
 Track.HEAT_CAP = 60
 Track.WARM = 8
@@ -138,6 +140,27 @@ function Track.hover(
 			return lost()
 		end
 		observe(motion, p)
+		local first = Mouse.position()
+		if moves == 0 and #motion.reads == 1 and not (first and Track.inside(tri, p, first)) then
+			sleep(Track.POLL_MS)
+			local q = read()
+			if q == nil then
+				return lost()
+			end
+			observe(motion, q)
+			if Point.distance(p, q) >= Track.MOVING_PX then
+				local until_at = motion.reads[1].at + Track.SPEED_WINDOW_MS / 2
+				while time() < until_at do
+					sleep(Track.POLL_MS)
+					local r = read()
+					if r == nil then
+						return lost()
+					end
+					observe(motion, r)
+				end
+			end
+			continue
+		end
 		local mouse = Mouse.position()
 		local still = math.sqrt(motion.vx * motion.vx + motion.vy * motion.vy) * 1000 <= Track.STILL_PX_S
 		local close = mouse ~= nil and (still or Point.distance(mouse, p) <= Track.NEAR_PX)
@@ -206,6 +229,53 @@ function Track.hover(
 			local now_at = Mouse.position()
 			return now_at ~= nil and Point.distance(now_at, dest) <= 1
 		end, Track.SETTLE_MS, Track.POLL_MS)
+	end
+	Mouse.cancel()
+	return false, "timeout"
+end
+
+function Track.follow(
+	triangles: () -> { Polygon }?,
+	index: number,
+	ready: () -> boolean,
+	timeout_ms: number,
+	visible: ((Point) -> boolean)?
+): (boolean, string?)
+	local at = Track.spot()
+	local motion: Motion = { vx = 0, vy = 0, reads = {} }
+	local aimed: Point? = nil
+	local deadline = time() + timeout_ms
+	while time() < deadline do
+		local list = triangles()
+		local tri = list and list[index]
+		if list == nil or tri == nil or #tri < 3 or Triangle.area(tri) < Track.MIN_AREA then
+			Mouse.cancel()
+			return false, "gone"
+		end
+		local p = Track.point(tri, at)
+		if visible and not visible(p) then
+			Mouse.cancel()
+			return false, "gone"
+		end
+		observe(motion, p)
+		local mouse = Mouse.position()
+		local inside = mouse ~= nil and Track.inside(tri, p, mouse)
+		if inside and ready() then
+			return true, nil
+		end
+		local dest = ahead(motion, p, if mouse then Mouse.travel_ms(p, mouse) else 0)
+		if Mouse.busy() then
+			local target = aimed
+			local to_go = if mouse and target then Point.distance(mouse, target) else 0
+			if target and Point.distance(target, dest) > math.max(Track.JUMP_PX, to_go * Track.JUMP_SHARE) then
+				Mouse.cancel()
+				aimed = nil
+			end
+		elseif not inside or (mouse and Point.distance(mouse, p) > Track.FOLLOW_PX) then
+			Mouse.move_async(dest, true)
+			aimed = dest
+		end
+		sleep(Track.POLL_MS)
 	end
 	Mouse.cancel()
 	return false, "timeout"

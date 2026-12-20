@@ -24,6 +24,8 @@ Track.SETTLE_MS = 60
 Track.CONFIRM_MS = 80
 Track.SPEED_WINDOW_MS = 120
 Track.MAX_LEAD_PX = 60
+Track.MOVING_PX = 2
+Track.FOLLOW_PX = 12
 Track.HEAT_CELL = 6
 Track.HEAT_CAP = 60
 Track.WARM = 8
@@ -39,6 +41,8 @@ Track.debug = false
 - `SETTLE_MS`: wait for the client to report the mouse after a move.
 - `CONFIRM_MS`: how long to wait for `confirm` once a move ends on target.
 - `SPEED_WINDOW_MS`, `MAX_LEAD_PX`: velocity window and lead cap.
+- `MOVING_PX`: a target that moves this far between two reads before the first move is timed for half of `SPEED_WINDOW_MS` first, so the first move leads it instead of aiming where it was.
+- `FOLLOW_PX`: once a move ends, `follow` moves again when the mouse is off the triangle or this far from the spot; mid-move it re-aims only on a jump (`JUMP_PX`, `JUMP_SHARE`), since restarting a move every read would stall the mouse.
 - `HEAT_CELL`, `HEAT_CAP`, `WARM`: `hover_heat` cell size (px), reads to full heat, reads to count as warm.
 - `CENTER_SPREAD`, `MOUSE_PULL`: `hover_heat` pull of the target cell towards the heat's centre and towards the mouse.
 - `debug`: log every move and jump.
@@ -128,6 +132,41 @@ print(Track.hover(function()
 	local box = Npcs.clickbox(npc)
 	return box and box.triangles
 end, 1, nil, true))
+```
+
+## Track.follow
+
+Definition:
+```luau
+function Track.follow(
+	triangles: () -> { Polygon }?,
+	index: number,
+	ready: () -> boolean,
+	timeout_ms: number,
+	visible: ((Point) -> boolean)?
+): (boolean, string?)
+```
+Keeps the mouse on triangle `index` of `triangles()` until `ready()` is true while the mouse is on it, re-aiming ahead of it as it moves; does not click. For a click that must wait for a moment (an arrival, a tick) on a target that slides meanwhile. Returns true, or false with `"gone"` or `"timeout"`.
+
+Example:
+```luau
+local Geometry = require("@volcren/geometry")
+local Host = require("@volcren/host")
+local Projection = require("@volcren/projection")
+local Walker = require("@volcren/walker")
+
+local tile = assert(Walker.relative(3, 0))
+local until_at = Host.time() + 500
+print(Track.follow(function()
+	local q = Projection.tile(tile)
+	if q == nil then
+		return nil
+	end
+	local c = Geometry.Quad.corners(q)
+	return { { c[1], c[2], c[3] }, { c[1], c[3], c[4] } }
+end, 1, function()
+	return Host.time() >= until_at
+end, 2000))
 ```
 
 ## Track.hover_heat

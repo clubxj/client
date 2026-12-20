@@ -557,6 +557,36 @@ function Walker.tap_tile(tile: Tile): boolean
 	return ok
 end
 
+Walker.ARRIVAL_TAP_MS = 1800
+
+function Walker.tap_tile_on(tile: Tile, ready: () -> boolean, timeout_ms: number?): boolean
+	local quad = Projection.tile(tile)
+	if quad == nil or not quad_walkable(quad) then
+		Log.log("Walker", `tile {tile.x},{tile.y} is off the game view or behind the interface`)
+		return false
+	end
+	local half = half_under_mouse(quad) or math.random(1, 2)
+	local view, blockers = walk_view(), Toplevel.blockers()
+	local followed, why = Track.follow(
+		function(): { Geometry.Polygon }?
+			local now = Projection.tile(tile)
+			return if now then halves(now) else nil
+		end,
+		half,
+		ready,
+		timeout_ms or Walker.ARRIVAL_TAP_MS,
+		function(p: Geometry.Point): boolean
+			return Toplevel.is_visible(Geometry.Point.new(math.round(p.x), math.round(p.y)), view, blockers)
+		end
+	)
+	if not followed then
+		Log.log("Walker", `couldn't follow tile {tile.x},{tile.y} until it was time to click ({why})`)
+		return false
+	end
+	local ok = click_projected(tile, nil, false, half)
+	return ok
+end
+
 function Walker.hover_tile_async(tile: Tile, at: Tile?): boolean
 	local quad = if at then Projection.tile(tile, nil, at) else aim_quad(tile)
 	if quad == nil or not quad_walkable(quad) then
