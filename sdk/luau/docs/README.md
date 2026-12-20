@@ -120,6 +120,7 @@
 - [Itemretrieval](itemretrieval.md)
 - [Jewellerybox](jewellerybox.md)
 - [Lamp](lamp.md)
+- [LightBox](light_box.md)
 - [LunarChest](lunar_chest.md)
 - [Minecart](minecart.md)
 - [Minigames](minigames.md)
