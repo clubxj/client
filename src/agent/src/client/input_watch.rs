@@ -51,7 +51,10 @@ pub fn on_message(msg: u32, wparam: WPARAM, lparam: LPARAM) {
             "Render view lost the keyboard focus to {:#x}; the agent hides this from the client.",
             wparam.0
         )),
-        WM_CAPTURECHANGED => CAPTURE.log(&format!("Mouse capture moved to {:#x}.", lparam.0)),
+        WM_CAPTURECHANGED if lparam.0 != 0 => CAPTURE.log(&format!(
+            "Window {:#x} took the mouse capture from the render view.",
+            lparam.0
+        )),
         WM_MOUSELEAVE => LEAVE.log("Client was told the mouse left its window."),
         WM_CANCELMODE => log("Client was told to cancel its mouse mode."),
         WM_SHOWWINDOW => log(&format!(

@@ -70,7 +70,7 @@ The agent writes its own lines to the `AGENT_LOG_<pid>` ring instead of a consol
 
 - The mapping is opened on the first line and its handle is never closed, so it outlives an unload and a reloaded agent appends to the same ring. Lines from before a reload are what explain why a user reloaded.
 - Lines carry the SDK log prefix `[hh:mm:ss:mmm][tag]:` in the client's local time. A panic is logged under `Panic`, at most once a second per kind.
-- `client/input_watch.rs` logs what happens to input around focus changes under `Input`: focus, capture and mouse-leave messages, Alt/Tab/Windows/Escape key messages that reach the render view, the client window going to the background or minimized, frames stopping, the window procedure or `GetFocus` patch being replaced, the client drawing to a window other than the hooked one, and click jobs that time out. It exists to diagnose scripts that stop clicking after the user switches windows on Windows; remove it once that is understood.
+- `client/input_watch.rs` logs what happens to input around focus changes under `Input`: focus and mouse-leave messages, another window taking the mouse capture (not the release after every click), Alt/Tab/Windows/Escape key messages that reach the render view, the client window going to the background or minimized, frames stopping, the window procedure or `GetFocus` patch being replaced, the client drawing to a window other than the hooked one, and click jobs that time out. It exists to diagnose scripts that stop clicking after the user switches windows on Windows; remove it once that is understood.
 
 ## Event logs
 
