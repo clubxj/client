@@ -983,6 +983,7 @@ pub struct Tasks {
     pub types: Vec<TaskType>,
     pub defaults: Vec<Task>,
     pub max: usize,
+    pub unique: bool,
 }
 
 pub fn number_value(n: f64) -> Value {
@@ -1090,10 +1091,16 @@ impl Tasks {
                 .ok_or(format!("`max` is a whole number from 1 to {MAX_TASKS}"))?
                 as usize,
         };
+        let unique = match field.get("unique") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(unique)) => *unique,
+            Some(_) => return Err("`unique` is true or false".into()),
+        };
         let mut tasks = Self {
             types,
             defaults: Vec::new(),
             max,
+            unique,
         };
         let defaults = match field.get("default") {
             None | Some(Value::Null) => Vec::new(),
@@ -1110,6 +1117,9 @@ impl Tasks {
         };
         if defaults.len() > max {
             return Err("`default` holds more tasks than `max`".into());
+        }
+        if unique && has_repeats(defaults.iter().map(|task| task.kind).collect()) {
+            return Err("`default` repeats a type of a `unique` list".into());
         }
         tasks.defaults = defaults;
         Ok(tasks)
@@ -1166,15 +1176,28 @@ impl Tasks {
         let Some(Value::Array(rows)) = saved else {
             return self.defaults.clone();
         };
+        let mut seen = Vec::new();
         rows.iter()
             .filter_map(|row| {
                 let row = row.as_object()?;
                 let type_id = row.get("type")?.as_str()?;
                 let kind = self.types.iter().position(|t| t.id == type_id)?;
+                if self.unique && seen.contains(&kind) {
+                    return None;
+                }
+                seen.push(kind);
                 Some(self.fill(kind, row))
             })
             .take(self.max)
             .collect()
+    }
+
+    pub fn can_pick(&self, picked: &[Task], kind: usize, row: Option<usize>) -> bool {
+        !self.unique
+            || !picked
+                .iter()
+                .enumerate()
+                .any(|(i, task)| task.kind == kind && Some(i) != row)
     }
 
     pub fn value(&self, tasks: &[Task]) -> Value {
@@ -2030,6 +2053,29 @@ mod tests {
         );
         assert_eq!(number_value(3.0), json!(3));
         assert_eq!(number_value(2.5), json!(2.5));
+    }
+
+    #[test]
+    fn unique_task_lists_hold_each_type_once() {
+        let field = task_list(json!({ "unique": true, "default": [{ "type": "bank" }] }));
+        assert_eq!(validate(&json!({ "fields": [field.clone()] })), Ok(()));
+        let tasks = Tasks::parse(&field).unwrap();
+        let picked = tasks.picked(Some(&json!([
+            { "type": "bank" },
+            { "type": "chop", "logs": 5 },
+            { "type": "bank" }
+        ])));
+        assert_eq!(
+            tasks.value(&picked),
+            json!([{ "type": "bank" }, { "type": "chop", "tree": "Yew", "logs": 5 }])
+        );
+        let (chop, bank) = (0, 1);
+        assert!(!tasks.can_pick(&picked, bank, None));
+        assert!(tasks.can_pick(&picked, chop, Some(1)));
+        assert!(!tasks.can_pick(&picked, chop, Some(0)));
+        let repeated = task_list(json!({ "unique": true, "default": [{ "type": "bank" }, { "type": "bank" }] }));
+        assert!(Tasks::parse(&repeated).is_err());
+        assert!(Tasks::parse(&task_list(json!({ "unique": 1 }))).is_err());
     }
 
     #[test]

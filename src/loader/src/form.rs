@@ -1384,11 +1384,13 @@ fn tasks_ui(
             .types
             .iter()
             .enumerate()
+            .filter(|&(k, _)| tasks.can_pick(picked, k, Some(i)))
             .map(|(k, other)| {
                 let edit = edit.clone();
                 fields::Pick::new(other.label.clone(), k == task.kind, move |cx| {
                     edit(cx, &|tasks, picked| {
-                        if let Some(task) = picked.get_mut(i)
+                        if tasks.can_pick(picked, k, Some(i))
+                            && let Some(task) = picked.get_mut(i)
                             && task.kind != k
                         {
                             *task = tasks.fresh(k);
@@ -1498,21 +1500,23 @@ fn tasks_ui(
     if picked.is_empty() {
         rows = rows.child(widgets::weak("No tasks").px(px(4.0)).py(px(4.0)));
     }
-    let add_picks = tasks
+    let add_picks: Vec<_> = tasks
         .types
         .iter()
         .enumerate()
+        .filter(|&(k, _)| tasks.can_pick(picked, k, None))
         .map(|(k, kind)| {
             let edit = edit.clone();
             fields::Pick::new(kind.label.clone(), false, move |cx| {
                 edit(cx, &|tasks, picked| {
-                    if picked.len() < tasks.max {
+                    if picked.len() < tasks.max && tasks.can_pick(picked, k, None) {
                         picked.push(tasks.fresh(k));
                     }
                 })
             })
         })
         .collect();
+    let can_add = !add_picks.is_empty();
     let reset = edit.clone();
     div()
         .flex()
@@ -1540,7 +1544,7 @@ fn tasks_ui(
                             format!("form-task-add-{id}"),
                             "Add task",
                             add_picks,
-                            usable && count < tasks.max,
+                            usable && can_add && count < tasks.max,
                             None,
                         ))
                         .child(
