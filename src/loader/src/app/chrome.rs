@@ -1170,7 +1170,7 @@ impl LoaderApp {
         }
     }
 
-    fn follow_tab(&mut self) {
+    pub(super) fn follow_tab(&mut self) {
         self.repair_page();
         if let Some(pid) = self.page_client() {
             self.focus_client = Some(pid);
@@ -1179,15 +1179,16 @@ impl LoaderApp {
         let followed = (self.page, self.context_run());
         if followed != self.followed_tab {
             self.followed_tab = followed;
-            self.log_collapsed = matches!(
-                self.page,
-                Page::Accounts
-                    | Page::Account(..)
-                    | Page::Settings(_)
-                    | Page::Feedback(_)
-                    | Page::Inbox
-                    | Page::Antiban
-            );
+            self.log_collapsed = self.log_kept_collapsed
+                || matches!(
+                    self.page,
+                    Page::Accounts
+                        | Page::Account(..)
+                        | Page::Settings(_)
+                        | Page::Feedback(_)
+                        | Page::Inbox
+                        | Page::Antiban
+                );
             self.log_tab = followed.1.map_or(LogTab::Loader, LogTab::Run);
         }
     }

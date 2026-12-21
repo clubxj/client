@@ -1515,6 +1515,7 @@ pub struct LoaderApp {
     busy: bool,
     log_tab: LogTab,
     log_collapsed: bool,
+    log_kept_collapsed: bool,
     agent_logs: HashMap<u32, agent_log::AgentLog>,
     followed_tab: (Page, Option<u64>),
     loader_log: Log,
@@ -1661,6 +1662,7 @@ impl LoaderApp {
             busy: false,
             log_tab: LogTab::Loader,
             log_collapsed: false,
+            log_kept_collapsed: false,
             agent_logs: HashMap::new(),
             followed_tab: (Page::NoClient, None),
             breaks_tab: BreaksTab::Breaks,
@@ -4160,6 +4162,7 @@ impl LoaderApp {
         match outcome {
             crate::form::Outcome::Submitted(values) => {
                 self.remember_form(id);
+                self.go(Page::Run(RunPage::Overview), Some(id));
                 self.launch_run(id, values);
             }
             crate::form::Outcome::Cancelled => self.close_run(id),

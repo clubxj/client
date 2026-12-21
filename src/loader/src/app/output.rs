@@ -611,7 +611,7 @@ fn collapse_button(collapsed: bool, cx: &mut Context<LoaderApp>) -> Stateful<Div
         .text_color(theme::FG)
         .tooltip(widgets::tooltip(hint))
         .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-            app.log_collapsed = !collapsed;
+            app.collapse_log(!collapsed);
             cx.notify();
         }))
         .child(widgets::icon(icon))
@@ -949,7 +949,7 @@ impl LoaderApp {
                 cx.listener(|app, event: &MouseDownEvent, _, cx| {
                     if event.click_count == 2 {
                         app.output_ui.resize = None;
-                        app.log_collapsed = true;
+                        app.collapse_log(true);
                     } else {
                         app.output_ui.resize = app.output_ui.height.map(|from| Resize { from });
                     }
@@ -969,6 +969,11 @@ impl LoaderApp {
             )
     }
 
+    pub(super) fn collapse_log(&mut self, collapsed: bool) {
+        self.log_collapsed = collapsed;
+        self.log_kept_collapsed = collapsed;
+    }
+
     fn drag_resize(&mut self, y: Pixels, window_height: Pixels) {
         let Some(from) = self.output_ui.resize.as_ref().map(|resize| resize.from) else {
             return;
@@ -979,7 +984,7 @@ impl LoaderApp {
         if raw < collapsed && raw < previous {
             self.output_ui.resize = None;
             self.output_ui.height = Some(from);
-            self.log_collapsed = true;
+            self.collapse_log(true);
             return;
         }
         let max = (window_height * 0.5).max(px(60.0));

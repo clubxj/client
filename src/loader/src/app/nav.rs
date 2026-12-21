@@ -377,4 +377,46 @@ mod tests {
         assert_eq!(app.runs.len(), 1);
         assert_eq!(app.runs[0].id, old);
     }
+
+    #[gpui_kit::test]
+    fn starting_a_run_from_its_settings_opens_its_overview(cx: &mut TestAppContext) {
+        let mut app = app(cx);
+        let old = ended_run(&mut app, Some((180_000, 0, 0)));
+        let spec = serde_json::json!({
+            "fields": [{ "id": "ore", "type": "text", "label": "Ore", "default": "Iron" }]
+        });
+        app.restart_listed(old, listed(serde_json::json!({ "settings": spec })));
+        let id = app.active_run.unwrap();
+        assert_eq!(app.page, Page::Run(RunPage::Tools(ToolsTab::Settings)));
+        app.run_by_id_mut(id).unwrap().source = None;
+
+        app.answer_form(
+            id,
+            crate::form::Outcome::Submitted(serde_json::json!({ "ore": "Coal" })),
+        );
+        assert_eq!(app.page, Page::Run(RunPage::Overview));
+        assert_eq!(app.active_run, Some(id));
+    }
+
+    #[gpui_kit::test]
+    fn a_collapsed_output_stays_collapsed_across_pages_until_it_is_opened(cx: &mut TestAppContext) {
+        let mut app = app(cx);
+        let id = ended_run(&mut app, None);
+        let visit = |app: &mut LoaderApp, page| {
+            app.go(page, Some(id));
+            app.follow_tab();
+            app.log_collapsed
+        };
+        assert!(!visit(&mut app, Page::Run(RunPage::Overview)));
+        assert!(visit(&mut app, Page::Inbox));
+        assert!(!visit(&mut app, Page::Store));
+
+        app.collapse_log(true);
+        assert!(visit(&mut app, Page::Run(RunPage::Overview)));
+        assert!(visit(&mut app, Page::Inbox));
+        assert!(visit(&mut app, Page::Store));
+
+        app.collapse_log(false);
+        assert!(!visit(&mut app, Page::Run(RunPage::Overview)));
+    }
 }
