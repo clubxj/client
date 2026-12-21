@@ -19,6 +19,7 @@ local Npcs = require("@volcren/npcs")
 local Objects = require("@volcren/objects")
 local Random = require("@volcren/random")
 local SafeSpot = require("@volcren/safespot")
+local Ticks = require("@volcren/ticks")
 local Toplevel = require("@volcren/toplevel")
 local Walker = require("@volcren/walker")
 local Widgets = require("@volcren/widgets")
@@ -494,6 +495,18 @@ function Bankmain.usable(bank: Bank, wilderness: boolean?): boolean
 	return true
 end
 
+local LOAD_TICKS = 5
+
+local function bank_loaded(): boolean
+	for _ = 1, LOAD_TICKS do
+		if Bankmain.nearest() ~= nil then
+			return true
+		end
+		Ticks.wait(1)
+	end
+	return Bankmain.nearest() ~= nil
+end
+
 function Bankmain.travel(walk: Walker.WalkOptions?): boolean
 	local opts: Walker.WalkOptions = walk or {}
 	if opts.transports == false then
@@ -534,7 +547,10 @@ function Bankmain.travel(walk: Walker.WalkOptions?): boolean
 		go.near = Bankmain.TRAVEL_NEAR
 		go.plane = bank.plane
 		local ok, reached = pcall(Walker.walk, { x = bank.x, y = bank.y }, go)
-		if ok and reached and Bankmain.nearest() ~= nil then
+		if ok and reached then
+			if not bank_loaded() then
+				error(`no bank found at {bank.x}, {bank.y} after {LOAD_TICKS} ticks there`)
+			end
 			travelled = i
 			return true
 		end

@@ -161,7 +161,7 @@ Definition:
 function Bankmain.travel(walk: Walker.WalkOptions?): boolean
 ```
 
-Goes to the bank fastest to reach from here, by every transport the walk may use (`Transports.costs` with the walk's `transports`, `shortcuts` and `prefer_house`). Only `usable` banks on a known landmass count, and the Wilderness only when `walk.transports.wilderness` is set. Tries the next fastest when a walk fails, up to `TRAVEL_TRIES`, leaving each failure out for the run. True once a bank is loaded around the player; false with `transports = false`.
+Goes to the bank fastest to reach from here, by every transport the walk may use (`Transports.costs` with the walk's `transports`, `shortcuts` and `prefer_house`). Only `usable` banks on a known landmass count, and the Wilderness only when `walk.transports.wilderness` is set. Tries the next fastest when a walk fails, up to `TRAVEL_TRIES`, leaving each failure out for the run. Once a walk gets there it checks for the bank each tick for 5 ticks, as it may not have loaded yet, and throws an error when it still isn't there. True once a bank is loaded around the player; false with `transports = false`.
 
 ## Bankmain.hover
 
