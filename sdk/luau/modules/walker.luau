@@ -66,10 +66,10 @@ function Walker.path(to: Tile, from: Tile?): { Tile }?
 	return Host.find_path(start, to)
 end
 
-function Walker.route(to: Tile, from: Tile?): Host.SceneRoute?
+function Walker.route(to: Tile, from: Tile?): (Host.SceneRoute?, string?)
 	local start = from or Walker.position()
 	if start == nil then
-		return nil
+		return nil, "the player's position can't be read"
 	end
 	return scene_route(start, to)
 end

@@ -1263,9 +1263,9 @@ end
 
 Definition:
 ```luau
-Host.scene_route: (from: Tile, to: Tile, options: SceneRouteOptions?) -> SceneRoute?
+Host.scene_route: (from: Tile, to: Tile, options: SceneRouteOptions?) -> (SceneRoute?, string?)
 ```
-The route the game walks when clicking `to` from `from`, start first, using the game's route finder on the live scene (works in instances, knows opened doors). Unreachable: `reached` false and the route ends at the nearest reachable tile within 10.
+The route the game walks when clicking `to` from `from`, start first, using the game's route finder on the live scene (works in instances, knows opened doors). Unreachable: `reached` false and the route ends at the nearest reachable tile within 10. `nil` comes with the reason: no such tile, or the scene couldn't be read.
 
 With `options` (even `{}`) the route is randomized over a jittered lattice of walkable nodes with noisy edge costs; short, unreachable or over-`max_detour` routes fall back to the game's. `to` may be outside the scene: the route then spans map squares (up to about 400 tiles) using live collision for seen tiles and cache collision elsewhere; if unreachable within that, nil (use `Host.find_path`).
 

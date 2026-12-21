@@ -1333,25 +1333,25 @@ fn view_locs_state(pid: u32, request: i32, view: i32) -> Result<decode::locs::Lo
 
 const TICK_CACHE_TTL: Duration = Duration::from_millis(600);
 
-type TickCache<T> = Mutex<Option<(u32, Instant, T)>>;
+type TickCache<K, T> = Mutex<Option<(K, Instant, T)>>;
 
-static LOCS_CACHE: TickCache<Arc<decode::locs::Locs>> = Mutex::new(None);
-static GROUND_ITEMS_CACHE: TickCache<Arc<Vec<crate::GroundItem>>> = Mutex::new(None);
+static LOCS_CACHE: TickCache<u32, Arc<decode::locs::Locs>> = Mutex::new(None);
+static GROUND_ITEMS_CACHE: TickCache<u32, Arc<Vec<crate::GroundItem>>> = Mutex::new(None);
 
-fn cached<T: Clone>(
-    cache: &TickCache<T>,
-    pid: u32,
+fn cached<K: PartialEq, T: Clone>(
+    cache: &TickCache<K, T>,
+    key: K,
     fetch: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
     let mut cache = lock(cache);
     if let Some((cached, at, value)) = cache.as_ref()
-        && *cached == pid
+        && *cached == key
         && at.elapsed() < TICK_CACHE_TTL
     {
         return Ok(value.clone());
     }
     let value = fetch()?;
-    *cache = Some((pid, Instant::now(), value.clone()));
+    *cache = Some((key, Instant::now(), value.clone()));
     Ok(value)
 }
 
@@ -2566,10 +2566,34 @@ fn cache_regions(pid: u32, (x1, y1, x2, y2): (i32, i32, i32, i32)) -> Result<Reg
     Ok(wanted.iter().map(|r| (*r, cached[r].clone())).collect())
 }
 
+struct HollowMark {
+    plane: i32,
+    x: i32,
+    y: i32,
+    bits: u32,
+}
+
+static HOLLOW_CACHE: TickCache<(u32, i32, i32), Arc<Vec<HollowMark>>> = Mutex::new(None);
+
 fn block_hollow_locs(
     pid: u32,
     scenes: &mut [&mut crate::scene_collision::SceneCollision],
 ) -> Result<(), String> {
+    let Some((base_x, base_y)) = scenes.first().map(|s| (s.base_x, s.base_y)) else {
+        return Ok(());
+    };
+    let marks = cached(&HOLLOW_CACHE, (pid, base_x, base_y), || {
+        hollow_marks(pid).map(Arc::new)
+    })?;
+    for mark in marks.iter() {
+        for scene in scenes.iter_mut().filter(|s| s.plane == mark.plane) {
+            scene.block(mark.x, mark.y, mark.bits);
+        }
+    }
+    Ok(())
+}
+
+fn hollow_marks(pid: u32) -> Result<Vec<HollowMark>, String> {
     use decode::definitions::LocDef;
     let locs = loc_list(&locs_state(pid, decode::locs::request::ALL_PLANES)?, None);
     let ids: Vec<u32> = locs.iter().map(|l| l.id as u32).collect();
@@ -2585,7 +2609,7 @@ fn block_hollow_locs(
             .collect()
     };
     if hollow.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let bridged: Vec<bool> = with_terrain(pid, |terrain| {
         hollow
@@ -2598,18 +2622,21 @@ fn block_hollow_locs(
             .collect()
     })?;
     let server_only = crate::collision::flag::DOORS | crate::collision::flag::NO_FLOOR;
+    let mut marks = Vec::new();
     for ((loc, def), bridged) in hollow.iter().zip(bridged) {
         let (Some(shape), Some(rotation)) = (loc.shape, loc.rotation) else {
             continue;
         };
-        let plane = loc.plane - bridged as i32;
-        for scene in scenes.iter_mut().filter(|s| s.plane == plane) {
-            for (dx, dy, bits) in crate::collision::loc_marks(shape, rotation, def) {
-                scene.block(loc.x + dx, loc.y + dy, bits & !server_only);
-            }
+        for (dx, dy, bits) in crate::collision::loc_marks(shape, rotation, def) {
+            marks.push(HollowMark {
+                plane: loc.plane - bridged as i32,
+                x: loc.x + dx,
+                y: loc.y + dy,
+                bits: bits & !server_only,
+            });
         }
     }
-    Ok(())
+    Ok(marks)
 }
 
 const BLOCKING_NPCS: [i32; 3] = [3240, 4418, 5276];
@@ -3638,6 +3665,14 @@ fn name_shown_forms(pid: u32, npcs: &mut [Npc]) {
 }
 
 const WORKER_TIMEOUT: Duration = Duration::from_millis(50);
+const WORKER_ONLY_TIMEOUT: Duration = Duration::from_secs(1);
+
+fn worker_timeout(kind: u32) -> Duration {
+    match kind {
+        worker_kind::LOCS | worker_kind::MENU | worker_kind::MODEL => WORKER_ONLY_TIMEOUT,
+        _ => WORKER_TIMEOUT,
+    }
+}
 
 thread_local! {
     static WORKER_BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -3663,7 +3698,8 @@ fn ask_worker<T: serde::de::DeserializeOwned>(pid: u32, kind: u32, args: [i32; 4
         .reply
         .get_or_init(|| open_event(worker_reply_event_name(pid), SYNCHRONIZATION_SYNCHRONIZE))
         .as_ref()?;
-    let _slot = SlotGuard::lock(mutex, WORKER_TIMEOUT)?;
+    let timeout = worker_timeout(kind);
+    let _slot = SlotGuard::lock(mutex, timeout)?;
     let shared = session.view.shared();
     let sequence = shared.write_worker_request(&WorkerRequest {
         kind,
@@ -3681,7 +3717,7 @@ fn ask_worker<T: serde::de::DeserializeOwned>(pid: u32, kind: u32, args: [i32; 4
             {
                 break status;
             }
-            let left = WORKER_TIMEOUT.saturating_sub(start.elapsed());
+            let left = timeout.saturating_sub(start.elapsed());
             if left.is_zero() {
                 return None;
             }

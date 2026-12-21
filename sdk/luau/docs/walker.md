@@ -59,20 +59,20 @@ print(if path then `{#path} steps` else "unavailable")
 
 Definition:
 ```luau
-function Walker.route(to: Tile, from: Tile?): Host.SceneRoute?
+function Walker.route(to: Tile, from: Tile?): (Host.SceneRoute?, string?)
 ```
-The route the game walks if you click `to`, from you (or `from`), every tile with you first. It uses the loaded scene, so it works in instances and knows opened doors. `reached` is `false` when `to` can't be reached; the route then ends where the game would stop.
+The route the game walks if you click `to`, from you (or `from`), every tile with you first. It uses the loaded scene, so it works in instances and knows opened doors. `reached` is `false` when `to` can't be reached; the route then ends where the game would stop. No route at all gives `nil` and the reason, which can be a failed read of the scene, so don't take `nil` for unreachable.
 
 Example:
 ```luau
 local Walker = require("@volcren/walker")
 
 local goal = assert(Walker.relative(6, -3))
-local route = Walker.route(goal)
+local route, why = Walker.route(goal)
 if route then
 	print(`{#route.tiles - 1} steps`, if route.reached then "" else "(ends short of it)")
 else
-	print("no route")
+	print(`no route: {why}`)
 end
 ```
 
