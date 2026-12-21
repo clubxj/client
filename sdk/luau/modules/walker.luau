@@ -372,6 +372,16 @@ local function halves(quad: Geometry.Quad): { Geometry.Polygon }
 	return { { c[1], c[2], c[3] }, { c[1], c[3], c[4] } }
 end
 
+Walker.TAP_INSET = 0.3
+
+local function inset(quad: Geometry.Quad): Geometry.Quad
+	local c = Geometry.Quad.mean(quad)
+	local function pull(p: Geometry.Point): Geometry.Point
+		return Geometry.Point.new(p.x + (c.x - p.x) * Walker.TAP_INSET, p.y + (c.y - p.y) * Walker.TAP_INSET)
+	end
+	return Geometry.Quad.new(pull(quad.top), pull(quad.right), pull(quad.bottom), pull(quad.left))
+end
+
 local function half_under_mouse(quad: Geometry.Quad): number?
 	local at = Mouse.position()
 	if at == nil then
@@ -389,10 +399,13 @@ local function click_projected(
 	tile: Tile,
 	accept: ((Host.MenuEntry) -> boolean)?,
 	menu: boolean?,
-	half: number?
+	half: number?,
+	central: boolean?
 ): (boolean, number, Tile?)
 	local used = half or math.random(1, 2)
 	local elsewhere: Tile? = nil
+	local phase_start = Host.time()
+	local phases: { string } = {}
 	local quad = Projection.tile(tile)
 	if quad == nil then
 		Log.log("Walker", `tile {tile.x},{tile.y} can't be projected`)
@@ -416,12 +429,13 @@ local function click_projected(
 		end
 		local followed, why = Track.hover(function(): { Geometry.Polygon }?
 			local now = Projection.tile(tile)
-			return if now then halves(now) else nil
-		end, used, visible)
+			return if now then halves(if central then inset(now) else now) else nil
+		end, used, visible, nil, nil, if central then Track.central_spot(used) else nil)
 		if not followed then
 			Log.log("Walker", `couldn't keep the mouse on tile {tile.x},{tile.y} ({why})`)
 			return false, used, nil
 		end
+		table.insert(phases, `hover{attempt} {math.floor(Host.time() - phase_start)}`)
 		for _ = 1, 4 do
 			local entries = Minimenu.entries()
 			local top = entries and entries[1]
@@ -432,13 +446,40 @@ local function click_projected(
 			end
 			sleep(25)
 		end
+		table.insert(phases, `menu {walkable} {math.floor(Host.time() - phase_start)}`)
+		local still = Projection.tile(tile)
+		local at = Mouse.position()
+		local landing = if still and central then inset(still) else still
+		if walkable and not (landing and at and Geometry.Quad.contains(landing, at)) then
+			debug(`the mouse slid off {tile.x},{tile.y} while the menu caught up`)
+			walkable = false
+		end
 		if walkable then
 			break
 		end
 	end
 	local before = Minimenu.clicked()
 	if walkable then
+		local q0 = Projection.tile(tile)
+		local t0 = Host.time()
+		local m0 = Mouse.position()
 		Mouse.click(nil)
+		local q1 = Projection.tile(tile)
+		local dt = Host.time() - t0
+		if q0 and q1 and m0 then
+			local c0, c1 = Geometry.Quad.mean(q0), Geometry.Quad.mean(q1)
+			local edge = Geometry.Point.distance(m0, Geometry.Quad.nearest_edge(q0, m0))
+			local size = Geometry.Point.distance(q0.top, q0.bottom)
+			table.insert(
+				phases,
+				`edge {math.floor(edge)} of {math.floor(size)}px, slid {math.floor(Geometry.Point.distance(c0, c1))}px in {math.floor(
+					dt
+				)} ms, mouse off centre {math.floor(m0.x - c0.x)},{math.floor(m0.y - c0.y)} slide {math.floor(
+					c1.x - c0.x
+				)},{math.floor(c1.y - c0.y)}`
+			)
+		end
+		table.insert(phases, `pressed {math.floor(Host.time() - phase_start)}`)
 	elseif elsewhere then
 		Log.log("Walker", `"Walk here" on {tile.x},{tile.y} leads to {elsewhere.x},{elsewhere.y}`)
 		return false, used, elsewhere
@@ -458,7 +499,12 @@ local function click_projected(
 			)
 			return false, used, nil
 		end
+		if walks_elsewhere(entry, tile) then
+			debug(`the click on {tile.x},{tile.y} walked to {entry.x},{entry.y}`)
+		end
 	end
+	table.insert(phases, `seen {math.floor(Host.time() - phase_start)}`)
+	debug(`ProbePhases {tile.x},{tile.y}: {table.concat(phases, ", ")}`)
 	clicked_tile = tile
 	if DebugDraw.on() then
 		freeze_route(tile)
@@ -553,13 +599,13 @@ function Walker.click_tile(tile: Tile): boolean
 end
 
 function Walker.tap_tile(tile: Tile): boolean
-	local ok = click_projected(tile, nil, false)
+	local ok = click_projected(tile, nil, false, nil, true)
 	return ok
 end
 
 Walker.ARRIVAL_TAP_MS = 1800
 
-function Walker.tap_tile_on(tile: Tile, ready: () -> boolean, timeout_ms: number?): boolean
+function Walker.tap_tile_on(tile: Tile, ready: () -> boolean?, timeout_ms: number?): boolean
 	local quad = Projection.tile(tile)
 	if quad == nil or not quad_walkable(quad) then
 		Log.log("Walker", `tile {tile.x},{tile.y} is off the game view or behind the interface`)
@@ -570,20 +616,24 @@ function Walker.tap_tile_on(tile: Tile, ready: () -> boolean, timeout_ms: number
 	local followed, why = Track.follow(
 		function(): { Geometry.Polygon }?
 			local now = Projection.tile(tile)
-			return if now then halves(now) else nil
+			return if now then halves(inset(now)) else nil
 		end,
 		half,
 		ready,
 		timeout_ms or Walker.ARRIVAL_TAP_MS,
 		function(p: Geometry.Point): boolean
 			return Toplevel.is_visible(Geometry.Point.new(math.round(p.x), math.round(p.y)), view, blockers)
-		end
+		end,
+		Track.central_spot(half)
 	)
 	if not followed then
+		if why == "cancelled" then
+			return false
+		end
 		Log.log("Walker", `couldn't follow tile {tile.x},{tile.y} until it was time to click ({why})`)
 		return false
 	end
-	local ok = click_projected(tile, nil, false, half)
+	local ok = click_projected(tile, nil, false, half, true)
 	return ok
 end
 
@@ -1023,6 +1073,7 @@ export type WalkOptions = {
 	run: boolean?,
 	transports: (boolean | { exclude: { [string]: boolean }?, min_saving_ticks: number? })?,
 	prefer_house: boolean?,
+	wilderness: boolean?,
 }
 
 Walker.RUN_ABOVE_ENERGY = 30
@@ -1772,9 +1823,24 @@ local function wilderness_limit_below(level: number): number?
 	return nil
 end
 
+local function refuse_wilderness(to: Tile, opts: WalkOptions)
+	local Transports = lazy("@volcren/transports")
+	local allowed = if opts.wilderness ~= nil then opts.wilderness else Transports.WILDERNESS
+	local here = Walker.here()
+	if allowed or here == nil then
+		return
+	end
+	if Transports.wilderness_level(here.x, here.y) == 0 and Transports.wilderness_level(to.x, to.y) > 0 then
+		error(
+			`won't walk from {here.x}, {here.y} into the Wilderness at {to.x}, {to.y}: Wilderness walks are off (options.wilderness, Transports.WILDERNESS)`
+		)
+	end
+end
+
 local function walk(to: Tile, options: WalkOptions?): boolean
 	local opts: WalkOptions = options or {}
 	if opts.transports == false or opts.straight then
+		refuse_wilderness(to, opts)
 		return walk_plan(to, opts)
 	end
 	if opts.plane == nil then
@@ -1789,6 +1855,9 @@ local function walk(to: Tile, options: WalkOptions?): boolean
 		then table.clone(opts.transports) :: { [string]: any }
 		else {}
 	choices.shortcuts = opts.shortcuts
+	if opts.wilderness ~= nil then
+		choices.wilderness = opts.wilderness
+	end
 	choices.on_step = opts.on_step
 	choices.prefer_house = if opts.prefer_house ~= nil then opts.prefer_house else Walker.PREFER_HOUSE
 	local hops, failures = 0, 0
@@ -1812,6 +1881,7 @@ local function walk(to: Tile, options: WalkOptions?): boolean
 				break
 			end
 		end
+		refuse_wilderness(to, opts)
 		local here = Walker.here()
 		if here ~= nil then
 			local goal = { x = to.x, y = to.y, plane = opts.plane or here.plane }

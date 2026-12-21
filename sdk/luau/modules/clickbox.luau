@@ -748,6 +748,21 @@ end
 
 type Acted = "done" | "retry" | "unusable"
 
+local function log_unclicked(what: string, status: string, box: Clickbox)
+	local b = bounds(box.polygon)
+	local mouse = Mouse.position()
+	local under: { string } = {}
+	for _, entry in ipairs(Minimenu.entries() or {}) do
+		table.insert(under, Minimenu.text(entry))
+	end
+	Log.log(
+		"Clickbox",
+		`didn't click {what} ({status}): mouse {mouse and mouse.x}, {mouse and mouse.y}, clickbox {b.x1}, {b.y1} to {b.x2}, {b.y2}, menu {if Minimenu.is_open()
+			then "open"
+			else "closed"}: {table.concat(under, " | ")}`
+	)
+end
+
 local function act_once(
 	act: ActTarget,
 	clickbox: Aim,
@@ -813,6 +828,7 @@ local function act_once(
 		Minimenu.close()
 		return "retry", nil
 	elseif status == "timeout" or status == "lost" or status == "cancelled" then
+		log_unclicked(what, status, box)
 		return "retry", nil
 	elseif status == "not_in_game" then
 		local deadline = Host.time() + Clickbox.LOAD_WAIT_MS

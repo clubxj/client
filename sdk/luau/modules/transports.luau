@@ -3541,6 +3541,10 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 			end
 			if picked then
 				seen = ""
+			elseif text ~= nil then
+				Log.log("Transports", `{t.name}: couldn't pick "{text}" in the dialogue`)
+				close_dialogue()
+				return false, nil
 			else
 				Log.log("Transports", `{t.name}: the dialogue ({shown}) has no "{label or "?"}"`)
 				close_dialogue()

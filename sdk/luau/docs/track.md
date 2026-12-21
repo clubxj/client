@@ -69,6 +69,19 @@ Example:
 local spot = Track.spot()
 ```
 
+## Track.central_spot
+
+Definition:
+```luau
+function Track.central_spot(half: number): Spot
+```
+A random spot near the centre of the tile that half `half` (1 or 2) of a tile quad's two triangles belongs to, so it sits on their shared diagonal rather than near the triangle's own centre. A moving tile slides a few pixels between the last check and the press; a spot near an edge then lands on the next tile, which in a test with the camera following a running character happened on 5 of 24 taps. `CENTRAL_SPREAD` (0.12) sets how far from the centre it strays.
+
+Example:
+```luau
+local spot = Track.central_spot(1)
+```
+
 ## Track.point
 
 Definition:
@@ -141,12 +154,13 @@ Definition:
 function Track.follow(
 	triangles: () -> { Polygon }?,
 	index: number,
-	ready: () -> boolean,
+	ready: () -> boolean?,
 	timeout_ms: number,
-	visible: ((Point) -> boolean)?
+	visible: ((Point) -> boolean)?,
+	spot: Spot?
 ): (boolean, string?)
 ```
-Keeps the mouse on triangle `index` of `triangles()` until `ready()` is true while the mouse is on it, re-aiming ahead of it as it moves; does not click. For a click that must wait for a moment (an arrival, a tick) on a target that slides meanwhile. Returns true, or false with `"gone"` or `"timeout"`.
+Keeps the mouse on `spot` (default [Track.spot](#trackspot)) of triangle `index` of `triangles()`, re-aiming ahead of it as it moves, and returns true once `ready()` has said true and the mouse is on the triangle; does not click. For a click that must wait for a moment (an arrival, a tick) on a target that slides meanwhile. `ready` runs on every poll until it says true, wherever the mouse is, so it can do the work that decides the click; nil from it stops at once. Returns true, or false with `"gone"`, `"timeout"` or `"cancelled"`.
 
 Example:
 ```luau

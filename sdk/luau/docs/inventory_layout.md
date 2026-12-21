@@ -128,6 +128,24 @@ if Bankmain.open() and not InventoryLayout.withdraw(layout) then
 end
 ```
 
+## InventoryLayout.short_of
+
+Definition:
+```luau
+function InventoryLayout.short_of(layout: Layout): { string }?
+```
+What the bank, the inventory and the rune pouch together can't supply for the layout, as text for the user: `Ring of dueling(2)`, or `Bass (3 of 7)` when more than one is wanted. A stack is short below its `min`. An empty list after a failed `withdraw` means the items are there and the withdrawal itself failed. Nil when the bank, inventory or pouch can't be read.
+
+Example:
+```luau
+if not InventoryLayout.withdraw(layout) then
+	local short = InventoryLayout.short_of(layout)
+	if short and #short > 0 then
+		print(`the bank is short of {table.concat(short, ", ")}`)
+	end
+end
+```
+
 ## InventoryLayout.reorder
 
 Definition:

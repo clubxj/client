@@ -148,7 +148,7 @@ Definition:
 ```luau
 function Walker.tap_tile(tile: Tile): boolean
 ```
-Clicks "Walk here" on a tile once, where it's shown now: no camera turn or zoom, no right-click menu, and no wait for the walk to start. It's for loops that act every game tick and check the walk themselves, where [Walker.click_tile](#walkerclick_tile)'s camera turns and its wait for the destination (up to `CLICK_CHECK_MS`) would cost ticks. `false` when the tile is off screen, behind a panel, offers no "Walk here" for this tile, or the game acted on another option.
+Clicks "Walk here" on a tile once, where it's shown now: no camera turn or zoom, no right-click menu, and no wait for the walk to start. It's for loops that act every game tick and check the walk themselves, where [Walker.click_tile](#walkerclick_tile)'s camera turns and its wait for the destination (up to `CLICK_CHECK_MS`) would cost ticks. It aims near the tile's centre ([Track.central_spot](track.md#trackcentral_spot)), so a tile sliding while the camera follows the character is still under the mouse at the press. `false` when the tile is off screen, behind a panel, offers no "Walk here" for this tile, or the game acted on another option.
 
 Example:
 ```luau
@@ -162,9 +162,9 @@ print(ok)
 
 Definition:
 ```luau
-function Walker.tap_tile_on(tile: Tile, ready: () -> boolean, timeout_ms: number?): boolean
+function Walker.tap_tile_on(tile: Tile, ready: () -> boolean?, timeout_ms: number?): boolean
 ```
-Like [Walker.tap_tile](#walkertap_tile), but keeps the mouse on the tile while it slides ([Track.follow](track.md#trackfollow)) and clicks only once `ready()` is true, such as on the tick you reach the tile before it. Right after you stop, the camera is still catching up, so a tile shown then is moving and a plain tap needs a few mouse moves (400-600 ms) to catch it; following it from before then clicks within about one frame of `ready`. Gives up after `timeout_ms` (default `Walker.ARRIVAL_TAP_MS`, 1800) without clicking. Same `false` cases as `tap_tile`, plus losing the tile or the timeout.
+Like [Walker.tap_tile](#walkertap_tile), but keeps the mouse on the tile while it slides ([Track.follow](track.md#trackfollow)) and clicks only once `ready()` is true, such as on the tick you reach the tile before it. Right after you stop, the camera is still catching up, so a tile shown then is moving and a plain tap needs a few mouse moves (400-600 ms) to catch it; following it from before then clicks within about one frame of `ready`. `ready` runs on every poll until it says true (see [Track.follow](track.md#trackfollow)), so a loop can keep the mouse on the tile it expects to click next while it waits for the next tick, decide there, and return nil to drop the click when the new tick changes its mind. Gives up after `timeout_ms` (default `Walker.ARRIVAL_TAP_MS`, 1800) without clicking. Same `false` cases as `tap_tile`, plus losing the tile, the timeout, or `ready` returning nil.
 
 Example:
 ```luau
@@ -286,6 +286,8 @@ Walks to a tile on any plane, using transports, doors, ladders, stairs and agili
 
 **A goal with no way raises `no way from ... to ...`** (stopping the script unless caught with `pcall`): before moving, it takes usable transports (`Transports.travel`, up to `Walker.TRANSPORT_HOPS`), then asks `Transports.walkable`, and tries `climb_toward` once when the goal is on another plane. With `transports = false` or `straight` it skips all that and returns `false` instead.
 
+**A walk from safety into the Wilderness raises `won't walk ... into the Wilderness`** unless `options.wilderness` (default `Transports.WILDERNESS`, false) is on. Transports are tried first, so a trip that lands inside, like a ring of dueling to Ferox Enclave, still works; only the walk is refused. Scripts that fight or travel in the Wilderness turn it on for those walks.
+
 **Transports are chosen when a walk starts, and again in the Wilderness.** Most teleports work only up to level 20 and some up to 30 (`Walker.WILDERNESS_TELEPORT_LEVELS`), so a walk that starts deeper stops once it crosses down to one of those levels and asks `Transports.travel` again. Without that, a walk out of level 23 that started on foot stayed on foot all the way to Ferox Enclave, past where a ring of dueling would have taken it.
 
 How it walks (all tunable via the `Walker.*` constants in the source):
@@ -310,6 +312,7 @@ How it walks (all tunable via the `Walker.*` constants in the source):
 - `plane`: the goal's plane (default yours at the start).
 - `doors`, `climbs`, `shortcuts`: allow each (default true). Shortcuts are those your Agility level allows outside the Wilderness that save `Transports.SHORTCUT_MIN_SAVING_TILES`; needed gear in the inventory is equipped and left on.
 - `transports`: `false` to walk only, or `{ exclude, min_saving_ticks }` for `Transports.travel`.
+- `wilderness`: allow a walk from safety into the Wilderness, and pass it on to `Transports.travel` (default `Transports.WILDERNESS`).
 - `prefer_house`: go through the player's house instead of a regular trip that lands near where the house can take you (`Transports.choose`'s `prefer_house`). Default `Walker.PREFER_HOUSE` (false).
 - `run`: `false` leaves run as it is. Otherwise run is turned on while walking when it is off with more than `RUN_ABOVE_ENERGY` (30) percent energy; when that fails, as when the game forbids running for a while, it is tried again after `RUN_RETRY_MS`.
 - `nav`: extra `Host.NavOptions`.

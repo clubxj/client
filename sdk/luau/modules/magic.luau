@@ -695,6 +695,9 @@ function Magic.cast(spell: SpellRef, option: string?): boolean
 	if current and current.id == s.id then
 		return true
 	end
+	if s.menu and not Magic.find(s) then
+		return false
+	end
 	if not Magic.can_cast(s) then
 		return false
 	end

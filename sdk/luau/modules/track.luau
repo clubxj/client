@@ -33,6 +33,7 @@ Track.HEAT_CAP = 60
 Track.WARM = 8
 Track.CENTER_SPREAD = 0.45
 Track.MOUSE_PULL = 2
+Track.CENTRAL_SPREAD = 0.12
 Track.debug = false
 
 export type Spot = { u: number, v: number }
@@ -47,6 +48,12 @@ function Track.spot(): Spot
 		end
 	end
 	return { u = 1 / 3, v = 1 / 3 }
+end
+
+function Track.central_spot(half: number): Spot
+	local off = math.clamp(math.abs(Random.gauss(0, Track.CENTRAL_SPREAD)), 0.02, 0.3)
+	local u = math.clamp(Random.gauss((1 - off) / 2, Track.CENTRAL_SPREAD / 2), 0.02, 0.98 - off)
+	return if half == 1 then { u = u, v = off } else { u = u, v = 1 - u - off }
 end
 
 function Track.point(tri: Polygon, spot: Spot): Point
@@ -237,11 +244,13 @@ end
 function Track.follow(
 	triangles: () -> { Polygon }?,
 	index: number,
-	ready: () -> boolean,
+	ready: () -> boolean?,
 	timeout_ms: number,
-	visible: ((Point) -> boolean)?
+	visible: ((Point) -> boolean)?,
+	spot: Spot?
 ): (boolean, string?)
-	local at = Track.spot()
+	local at = spot or Track.spot()
+	local armed = false
 	local motion: Motion = { vx = 0, vy = 0, reads = {} }
 	local aimed: Point? = nil
 	local deadline = time() + timeout_ms
@@ -260,8 +269,24 @@ function Track.follow(
 		observe(motion, p)
 		local mouse = Mouse.position()
 		local inside = mouse ~= nil and Track.inside(tri, p, mouse)
-		if inside and ready() then
-			return true, nil
+		if not armed then
+			local want = ready()
+			if want == nil then
+				Mouse.cancel()
+				return false, "cancelled"
+			end
+			armed = want
+		end
+		if armed and inside then
+			if not Mouse.busy() then
+				return true, nil
+			end
+			Mouse.cancel()
+			aimed = nil
+			local stopped = Mouse.position()
+			if stopped and Track.inside(tri, p, stopped) then
+				return true, nil
+			end
 		end
 		local dest = ahead(motion, p, if mouse then Mouse.travel_ms(p, mouse) else 0)
 		if Mouse.busy() then

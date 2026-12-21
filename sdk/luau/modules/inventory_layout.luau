@@ -501,6 +501,43 @@ function InventoryLayout.withdraw(layout: Layout): boolean
 	return InventoryLayout.matches(layout) == true
 end
 
+function InventoryLayout.short_of(layout: Layout): { string }?
+	local short: { string } = {}
+	local function check(label: string, need: number, have: number)
+		if have < need then
+			table.insert(short, if need > 1 then `{label} ({have} of {need})` else label)
+		end
+	end
+	for _, entry in ipairs(InventoryLayout.entries(layout)) do
+		local banked = Bankmain.count_ex(entry.items)
+		local carried = if entry.stackable then Inventory.count_ex(entry.items) else Inventory.count(entry.items)
+		if banked == nil or carried == nil then
+			return nil
+		end
+		check(entry.label, if entry.stackable then math.max(entry.min, 1) else entry.copies, banked + carried)
+	end
+	if layout.pouch == nil then
+		return short
+	end
+	local held = Runepouch.runes()
+	if held == nil then
+		return nil
+	end
+	local in_pouch: { [number]: number } = {}
+	for _, rune in ipairs(held) do
+		in_pouch[rune.id] = rune.quantity
+	end
+	for _, rune in ipairs(layout.pouch :: { Rune }) do
+		local banked = Bankmain.count_ex(rune.id)
+		if banked == nil then
+			return nil
+		end
+		local label = if rune.name ~= "" then rune.name else `item {rune.id}`
+		check(`{label} for the rune pouch`, math.max(rune.min, 1), banked + (in_pouch[rune.id] or 0))
+	end
+	return short
+end
+
 function InventoryLayout.reorder(layout: Layout): boolean
 	local by_slot: { [number]: Slot } = {}
 	for _, slot in ipairs(layout.slots) do
