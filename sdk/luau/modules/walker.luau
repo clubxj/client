@@ -1015,12 +1015,38 @@ function Walker.here(): NavTile?
 	return { x = p.x, y = p.y, plane = p.plane :: number }
 end
 
+local function door(id: number, x: number, y: number): NavLoc
+	return { id = id, x = x, y = y, plane = 0, kind = 0, size_x = 1, size_y = 1, option = "Open" }
+end
+
+local quest_avoid: { [string]: { NavLoc } } = {
+	["Recipe for Disaster"] = {
+		door(12348, 3207, 3217),
+		door(12349, 3213, 3221),
+		door(12350, 3213, 3222),
+	},
+}
+Walker.QUEST_AVOID = quest_avoid
+
+local function with_quest_avoids(options: Host.NavOptions?): Host.NavOptions
+	local nav: Host.NavOptions = if options then table.clone(options) else {}
+	local avoid: { NavLoc } = table.clone(nav.avoid or {})
+	local Quests = lazy("@volcren/quests")
+	for quest, locs in Walker.QUEST_AVOID do
+		if Quests.state(quest) == "started" then
+			table.move(locs, 1, #locs, #avoid + 1, avoid)
+		end
+	end
+	nav.avoid = avoid
+	return nav
+end
+
 function Walker.plan(to: Tile, plane: number?, options: Host.NavOptions?): NavPlan?
 	local here = Walker.here()
 	if here == nil then
 		return nil
 	end
-	local plan, err = nav_plan(here, { x = to.x, y = to.y, plane = plane or here.plane }, options)
+	local plan, err = nav_plan(here, { x = to.x, y = to.y, plane = plane or here.plane }, with_quest_avoids(options))
 	if plan == nil then
 		Log.log("Walker", `no plan to {to.x}, {to.y}: {err}`)
 	end
@@ -1202,7 +1228,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	local goal: NavTile = { x = to.x, y = to.y, plane = opts.plane or start.plane }
 	local timeout = opts.timeout_ms or Walker.TIMEOUT_MS
 	local randomize = opts.randomize ~= false and not opts.straight
-	local nav: Host.NavOptions = if opts.nav then table.clone(opts.nav) else {}
+	local nav = with_quest_avoids(opts.nav)
 	nav.near = near
 	nav.seed = if randomize then math.random(1, 1000000000) else nil
 	if opts.doors == false then
@@ -1219,8 +1245,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 			nav.shortcut_saving = Transports.SHORTCUT_MIN_SAVING_TILES
 		end
 	end
-	local avoid: { NavLoc } = table.clone(nav.avoid or {})
-	nav.avoid = avoid
+	local avoid = nav.avoid :: { NavLoc }
 	local failures: { [string]: number } = {}
 
 	local plan: NavPlan? = nil
