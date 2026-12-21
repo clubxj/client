@@ -6,7 +6,7 @@ Definition:
 ```luau
 function Transports.split(name: string): (string, string?)
 ```
-Splits a spell row's name into the game's spell and the menu option: `Varrock Teleport: Grand Exchange` is the spell `Varrock Teleport` with option `Grand Exchange`, `Teleport to House (Inside)` the option `Inside`.
+Splits a spell row's name into the game's spell and the menu option: `Varrock Teleport: Grand Exchange` is the spell `Varrock Teleport` with option `Grand Exchange`, `Teleport to House (Inside)` the option `Inside`. The house teleport's rows are the exception when cast, see `Transports.cast`.
 
 Example:
 ```luau
@@ -135,6 +135,8 @@ Definition:
 function Transports.cast(choice: Choice): (boolean, boolean?)
 ```
 Casts the chosen teleport and waits to land. A trip has landed on a jump between two looks that walking can't make (`LAND_DISTANCE`), a change of plane, or standing at the destination, so a player still running when the spell is cast isn't taken for one that landed. False when it didn't work; `Transports.use` then decides what to do.
+
+**The house teleport.** Its menu always has `Cast`, which goes inside, and `Outside`; the Teleport Inside house option (varbit 4744) only changes which is the left click. The data's names say the opposite of the menu (`Teleport to House (Inside)` while the default is outside), so a house row is cast with `Cast` when it lands in the house and `Outside` otherwise, whatever its name says. With the house's default building mode on, the game opens the PIN keypad ("Housing Security System") instead of letting the player in. Every way into the house enters the saved PIN through `BankpinKeypad.enter` and the teleport then goes on by itself. When there is no PIN to enter, the keypad is closed and the second result is true, so the row is left out for a while.
 
 A spell usually gets `LAND_TIMEOUT_MS` to land. One the data says takes longer, like the home teleports at 19 to 25 ticks, gets its duration plus `SLOW_CAST_SLACK_MS`, and must start animating within `SLOW_CAST_START_MS`; if it doesn't, the game refused it (in combat, say), and the second result is true because trying again is pointless.
 

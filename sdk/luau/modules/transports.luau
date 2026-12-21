@@ -2,6 +2,7 @@
 local Host = require("@volcren/host")
 local sleep = Host.sleep
 local time = Host.time
+local BankpinKeypad = require("@volcren/bankpin_keypad")
 local Chartering = require("@volcren/chartering")
 local Ferox = require("@volcren/ferox")
 local GameState = require("@volcren/game_state")
@@ -729,6 +730,16 @@ local function is_house(tile: { x: number, y: number }): boolean
 	return lib("@volcren/house").is_tile(tile)
 end
 
+local HOUSE_SPELL = "Teleport to House"
+
+local function spell_and_option(t: Transport): (string, string?)
+	local spell, option = Transports.split(t.name)
+	if spell == HOUSE_SPELL and t.destination ~= nil then
+		return spell, if is_house(t.destination) then "Cast" else "Outside"
+	end
+	return spell, option
+end
+
 local function not_failed(id: string): boolean
 	local at = failed[id]
 	return at == nil or time() - at > Transports.RETRY_AFTER_MS
@@ -1003,7 +1014,7 @@ local FAMILIES: { Family } = {
 			if not lands_only(t) then
 				return nil
 			end
-			local spell, option = Transports.split(t.name)
+			local spell, option = spell_and_option(t)
 			return {
 				kind = "spell",
 				setting = if t.kind == "teleportation_spells_home" then "home_teleports" else nil,
@@ -1584,7 +1595,7 @@ local function load_hub(h: Hub): HubData
 	for _, kind in { "teleportation_spells", "teleportation_items" } do
 		for _, t in ipairs(rows_of(kind)) do
 			local d = t.destination
-			if d ~= nil and string.sub(t.name, 1, 17) == "Teleport to House" then
+			if d ~= nil and string.sub(t.name, 1, #HOUSE_SPELL) == HOUSE_SPELL then
 				house[tile_key(d.x, d.y, d.plane)] = true
 			end
 		end
@@ -2603,14 +2614,29 @@ local function walk_near(tile: Host.TransportTile, near: number): boolean
 	)
 end
 
-local function wait_to_land(name: string, to: Host.TransportTile, timeout_ms: number): boolean
+local function wait_to_land(name: string, to: Host.TransportTile, timeout_ms: number): (boolean, boolean?)
 	if is_house(to) then
 		local House = lib("@volcren/house")
-		if not Widgets.wait_for(House.inside, timeout_ms, 100) then
-			return false
+		if
+			not Widgets.wait_for(function(): boolean
+				return House.inside() or BankpinKeypad.is_open()
+			end, timeout_ms, 100)
+		then
+			return false, nil
+		end
+		if not House.inside() then
+			local entered = BankpinKeypad.enter()
+			if entered ~= "entered" and entered ~= "closed" then
+				BankpinKeypad.close()
+				Log.log("Transports", `{name}: the house PIN wasn't entered ({entered})`)
+				return false, entered ~= "failed"
+			end
+			if not Widgets.wait_for(House.inside, timeout_ms, 100) then
+				return false, nil
+			end
 		end
 		Transports.settle()
-		return true
+		return true, nil
 	end
 	local Player = lib("@volcren/player")
 	local last = Player.position()
@@ -2625,13 +2651,13 @@ local function wait_to_land(name: string, to: Host.TransportTile, timeout_ms: nu
 					Log.log("Transports", `{name} landed at {now.x}, {now.y}, not near {to.x}, {to.y}`)
 				end
 				Transports.settle()
-				return true
+				return true, nil
 			end
 			last = now
 		end
 		sleep(100)
 	end
-	return false
+	return false, nil
 end
 
 local function wait_near(to: Host.TransportTile, near: number, timeout_ms: number): boolean
@@ -2656,10 +2682,11 @@ local function wait_for_cast(t: Transport): (boolean, boolean?)
 			sleep(50)
 		end
 	end
-	if wait_to_land(t.name, t.destination :: Host.TransportTile, timeout) then
+	local landed, final = wait_to_land(t.name, t.destination :: Host.TransportTile, timeout)
+	if landed then
 		return true, nil
 	end
-	return fail(t.name, "didn't work"), nil
+	return fail(t.name, "didn't work"), final
 end
 
 function Transports.cast(choice: Choice): (boolean, boolean?)
@@ -3470,10 +3497,13 @@ function Transports.use_item(choice: Choice): (boolean, boolean?)
 	local deadline = time() + Transports.ITEM_TIMEOUT_MS
 	while time() < deadline do
 		local now = Player.position()
+		if is_house(to) and BankpinKeypad.is_open() then
+			return wait_to_land(t.name, to, Transports.ITEM_TIMEOUT_MS)
+		end
 		if now ~= nil then
 			if now.plane ~= last.plane or gap(now, last) >= Transports.LAND_DISTANCE then
 				if is_house(to) then
-					return wait_to_land(t.name, to, Transports.ITEM_TIMEOUT_MS), nil
+					return wait_to_land(t.name, to, Transports.ITEM_TIMEOUT_MS)
 				end
 				if gap(now, to) > 10 then
 					Log.log("Transports", `{t.name} landed at {now.x}, {now.y}, not near {to.x}, {to.y}`)
@@ -3579,7 +3609,7 @@ end
 function Transports.teleport_spell(name: string): (boolean, boolean?)
 	for _, t in ipairs(rows_of("teleportation_spells")) do
 		if t.name == name then
-			local spell, option = Transports.split(t.name)
+			local spell, option = spell_and_option(t)
 			return Transports.cast({
 				kind = "spell",
 				transport = t,
