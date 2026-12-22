@@ -1291,6 +1291,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 	local moved_ms: number? = nil
 	local last_spot = ""
 	local still_clicks = 0
+	local planned_from: NavTile = start
 	local misses = 0
 	local ahead_ms = math.random(Walker.CLICK_AHEAD_MIN_MS, Walker.CLICK_AHEAD_MAX_MS)
 	local steered_at = 0
@@ -1314,6 +1315,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 		local here = if server and (server.plane == nil or server.plane == drawn.plane)
 			then { x = server.x, y = server.y, plane = drawn.plane }
 			else drawn
+		planned_from = here
 		if opts.straight then
 			local tiles: { NavTile } = {}
 			for _, t in ipairs(line(here, to)) do
@@ -1355,6 +1357,19 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 
 	local function stretch_end(p: NavPlan): number
 		return guard_at or (if action then action.at else #p.tiles)
+	end
+
+	local function give_up(here: NavTile, p: NavPlan, why: string)
+		local server = server_tile()
+		local server_at = if server then `{server.x}, {server.y}` else "unknown"
+		local last = p.tiles[#p.tiles]
+		local ends = if last then `{last.x}, {last.y}` else "nowhere"
+		local reaches = if p.reached then "reaches the goal" else "doesn't reach the goal"
+		local from = `{planned_from.x}, {planned_from.y}`
+		Log.log(
+			"Walker",
+			`couldn't get closer to {to.x}, {to.y} than {Walker.distance(here, to)} tiles: {why}; drawn at {here.x}, {here.y}, server at {server_at}; the plan from {from} has {#p.tiles} tiles and {#p.actions} actions, {reaches} and ends at {ends}`
+		)
 	end
 
 	local function failed(a: NavAction, why: string)
@@ -1614,7 +1629,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 			if need and flag == nil and clicked_at and clicked_at.x == here.x and clicked_at.y == here.y then
 				still_clicks += 1
 				if still_clicks >= Walker.STUCK_CLICKS then
-					Log.log("Walker", `couldn't get closer to {to.x}, {to.y} than {Walker.distance(here, to)} tiles`)
+					give_up(here, p, `{still_clicks} clicks didn't move the player`)
 					return false
 				end
 				if still_clicks % 2 == 0 then
@@ -1626,7 +1641,7 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 				if p.goal.x ~= goal.x or p.goal.y ~= goal.y or p.goal.plane ~= goal.plane then
 					plan = nil
 				elseif action == nil then
-					Log.log("Walker", `couldn't get closer to {to.x}, {to.y} than {Walker.distance(here, to)} tiles`)
+					give_up(here, p, "the plan ends where the player stands")
 					return false
 				end
 				need = false
