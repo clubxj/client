@@ -406,6 +406,9 @@ local function npc_on(tile: Tile): boolean
 	end
 	local sizes: { [number]: number } = Host.npc_sizes(indices) or {}
 	for _, npc in ipairs(all) do
+		if npc.name == "" then
+			continue
+		end
 		local n: number = sizes[npc.index] or 1
 		local west = npc.x - npc.local_x // 128 + math.floor((npc.local_x - n * 64) / 128 + 0.5)
 		local south = npc.y - npc.local_y // 128 + math.floor((npc.local_y - n * 64) / 128 + 0.5)
