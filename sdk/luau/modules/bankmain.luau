@@ -9,6 +9,7 @@ local BankpinKeypad = require("@volcren/bankpin_keypad")
 local Biometrics = require("@volcren/biometrics")
 local Chat = require("@volcren/chat")
 local Clickbox = require("@volcren/clickbox")
+local Geometry = require("@volcren/geometry")
 local Interact = require("@volcren/interact")
 local Inv = require("@volcren/inv")
 local Inventory = require("@volcren/inventory")
@@ -26,6 +27,7 @@ local Widgets = require("@volcren/widgets")
 type Loc = Host.Loc
 type Npc = Host.Npc
 type Tile = Host.Tile
+type Point = Geometry.Point
 
 local CONTAINER = 95
 local GROUP_ID = 12
@@ -201,6 +203,12 @@ local SCROLL_BURST_MAX = 6
 local SCROLL_PAUSE_MIN_MS = 60
 local SCROLL_PAUSE_MAX_MS = 220
 local SCROLL_SETTLE_MS = 250
+local MOVE_EXTRA_MIN_MS = 150
+local MOVE_EXTRA_MAX_MS = 300
+local MOVE_TIMEOUT_MS = 2400
+local MOVE_EDGE = 32
+local MOVE_DROP_SPREAD = 0.25
+local MOVE_DROP_INSET = 2
 local WITHDRAW_TIMEOUT_MS = 2500
 local DEPOSIT_TIMEOUT_MS = 2500
 local REFUSED_MESSAGE = "prevents you from banking this item"
@@ -969,6 +977,20 @@ function Bankmain.scroll_distance(slot: number): number?
 	return distance_of(g, w)
 end
 
+local function scroll_notches(g: Widget, notches: number)
+	local direction = notches > 0
+	local left = math.abs(notches)
+	while left > 0 do
+		local burst = math.min(left, Random.int(SCROLL_BURST_MIN, SCROLL_BURST_MAX))
+		Mouse.scroll(burst, direction, if left == math.abs(notches) then g else nil)
+		left -= burst
+		if left > 0 then
+			Random.sleep(SCROLL_PAUSE_MIN_MS, SCROLL_PAUSE_MAX_MS)
+		end
+	end
+	Host.sleep(SCROLL_SETTLE_MS)
+end
+
 function Bankmain.scroll_to(slot: number, timeout_ms: number?): boolean
 	local deadline = Host.time() + (timeout_ms or SCROLL_TIMEOUT_MS)
 	local first = true
@@ -994,17 +1016,7 @@ function Bankmain.scroll_to(slot: number, timeout_ms: number?): boolean
 			end
 		end
 		first = false
-		local direction = notches > 0
-		local left = math.abs(notches)
-		while left > 0 do
-			local burst = math.min(left, Random.int(SCROLL_BURST_MIN, SCROLL_BURST_MAX))
-			Mouse.scroll(burst, direction, if left == math.abs(notches) then g else nil)
-			left -= burst
-			if left > 0 then
-				Random.sleep(SCROLL_PAUSE_MIN_MS, SCROLL_PAUSE_MAX_MS)
-			end
-		end
-		Host.sleep(SCROLL_SETTLE_MS)
+		scroll_notches(g, notches)
 	end
 	if Bankmain.is_slot_shown(slot) then
 		return true
@@ -1023,6 +1035,124 @@ function Bankmain.show_slot(slot: number): boolean
 		return false
 	end
 	return Bankmain.scroll_to(slot)
+end
+
+local function slot_id(slot: number): number?
+	for _, s in ipairs(Host.item_container(CONTAINER) or {}) do
+		if s.slot == slot then
+			return s.id
+		end
+	end
+	return nil
+end
+
+local function move_margin(a: Widget, b: Widget): number
+	local scale = Host.game_state().ui_scale or 1
+	local dx, dy = b.x - a.x, b.y - a.y
+	return MOVE_EDGE * scale + Mouse.drag_arc * math.sqrt(dx * dx + dy * dy)
+end
+
+local function frame_notches(g: Widget, a: Widget, b: Widget): number?
+	local margin = move_margin(a, b)
+	local lo = math.min(a.y, b.y)
+	local hi = math.max(a.y + a.height, b.y + b.height)
+	local up, down = -g.scroll_y, math.max(g.scroll_height - g.height - g.scroll_y, 0)
+	local function fits(notches: number): boolean
+		local d = math.clamp(notches * SCROLL_NOTCH, up, down)
+		local top = if d > up then g.y + margin else -math.huge
+		local bottom = if d < down then g.y + g.height - margin else math.huge
+		return lo - d >= top and hi - d <= bottom
+	end
+	local centred = (lo - g.y - (g.height - (hi - lo)) / 2) / SCROLL_NOTCH
+	local candidates = {
+		0,
+		math.floor(centred),
+		math.ceil(centred),
+		math.floor(up / SCROLL_NOTCH),
+		math.ceil(down / SCROLL_NOTCH),
+	}
+	table.sort(candidates, function(x: number, y: number): boolean
+		return math.abs(x) < math.abs(y)
+	end)
+	for _, notches in ipairs(candidates) do
+		if fits(notches) then
+			return notches
+		end
+	end
+	return nil
+end
+
+local function frame_both(from: number, to: number): (Widget?, Widget?)
+	local deadline = Host.time() + SCROLL_TIMEOUT_MS
+	while Host.time() < deadline do
+		local g, a, b = grid(), slot_widget(from), slot_widget(to)
+		if g == nil or a == nil or b == nil then
+			Log.log("Bankmain", `move: bank slots {from} and {to} have no shown widgets`)
+			return nil, nil
+		end
+		local notches = frame_notches(g, a, b)
+		if notches == nil then
+			Log.log("Bankmain", `move: bank slots {from} and {to} don't fit in the grid together`)
+			return nil, nil
+		elseif notches == 0 then
+			return a, b
+		end
+		scroll_notches(g, notches)
+	end
+	Log.log("Bankmain", `move: couldn't scroll bank slots {from} and {to} into view together`)
+	return nil, nil
+end
+
+local function drop_point(target: Widget, grab_y: number): Point
+	local reach = target.height * MOVE_DROP_SPREAD
+	local lo = math.max(target.y + MOVE_DROP_INSET, target.y + grab_y - reach)
+	local hi = math.min(target.y + target.height - 1 - MOVE_DROP_INSET, target.y + grab_y + reach)
+	local x1, x2 = target.x + MOVE_DROP_INSET, target.x + target.width - 1 - MOVE_DROP_INSET
+	return { x = math.round(Random.mean(x1, x2)), y = math.round(Random.mean(lo, hi)) }
+end
+
+function Bankmain.move(from: number, to: number, timeout_ms: number?): boolean
+	if from == to then
+		return true
+	end
+	local moving = slot_id(from)
+	if moving == nil or moving == -1 then
+		Log.log("Bankmain", `move: bank slot {from} holds no item`)
+		return false
+	end
+	local from_tab, to_tab = Bankmain.tab_of_slot(from), Bankmain.tab_of_slot(to)
+	if from_tab == nil or to_tab == nil then
+		Log.log("Bankmain", `move: couldn't read the tabs of bank slots {from} and {to}`)
+		return false
+	elseif from_tab ~= to_tab then
+		Log.log("Bankmain", `move: bank slots {from} and {to} are in different tabs`)
+		return false
+	end
+	if not Bankmain.open_tab(to_tab) then
+		return false
+	end
+	local source, target = frame_both(from, to)
+	if source == nil or target == nil then
+		return false
+	end
+	Mouse.move(source)
+	local start = Mouse.position()
+	if start == nil or not Widgets.contains(source, start.x, start.y) then
+		Log.log("Bankmain", `move: the mouse didn't reach bank slot {from}`)
+		return false
+	end
+	local goal = drop_point(target, start.y - source.y)
+	local ms = Mouse.travel_ms(goal, start) + Random.int(MOVE_EXTRA_MIN_MS, MOVE_EXTRA_MAX_MS)
+	if not Mouse.drag(start, goal, ms) then
+		return false
+	end
+	local moved = Widgets.wait_for(function(): boolean
+		return slot_id(to) == moving
+	end, timeout_ms or MOVE_TIMEOUT_MS, POLL_MS)
+	if not moved then
+		Log.log("Bankmain", `move: item {moving} didn't reach bank slot {to}`)
+	end
+	return moved
 end
 
 Bankmain.ALL_BUT_ONE = -1

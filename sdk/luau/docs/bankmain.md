@@ -966,6 +966,29 @@ Example:
 
 ```
 
+## Bankmain.move
+
+Definition:
+
+```luau
+function Bankmain.move(from: number, to: number, timeout_ms: number?): boolean
+```
+
+Drags the item in bank slot `from` onto slot `to` in one stroke, then waits up to `timeout_ms` (2.4 seconds by default) for it to show in `to`. It lands in `to` in either arrangement: SWAP trades the two items, INSERT shifts the ones between along by one (see `arrangement`).
+
+The game scrolls the grid while a dragged item is near its top or bottom edge, which drops it a row off. So before dragging, `move` opens the slots' tab and scrolls until both sit at least 32 interface pixels from any edge the grid can still scroll past, with extra room for the stroke's bow, and drops at the same height within `to` that it picked the item up at. Both slots must be in the same tab and fit in that band together; `false`, without dragging, when they don't. Move a long way in INSERT in steps: two moves through a slot in between end the same as one.
+
+Example:
+
+```luau
+local Bankmain = require("@volcren/bankmain")
+
+local slot = Bankmain.index_of("Machete")
+if slot then
+	print(Bankmain.move(slot, slot - 5))
+end
+```
+
 ## Bankmain.withdraw
 
 Definition:
