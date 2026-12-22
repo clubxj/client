@@ -395,6 +395,27 @@ local function half_under_mouse(quad: Geometry.Quad): number?
 	return nil
 end
 
+local function npc_on(tile: Tile): boolean
+	local all = Host.npcs()
+	if all == nil or #all == 0 then
+		return false
+	end
+	local indices: { number } = {}
+	for _, npc in ipairs(all) do
+		table.insert(indices, npc.index)
+	end
+	local sizes: { [number]: number } = Host.npc_sizes(indices) or {}
+	for _, npc in ipairs(all) do
+		local n: number = sizes[npc.index] or 1
+		local west = npc.x - npc.local_x // 128 + math.floor((npc.local_x - n * 64) / 128 + 0.5)
+		local south = npc.y - npc.local_y // 128 + math.floor((npc.local_y - n * 64) / 128 + 0.5)
+		if tile.x >= west and tile.x < west + n and tile.y >= south and tile.y < south + n then
+			return true
+		end
+	end
+	return false
+end
+
 local function click_projected(
 	tile: Tile,
 	accept: ((Host.MenuEntry) -> boolean)?,
@@ -419,6 +440,7 @@ local function click_projected(
 		used = half_under_mouse(quad) or used
 	end
 	local walkable = false
+	local left_walks = false
 	local view, blockers = walk_view(), Toplevel.blockers()
 	local function visible(p: Geometry.Point): boolean
 		return Toplevel.is_visible(Geometry.Point.new(math.round(p.x), math.round(p.y)), view, blockers)
@@ -441,7 +463,7 @@ local function click_projected(
 			local top = entries and entries[1]
 			elsewhere = if top and walks_elsewhere(top, tile) then { x = top.x, y = top.y } else nil
 			if top and elsewhere == nil and (is_walk_here(top) or (accept and accept(top))) then
-				walkable = true
+				walkable, left_walks = true, is_walk_here(top)
 				break
 			end
 			sleep(25)
@@ -457,6 +479,10 @@ local function click_projected(
 		if walkable then
 			break
 		end
+	end
+	if walkable and left_walks and npc_on(tile) then
+		debug(`an NPC stands on {tile.x},{tile.y}, so it isn't left-clicked`)
+		walkable = false
 	end
 	local before = Minimenu.clicked()
 	if walkable then
