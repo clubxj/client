@@ -11,7 +11,7 @@ use crate::{
     enum_def, every_item_def, game_state,
     item_catalog::Catalog,
     item_containers,
-    ledger::{self, EXCHANGE, INVENTORY, Ledger, Offer, Report, STORES, Seen},
+    ledger::{self, Banked, EXCHANGE, INVENTORY, Ledger, Offer, Report, STORES, Seen},
     sub_interfaces, varbit, varps, wait_watchers, widget, widget_children,
 };
 
@@ -176,9 +176,10 @@ pub struct LootTracker {
 impl LootTracker {
     pub fn start(pid: u32, report: impl Fn(String) + Send + 'static) -> Self {
         let (stop, stopped) = mpsc::channel();
+        let banked = ledger::listen_for_banked();
         let thread = std::thread::Builder::new()
             .name("loot".into())
-            .spawn(move || track(pid, &stopped, report))
+            .spawn(move || track(pid, &stopped, &banked, report))
             .ok();
         Self {
             stop: Some(stop),
@@ -189,6 +190,7 @@ impl LootTracker {
 
 impl Drop for LootTracker {
     fn drop(&mut self) {
+        ledger::stop_banked();
         self.stop.take();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -200,7 +202,12 @@ fn stops_within(stopped: &Receiver<()>, time: Duration) -> bool {
     stopped.recv_timeout(time) != Err(RecvTimeoutError::Timeout)
 }
 
-fn track(pid: u32, stopped: &Receiver<()>, report: impl Fn(String)) {
+fn track(
+    pid: u32,
+    stopped: &Receiver<()>,
+    banked: &Receiver<Banked>,
+    report: impl Fn(String),
+) {
     let mut tracker = loop {
         match Tracker::new(pid) {
             Ok(tracker) => break tracker,
@@ -210,6 +217,9 @@ fn track(pid: u32, stopped: &Receiver<()>, report: impl Fn(String)) {
     };
     loop {
         let stopping = stops_within(stopped, Duration::ZERO);
+        for banked in banked.try_iter() {
+            tracker.ledger.bank(banked);
+        }
         if let Some(line) = tracker.step(stopping) {
             report(line);
         }

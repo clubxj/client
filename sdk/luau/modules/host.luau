@@ -1181,5 +1181,6 @@ return {
 	report_warning = g.report_warning :: (text: string) -> (),
 	report_breaks = g.report_breaks :: (plan: BreakPlan) -> (),
 	report_exit = g.report_exit :: (status: "done" | "blocked", reason: string?) -> (),
+	loot_banked = g.loot_banked :: (id: number, quantity: number) -> (),
 	report_stats = g.report_stats :: (experience: number, gold: number, custom: { number }?) -> (),
 }

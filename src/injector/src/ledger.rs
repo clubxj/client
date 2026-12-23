@@ -1,4 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::{
+        Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +69,36 @@ pub struct Seen {
     pub grave: bool,
     pub coffers: Vec<i64>,
     pub offers: Option<Vec<Offer>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Banked {
+    pub id: i32,
+    pub quantity: i64,
+}
+
+static BANKED: Mutex<Option<Sender<Banked>>> = Mutex::new(None);
+
+pub fn listen_for_banked() -> Receiver<Banked> {
+    let (sender, receiver) = mpsc::channel();
+    if let Ok(mut banked) = BANKED.lock() {
+        *banked = Some(sender);
+    }
+    receiver
+}
+
+pub fn stop_banked() {
+    if let Ok(mut banked) = BANKED.lock() {
+        banked.take();
+    }
+}
+
+pub fn report_banked(banked: Banked) {
+    if let Ok(listener) = BANKED.lock()
+        && let Some(sender) = listener.as_ref()
+    {
+        let _ = sender.send(banked);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +178,7 @@ struct State {
 pub struct Ledger {
     catalog: Catalog,
     state: Option<State>,
+    early: Vec<Banked>,
 }
 
 fn pairs(items: &[Item]) -> impl Iterator<Item = (i32, i64)> {
@@ -352,6 +389,10 @@ impl State {
                 .is_some_and(|items| items.iter().any(|i| LOOTING_BAG_ITEMS.contains(&i.id)));
     }
 
+    fn bank(&mut self, catalog: &Catalog, banked: Banked) {
+        catalog.add(&mut self.deposited, banked.id, banked.quantity);
+    }
+
     fn report(&self, catalog: &Catalog) -> Report {
         let mut now = self.owned().plus(&self.deposited);
         now.extend(&self.exchange.items);
@@ -413,6 +454,14 @@ impl Ledger {
         Self {
             catalog,
             state: None,
+            early: Vec::new(),
+        }
+    }
+
+    pub fn bank(&mut self, banked: Banked) {
+        match &mut self.state {
+            Some(state) => state.bank(&self.catalog, banked),
+            None => self.early.push(banked),
         }
     }
 
@@ -444,6 +493,9 @@ impl Ledger {
                 state.account.clone_from(&seen.account);
             }
             state.observe(catalog, seen, carried);
+            for banked in self.early.drain(..) {
+                state.bank(catalog, banked);
+            }
         }
     }
 
@@ -637,6 +689,52 @@ mod tests {
         player.seen.open.clear();
         player.put(BANK, &[(COAL, 6)]).look();
         assert_eq!(player.net(), []);
+    }
+
+    fn banked(id: i32, quantity: i64) -> Banked {
+        Banked { id, quantity }
+    }
+
+    #[test]
+    fn a_script_banks_items_into_a_bank_not_seen_yet() {
+        let mut player = Player::with(&[]);
+        player.ledger.bank(banked(BONES, 8));
+        assert_eq!(player.net(), [(BONES, 8)]);
+        player.put(BANK, &[(BONES, 20)]).look();
+        assert_eq!(player.net(), [(BONES, 8)]);
+        player.put(BANK, &[(BONES, 21)]).look();
+        assert_eq!(player.net(), [(BONES, 9)]);
+    }
+
+    #[test]
+    fn a_script_banks_items_into_a_bank_seen_before() {
+        let mut player = Player::with(&[]);
+        player.put(BANK, &[(BONES, 5)]).look();
+        player.take_away(BANK).look();
+        player.ledger.bank(banked(BONES, 3));
+        assert_eq!(player.net(), [(BONES, 3)]);
+        player.put(BANK, &[(BONES, 8)]).look();
+        assert_eq!(player.net(), [(BONES, 3)]);
+        player.ledger.bank(banked(BONES, -2));
+        assert_eq!(player.net(), [(BONES, 1)]);
+        player.put(BANK, &[(BONES, 6)]).look();
+        assert_eq!(player.net(), [(BONES, 1)], "taken out where it wasn't seen");
+    }
+
+    #[test]
+    fn banked_items_before_the_first_look_wait_for_it() {
+        let mut ledger = Ledger::new(catalog());
+        ledger.bank(banked(BONES, 2));
+        assert!(ledger.report().is_none());
+        ledger.observe(&Seen {
+            tick: 100,
+            account: Some("a".into()),
+            coffers: vec![0],
+            ..Default::default()
+        });
+        let report = ledger.report().unwrap();
+        let net: Vec<_> = report.items.iter().map(|e| (e.id, e.quantity)).collect();
+        assert_eq!(net, [(BONES, 2)]);
     }
 
     #[test]

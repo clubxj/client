@@ -1623,6 +1623,22 @@ pub fn run_with_modules(
         let text = without_separators(&String::from_utf8_lossy(&text.as_bytes()));
         Ok(format!("{}{text}", crate::form::WARN_PREFIX))
     })?;
+    s.set(
+        "loot_banked",
+        lua.create_function(|_, (id, quantity): (f64, f64)| {
+            let whole = |value: f64| value.fract() == 0.0 && value.abs() <= f64::from(i32::MAX);
+            if !whole(id) || id < 0.0 || !whole(quantity) || quantity == 0.0 {
+                return Err(mlua::Error::RuntimeError(
+                    "loot_banked: id must be a whole number of 0 or more, and quantity a whole number other than 0".into(),
+                ));
+            }
+            crate::ledger::report_banked(crate::ledger::Banked {
+                id: id as i32,
+                quantity: quantity as i64,
+            });
+            Ok(())
+        })?,
+    )?;
     s.printing(
         "report_stats",
         &print,
@@ -2712,6 +2728,20 @@ mod tests {
         let sent = packet_filter("t", &[75], Some(true)).unwrap();
         assert!(filter_has(&sent, ipc::packets::direction::SENT, 75));
         assert!(!filter_has(&sent, ipc::packets::direction::RECEIVED, 75));
+    }
+
+    #[test]
+    fn loot_banked_reports_to_the_tracker_and_rejects_bad_values() {
+        let banked = crate::ledger::listen_for_banked();
+        let result = run_lines("loot_banked(526, 8) loot_banked(385, -2)").1;
+        let sent: Vec<_> = banked.try_iter().collect();
+        crate::ledger::stop_banked();
+        assert!(result.is_ok());
+        let item = |id, quantity| crate::ledger::Banked { id, quantity };
+        assert_eq!(sent, [item(526, 8), item(385, -2)]);
+        assert!(run_lines("loot_banked(526, 0)").1.is_err());
+        assert!(run_lines("loot_banked(1.5, 1)").1.is_err());
+        assert!(run_lines("loot_banked(-1, 1)").1.is_err());
     }
 
     #[test]

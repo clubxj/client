@@ -2012,6 +2012,19 @@ Example:
 Host.report_breaks({ breaks = { { remaining = 600000, length = 120000 } }, sleeps = {} })
 ```
 
+## Host.loot_banked
+
+Definition:
+```luau
+Host.loot_banked: (id: number, quantity: number) -> ()
+```
+Tells the loot tracker that `quantity` of item `id` went into the bank (negative: came out) while it wasn't open; matched against the bank when it is next open. The id must be 0 or more and the quantity a whole number other than 0. Dropped outside the loader. Use [Loot](loot.md).
+
+Example:
+```luau
+Host.loot_banked(526, 8)
+```
+
 ## Host.report_stats
 
 Definition:
