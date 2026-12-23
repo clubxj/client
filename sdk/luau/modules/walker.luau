@@ -424,10 +424,22 @@ local function click_projected(
 	accept: ((Host.MenuEntry) -> boolean)?,
 	menu: boolean?,
 	half: number?,
-	central: boolean?
+	central: boolean?,
+	takes: ((Tile) -> boolean)?
 ): (boolean, number, Tile?)
 	local used = half or math.random(1, 2)
 	local elsewhere: Tile? = nil
+	local judged: { [string]: boolean } = {}
+	local function redirects(to: Tile): boolean
+		if takes == nil then
+			return false
+		end
+		local key = `{to.x},{to.y}`
+		if judged[key] == nil then
+			judged[key] = takes(to) and not npc_on(to)
+		end
+		return judged[key]
+	end
 	local phase_start = Host.time()
 	local phases: { string } = {}
 	local quad = Projection.tile(tile)
@@ -465,7 +477,8 @@ local function click_projected(
 			local entries = Minimenu.entries()
 			local top = entries and entries[1]
 			elsewhere = if top and walks_elsewhere(top, tile) then { x = top.x, y = top.y } else nil
-			if top and elsewhere == nil and (is_walk_here(top) or (accept and accept(top))) then
+			local goes = elsewhere == nil or redirects(elsewhere :: Tile)
+			if top and goes and (is_walk_here(top) or (accept and accept(top))) then
 				walkable, left_walks = true, is_walk_here(top)
 				break
 			end
@@ -534,11 +547,18 @@ local function click_projected(
 	end
 	table.insert(phases, `seen {math.floor(Host.time() - phase_start)}`)
 	debug(`ProbePhases {tile.x},{tile.y}: {table.concat(phases, ", ")}`)
-	clicked_tile = tile
-	if DebugDraw.on() then
-		freeze_route(tile)
+	local walked = elsewhere or tile
+	if elsewhere then
+		Log.log(
+			"Walker",
+			`"Walk here" on {tile.x},{tile.y} leads to {walked.x},{walked.y}, further along the way, so it was clicked`
+		)
 	end
-	return true, used, nil
+	clicked_tile = walked
+	if DebugDraw.on() then
+		freeze_route(walked)
+	end
+	return true, used, elsewhere
 end
 
 Walker.CLICK_CHECK_MS = 700
@@ -1737,6 +1757,42 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 					end
 					return found
 				end
+				local function ahead(t: Tile): Nearby?
+					local tile: NavTile = { x = t.x, y = t.y, plane = here.plane }
+					if moving and Walker.distance(tile, here) <= Walker.SETTLE_TILES then
+						return nil
+					end
+					for i = last, from, -1 do
+						local on = p.tiles[i]
+						if on.x == tile.x and on.y == tile.y and on.plane == tile.plane then
+							return if clear(on) then { tile = on, along = i } else nil
+						end
+					end
+					local tiles, along = beside_path(p.tiles, from, last)
+					for n, b in ipairs(tiles) do
+						if b.x == tile.x and b.y == tile.y and b.plane == tile.plane then
+							return if reaches(b, along[n]) and clear(b) then { tile = b, along = along[n] } else nil
+						end
+					end
+					return nil
+				end
+				local function click(tile: NavTile, along: number, menu: boolean?): Nearby?
+					local judged: { [string]: Nearby } = {}
+					local function takes(t: Tile): boolean
+						local found = ahead(t)
+						if found then
+							judged[`{t.x},{t.y}`] = found
+						end
+						return found ~= nil
+					end
+					local ok, _, redirected = click_projected(tile, opts.accept, menu, nil, nil, takes)
+					if not ok then
+						return nil
+					end
+					return if redirected
+						then judged[`{redirected.x},{redirected.y}`]
+						else { tile = tile, along = along }
+				end
 				local function pick(): number?
 					look()
 					local screen = farthest_shown(p.tiles, from, last, clickable)
@@ -1802,8 +1858,9 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 						for attempt = 1, Walker.SCREEN_FALLBACKS + 1 do
 							local nearer = farthest_shown(p.tiles, from, tried - 1, clickable)
 							local menu = nearer == nil or attempt == Walker.SCREEN_FALLBACKS + 1
-							if click_projected(p.tiles[tried], opts.accept, menu) then
-								landed, along = p.tiles[tried], tried
+							local hit = click(p.tiles[tried], tried, menu)
+							if hit then
+								landed, along = hit.tile, hit.along
 								break
 							end
 							if nearer == nil then
@@ -1821,9 +1878,10 @@ local function walk_plan(to: Tile, opts: WalkOptions): boolean
 							break
 						end
 						tries += 1
-						if click_projected(c.tile, opts.accept, misses + 1 >= Walker.MINIMAP_AFTER) then
-							debug(`clicked {c.tile.x}, {c.tile.y} beside the path`)
-							landed, along = c.tile, c.along
+						local hit = click(c.tile, c.along, misses + 1 >= Walker.MINIMAP_AFTER)
+						if hit then
+							debug(`clicked {hit.tile.x}, {hit.tile.y} beside the path`)
+							landed, along = hit.tile, hit.along
 						else
 							misses += 1
 						end
