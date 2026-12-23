@@ -197,6 +197,7 @@ local SEARCH_TIMEOUT_MS = 2000
 local ENTER_AMOUNT_TIMEOUT_MS = 2500
 local MAX_TABS = 9
 local SCROLL_TIMEOUT_MS = 8000
+local TAB_LAYOUT_MS = 1200
 local SCROLL_FAR = 3
 local SCROLL_BURST_MIN = 2
 local SCROLL_BURST_MAX = 6
@@ -1025,6 +1026,15 @@ function Bankmain.scroll_to(slot: number, timeout_ms: number?): boolean
 	return false
 end
 
+local function slot_id(slot: number): number?
+	for _, s in ipairs(Host.item_container(CONTAINER) or {}) do
+		if s.slot == slot then
+			return s.id
+		end
+	end
+	return nil
+end
+
 function Bankmain.show_slot(slot: number): boolean
 	local tab = Bankmain.tab_of_slot(slot)
 	if tab == nil then
@@ -1034,16 +1044,16 @@ function Bankmain.show_slot(slot: number): boolean
 	if not Bankmain.open_tab(tab) then
 		return false
 	end
-	return Bankmain.scroll_to(slot)
-end
-
-local function slot_id(slot: number): number?
-	for _, s in ipairs(Host.item_container(CONTAINER) or {}) do
-		if s.slot == slot then
-			return s.id
-		end
+	local wanted = slot_id(slot)
+	local laid_out = Widgets.wait_for(function(): boolean
+		local w = slot_widget(slot)
+		return w ~= nil and w.item_id == wanted
+	end, TAB_LAYOUT_MS, POLL_MS)
+	if not laid_out then
+		Log.log("Bankmain", `show_slot: tab {tab} didn't show bank slot {slot}`)
+		return false
 	end
-	return nil
+	return Bankmain.scroll_to(slot)
 end
 
 local function move_margin(a: Widget, b: Widget): number
