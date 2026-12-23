@@ -22,6 +22,8 @@ pub struct Announcements {
     pub skills: Vec<String>,
     #[serde(default)]
     pub drops: Vec<u32>,
+    #[serde(default)]
+    pub uniques: Vec<u32>,
 }
 
 impl Announcements {
@@ -30,7 +32,7 @@ impl Announcements {
     }
 
     pub fn drop(&self, id: u32) -> bool {
-        self.drops.contains(&id)
+        self.drops.contains(&id) || self.uniques.contains(&id)
     }
 
     fn validate(&mut self) -> Result<(), String> {
@@ -49,24 +51,33 @@ impl Announcements {
             }
             self.skills[i] = (*name).to_owned();
         }
-        if self.drops.len() > MAX_ANNOUNCED_DROPS {
-            return Err(format!(
-                "announcements: at most {MAX_ANNOUNCED_DROPS} drops"
-            ));
-        }
-        for (i, id) in self.drops.iter().enumerate() {
-            if !(1..=crate::form::ITEM_ID_MAX).contains(id) {
-                return Err(format!(
-                    "announcements: a drop is an item id from 1 to {}",
-                    crate::form::ITEM_ID_MAX
-                ));
-            }
-            if self.drops[..i].contains(id) {
-                return Err(format!("announcements: drop {id} is listed twice"));
-            }
+        validate_items("drops", &self.drops)?;
+        validate_items("uniques", &self.uniques)?;
+        if let Some(id) = self.drops.iter().find(|id| self.uniques.contains(id)) {
+            return Err(format!("announcements: {id} is in both drops and uniques"));
         }
         Ok(())
     }
+}
+
+fn validate_items(key: &str, items: &[u32]) -> Result<(), String> {
+    if items.len() > MAX_ANNOUNCED_DROPS {
+        return Err(format!(
+            "announcements: at most {MAX_ANNOUNCED_DROPS} {key}"
+        ));
+    }
+    for (i, id) in items.iter().enumerate() {
+        if !(1..=crate::form::ITEM_ID_MAX).contains(id) {
+            return Err(format!(
+                "announcements: {key} holds item ids from 1 to {}",
+                crate::form::ITEM_ID_MAX
+            ));
+        }
+        if items[..i].contains(id) {
+            return Err(format!("announcements: {key} lists {id} twice"));
+        }
+    }
+    Ok(())
 }
 
 fn default_grace() -> u32 {
@@ -215,13 +226,13 @@ mod tests {
             "finish_grace_minutes": 10,
             "auto_forward": false,
             "settings": { "fields": [{ "id": "eat_at", "kind": "number", "default": 50 }] },
-            "announcements": { "skills": ["mining", "SMITHING"], "drops": [21270, 13582] }
+            "announcements": { "skills": ["mining", "SMITHING"], "drops": [21270, 13582], "uniques": [12922] }
         }))
         .unwrap();
         let announcements = manifest.announcements.as_ref().unwrap();
         assert_eq!(announcements.skills, ["Mining", "Smithing"]);
         assert!(announcements.skill("Mining") && !announcements.skill("Crafting"));
-        assert!(announcements.drop(13582) && !announcements.drop(995));
+        assert!(announcements.drop(13582) && announcements.drop(12922) && !announcements.drop(995));
         assert!(manifest.queueable);
         assert_eq!(manifest.finish_grace_minutes, 10);
         assert!(!manifest.auto_forward);
@@ -250,6 +261,8 @@ mod tests {
             json!({ "announcements": { "drops": [1.5] } }),
             json!({ "announcements": { "drops": [2147483648_u64] } }),
             json!({ "announcements": { "drops": [526, 526] } }),
+            json!({ "announcements": { "uniques": [0] } }),
+            json!({ "announcements": { "drops": [526], "uniques": [526] } }),
             json!({ "announcements": { "drops": (1..=501).collect::<Vec<u32>>() } }),
             json!({ "announcements": [] }),
             json!({ "announcements": null }),

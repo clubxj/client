@@ -720,6 +720,7 @@ mod tests {
         let announcements = injector::manifest::Announcements {
             skills: vec!["Mining".into()],
             drops: vec![4151],
+            uniques: vec![12922],
         };
         assert_eq!(
             achievements(
@@ -742,6 +743,13 @@ mod tests {
             achievements(&drop(Some(4151)), &announcements),
             vec![Achievement::Drop {
                 item_id: 4151,
+                quantity: 2
+            }]
+        );
+        assert_eq!(
+            achievements(&drop(Some(12922)), &announcements),
+            vec![Achievement::Drop {
+                item_id: 12922,
                 quantity: 2
             }]
         );

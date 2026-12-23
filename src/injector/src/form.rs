@@ -1385,10 +1385,18 @@ fn preset_fits(target: &Value, value: &Value) -> bool {
     match kind(target) {
         "check" => value.is_boolean(),
         "number" => value.as_f64().is_some_and(|n| {
-            target.get("min").and_then(Value::as_f64).is_none_or(|min| n >= min)
-                && target.get("max").and_then(Value::as_f64).is_none_or(|max| n <= max)
+            target
+                .get("min")
+                .and_then(Value::as_f64)
+                .is_none_or(|min| n >= min)
+                && target
+                    .get("max")
+                    .and_then(Value::as_f64)
+                    .is_none_or(|max| n <= max)
         }),
-        "choice" => value.as_str().is_some_and(|v| options(target).iter().any(|o| o == v)),
+        "choice" => value
+            .as_str()
+            .is_some_and(|v| options(target).iter().any(|o| o == v)),
         "text" => value.is_string(),
         _ => false,
     }
@@ -1406,7 +1414,9 @@ fn check_presets(spec: &Value, field: &Value, own: &str) -> Result<(), String> {
     };
     let options = options(field);
     if custom_option(field).is_none() {
-        return Err("`presets` needs an option without a preset, picked when a value is edited".into());
+        return Err(
+            "`presets` needs an option without a preset, picked when a value is edited".into(),
+        );
     }
     for (option, values) in presets {
         if !options.contains(option) {
@@ -1417,10 +1427,14 @@ fn check_presets(spec: &Value, field: &Value, own: &str) -> Result<(), String> {
         };
         for (target, value) in values {
             let Some(target_field) = fields(spec).iter().find(|f| id(f) == Some(target)) else {
-                return Err(format!("preset \"{option}\" sets \"{target}\", which isn't a field"));
+                return Err(format!(
+                    "preset \"{option}\" sets \"{target}\", which isn't a field"
+                ));
             };
             if target == own || presets_of(target_field) {
-                return Err(format!("preset \"{option}\" can't set the preset choice \"{target}\""));
+                return Err(format!(
+                    "preset \"{option}\" can't set the preset choice \"{target}\""
+                ));
             }
             if !preset_fits(target_field, value) {
                 return Err(format!(
@@ -1741,7 +1755,10 @@ mod tests {
             json!({ "Low": {}, "High": {}, "Custom": {} }),
             json!(["Low"]),
         ] {
-            assert!(validate(&preset_spec(bad.clone(), "Custom")).is_err(), "{bad}");
+            assert!(
+                validate(&preset_spec(bad.clone(), "Custom")).is_err(),
+                "{bad}"
+            );
         }
         let on_a_check = json!({ "fields": [
             { "id": "loot", "kind": "check", "presets": {} },
@@ -2225,7 +2242,9 @@ mod tests {
         assert!(!tasks.can_pick(&picked, bank, None));
         assert!(tasks.can_pick(&picked, chop, Some(1)));
         assert!(!tasks.can_pick(&picked, chop, Some(0)));
-        let repeated = task_list(json!({ "unique": true, "default": [{ "type": "bank" }, { "type": "bank" }] }));
+        let repeated = task_list(
+            json!({ "unique": true, "default": [{ "type": "bank" }, { "type": "bank" }] }),
+        );
         assert!(Tasks::parse(&repeated).is_err());
         assert!(Tasks::parse(&task_list(json!({ "unique": 1 }))).is_err());
     }

@@ -862,7 +862,11 @@ fn launch(
             injector::form::apply_presets(spec, values, &|id| named.iter().any(|n| n == id));
         }
     }
-    Ok((crate::script::Launch::with(values), manifest.settings, notes))
+    Ok((
+        crate::script::Launch::with(values),
+        manifest.settings,
+        notes,
+    ))
 }
 
 fn run(context: &Context, args: &Value) -> Result<Arc<runs::Run>, String> {

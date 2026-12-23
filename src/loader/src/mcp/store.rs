@@ -249,12 +249,9 @@ pub fn run(context: &Context, args: &Value) -> Result<String, String> {
 
     let script = find(api, id)?;
     let manifest = manifest(api, &script)?;
-    let (values, notes) = values(
-        &manifest,
-        &given,
-        &saved_layouts(),
-        |items| layouts::describe(&target, settings, items),
-    )?;
+    let (values, notes) = values(&manifest, &given, &saved_layouts(), |items| {
+        layouts::describe(&target, settings, items)
+    })?;
     let bundled = Path::new(&settings.helper);
     let session::Quoted {
         me,

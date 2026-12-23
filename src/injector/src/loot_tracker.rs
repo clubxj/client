@@ -202,12 +202,7 @@ fn stops_within(stopped: &Receiver<()>, time: Duration) -> bool {
     stopped.recv_timeout(time) != Err(RecvTimeoutError::Timeout)
 }
 
-fn track(
-    pid: u32,
-    stopped: &Receiver<()>,
-    banked: &Receiver<Banked>,
-    report: impl Fn(String),
-) {
+fn track(pid: u32, stopped: &Receiver<()>, banked: &Receiver<Banked>, report: impl Fn(String)) {
     let mut tracker = loop {
         match Tracker::new(pid) {
             Ok(tracker) => break tracker,
