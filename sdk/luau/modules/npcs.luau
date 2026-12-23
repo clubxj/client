@@ -11,6 +11,7 @@ local Clickbox = require("@volcren/clickbox")
 local Mouse = require("@volcren/mouse")
 local Projection = require("@volcren/projection")
 local SafeSpot = require("@volcren/safespot")
+local SettingsSide = require("@volcren/settings_side")
 type Clickbox = Clickbox.Clickbox
 local Npcs = {}
 
@@ -190,12 +191,20 @@ local function act_of(npc: Npc): Clickbox.ActTarget
 	}
 end
 
+local function attack_shown(options: string | { string }): boolean
+	local attacks = if type(options) == "string" then options == "Attack" else table.find(options, "Attack") ~= nil
+	return not attacks or SettingsSide.show_npc_attack()
+end
+
 function Npcs.interact(
 	npc: Npc,
 	option: string | { string },
 	walk_timeout_ms: (number | false)?,
 	spam: number?
 ): boolean
+	if not attack_shown(option) then
+		return false
+	end
 	return Clickbox.interact(
 		clickbox_of(npc),
 		hovered_by(npc),
@@ -217,6 +226,9 @@ function Npcs.reach(npc: Npc, size: number?): Host.ReachTarget
 end
 
 function Npcs.approach(npc: Npc, options: string | { string }, opts: Clickbox.Approach?): boolean
+	if not attack_shown(options) then
+		return false
+	end
 	local size = SafeSpot.size(npc)
 	return Clickbox.approach(
 		clickbox_of(npc),

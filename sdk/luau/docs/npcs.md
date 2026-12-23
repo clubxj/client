@@ -280,7 +280,7 @@ Definition:
 function Npcs.interact(npc: Npc, option: string | { string }, walk_timeout_ms: (number | false)?, spam: number?): boolean
 ```
 
-Picks `option` (or the first available of a list) on this NPC, retrying on a misclick and waiting for the walk it caused; `walk_timeout_ms` changes that wait and `false` skips it. `spam` as in `click`.
+Picks `option` (or the first available of a list) on this NPC, retrying on a misclick and waiting for the walk it caused; `walk_timeout_ms` changes that wait and `false` skips it. `spam` as in `click`. For an `Attack` option it first switches hidden NPC 'Attack' options to left-click (`SettingsSide.show_npc_attack`), false when that fails.
 
 Example:
 
@@ -329,7 +329,7 @@ Definition:
 function Npcs.approach(npc: Npc, options: string | { string }, opts: Clickbox.Approach?): boolean
 ```
 
-Walks towards the NPC and picks the first available of `options` once the pick would reach it, so an NPC behind a wall or fence is walked round to (see `Clickbox.approach`).
+Walks towards the NPC and picks the first available of `options` once the pick would reach it, so an NPC behind a wall or fence is walked round to (see `Clickbox.approach`). Shows hidden NPC 'Attack' options first, as `interact` does.
 
 Example:
 
