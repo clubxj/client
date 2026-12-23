@@ -2017,13 +2017,23 @@ function Walker.climb_toward(plane: number): boolean
 		ids[i] = loc.id
 	end
 	local views = if #ids > 0 then Host.loc_shown(ids) else nil
+	local function spelled(action: string): string
+		return string.lower((string.gsub(action, "[%s%-]+", " ")))
+	end
+	local wanted = spelled(option)
 	local best: Host.Loc? = nil
+	local best_option = option
 	local best_distance = math.huge
 	for i, loc in near do
 		local view = views and views[i]
 		local distance = Objects.distance(loc, here)
-		if view and table.find(view.actions, option) and distance < best_distance then
-			best, best_distance = loc, distance
+		if view and distance < best_distance then
+			for _, action in ipairs(view.actions) do
+				if spelled(action) == wanted then
+					best, best_option, best_distance = loc, action, distance
+					break
+				end
+			end
 		end
 	end
 	if best == nil then
@@ -2033,8 +2043,11 @@ function Walker.climb_toward(plane: number): boolean
 		)
 		return false
 	end
-	Log.log("Walker", `on plane {here.plane}, wanting plane {plane}: {option} on the {best.name} at {best.x}, {best.y}`)
-	if not Objects.interact(best, option) then
+	Log.log(
+		"Walker",
+		`on plane {here.plane}, wanting plane {plane}: {best_option} on the {best.name} at {best.x}, {best.y}`
+	)
+	if not Objects.interact(best, best_option) then
 		return false
 	end
 	local started = Host.time()

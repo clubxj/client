@@ -446,7 +446,7 @@ Walker.CLIMB_TRIES = 2
 Walker.CLIMB_TIMEOUT_MS = 6000
 function Walker.climb_toward(plane: number): boolean
 ```
-One plane toward `plane` without a plan: uses the nearest object within `CLIMB_REACH` offering `Climb-down` (or `Climb-up`) and waits up to `CLIMB_TIMEOUT_MS` for the plane to change. `false` when already there, no such object, or no change.
+One plane toward `plane` without a plan: uses the nearest object within `CLIMB_REACH` offering `Climb-down` (or `Climb-up`), matched ignoring case and treating a hyphen as a space, since some ladders spell it `Climb Down`, and waits up to `CLIMB_TIMEOUT_MS` for the plane to change. `false` when already there, no such object, or no change.
 
 Example:
 ```luau
