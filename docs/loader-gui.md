@@ -6,7 +6,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 | Path | Holds |
 | --- | --- |
-| `app.rs` | `LoaderApp`: state, events, jobs, run/session logic, `tick`, `save`/`on_exit` |
+| `app.rs` | `LoaderApp`: state, events, jobs, run/session logic, `work`, `tick`, `save`/`on_exit` |
 | `app/chrome.rs`, `app/nav.rs` | Window, wake loop, sidebar tree, page dispatch, overlay dialogs; which page belongs to which client, page repair |
 | `app/*.rs` | One module per page; `shared.rs` holds what several use; `snapshots.rs` renders pages offscreen (test only) |
 | `ui/` | Theme and shared widgets |
@@ -24,8 +24,8 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Threads and frame independence
 
-- The window draws no frames while minimised or on a hidden workspace, so nothing billing-critical runs in `tick`.
-- `LoaderApp::tick` (events, script events, queues, xp, inspector polls, the 30 s autosave) runs at the start of every render, so a click that changes what a poll watches acts on the next frame. Threads call `Wake::wake` or `wake_after`; the wake loop keeps only the earliest deadline, and every tick asks again for what it still needs.
+- The window draws no frames while minimised or on a hidden workspace, so nothing billing-critical runs in `tick`, and nothing a run depends on waits for a frame.
+- `LoaderApp::work` (events, script events and their notifications, queues, xp, the inbox, the 30 s autosave) runs on every wake of the wake loop, drawn or not, and again at the start of every render, so a click acts on the next frame. `LoaderApp::tick` adds the inspector polls and loot-tracker prices, which only matter on screen, so they run only when the window draws. Threads call `Wake::wake` or `wake_after`; the wake loop keeps only the earliest deadline, and every pass asks again for what it still needs.
 - Anything that redraws the window also redraws the trackers, hovering included, so their rates divide by the run's clock in whole seconds and hold still between seconds.
 - Each store run has its own thread (`session::keep`): heartbeat every `heartbeat_seconds` (clamped 10 to 120), stats from `report_stats`, stop when the server ends the session or after `GIVE_UP_AFTER` (4 min) without a successful beat, before the server's 5 min timeout.
 - PIN, lamp and `http_request` are answered on the script's output thread, since a script blocks until answered. Nothing a script asks for waits for the window.
@@ -156,7 +156,7 @@ The desktop app (GPUI with gpui-component, through `gpui-kit`). It never touches
 
 ## Inbox
 
-- `inbox/` shows the account's messages from the team (`GET /launcher/messages`, `database/CLAUDE.md`). It polls at sign-in and every 5 minutes from `tick`, so a hidden or minimised window checks again once it draws. A message that arrives between polls is logged, and one that brings CREDIT refreshes the balance.
+- `inbox/` shows the account's messages from the team (`GET /launcher/messages`, `database/CLAUDE.md`). It polls at sign-in and every 5 minutes from `work`. A message that arrives between polls is logged, and one that brings CREDIT refreshes the balance.
 - Opening the page marks read only up to the newest activity it shows (`POST /launcher/messages/read`), which clears the badge on the website too. A message is marked new by its activity, so a team answer to one already read is new again and is logged as a reply; messages unread when they arrived stay marked new until sign-out.
 - A conversation that isn't closed has a reply box (`POST /launcher/messages/:id/replies`); sending one fetches the inbox again at once.
 - The same poll returns how many of the account's reports have something new (`unread_reports`). Their badge opens `/reports/unread` on the website, where conversations are read and written; the loader can't mark them read, so it polls again shortly after the click.

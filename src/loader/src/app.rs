@@ -2287,7 +2287,11 @@ impl LoaderApp {
     fn watch_agent_runs(&mut self) {
         use crate::agent_runs::Entry;
         let now = Instant::now();
-        if self.runs.iter().any(|r| r.agent.is_some() && r.is_running()) {
+        if self
+            .runs
+            .iter()
+            .any(|r| r.agent.is_some() && r.is_running())
+        {
             self.wake.wake_after(crate::agent_runs::POLL_EVERY);
         }
         let Some(seen) = self.agent_watch.poll(now) else {
@@ -2313,7 +2317,9 @@ impl LoaderApp {
                         paused: false,
                         stopping: false,
                     });
-                    if let (Some(spec), Some(serde_json::Value::Object(values))) = (settings, &values) {
+                    if let (Some(spec), Some(serde_json::Value::Object(values))) =
+                        (settings, &values)
+                    {
                         let mut form = crate::form::Form::new(spec, Some(values));
                         form.title = run.title.clone();
                         if let crate::form::Outcome::Submitted(sent) =
@@ -2372,7 +2378,11 @@ impl LoaderApp {
                 }
             }
         }
-        for run in self.runs.iter_mut().filter(|r| r.agent.is_some() && r.is_running()) {
+        for run in self
+            .runs
+            .iter_mut()
+            .filter(|r| r.agent.is_some() && r.is_running())
+        {
             if run
                 .target
                 .as_ref()
@@ -4028,7 +4038,10 @@ impl LoaderApp {
             crate::notifications::Announce::Named => true,
         };
         let (levels, drops) = (settings.discord_levels, settings.discord_drops);
-        let Some(run) = self.run_by_id(id).filter(|run| run.agent.is_none() && run.notify) else {
+        let Some(run) = self
+            .run_by_id(id)
+            .filter(|run| run.agent.is_none() && run.notify)
+        else {
             return;
         };
         let Some((session_id, announcements)) = run.store.as_ref().and_then(|store| {
@@ -4766,22 +4779,7 @@ fn when_picked<E: std::fmt::Display, C>(
 
 impl LoaderApp {
     pub fn tick(&mut self) {
-        self.handle_events();
-        self.handle_script_events();
-        self.drive_queues();
-        self.drive_xp();
-        self.rescan_when_due();
-        self.watch_agent_runs();
-        self.receive_layouts();
-        self.poll_inbox();
-        for failure in self.notifier.poll() {
-            self.error(failure);
-        }
-        if self.last_save.elapsed() >= SAVE_EVERY {
-            self.save();
-        }
-        self.wake
-            .wake_after(SAVE_EVERY.saturating_sub(self.last_save.elapsed()));
+        self.work();
         if matches!(
             self.update_state,
             UpdateState::Downloading(_) | UpdateState::Installing
@@ -4799,6 +4797,25 @@ impl LoaderApp {
         self.poll_widget_mouse();
         self.poll_hider();
         self.poll_proxy();
+    }
+
+    pub fn work(&mut self) {
+        self.handle_events();
+        self.handle_script_events();
+        self.drive_queues();
+        self.drive_xp();
+        self.rescan_when_due();
+        self.watch_agent_runs();
+        self.receive_layouts();
+        self.poll_inbox();
+        for failure in self.notifier.poll() {
+            self.error(failure);
+        }
+        if self.last_save.elapsed() >= SAVE_EVERY {
+            self.save();
+        }
+        self.wake
+            .wake_after(SAVE_EVERY.saturating_sub(self.last_save.elapsed()));
     }
 
     pub fn save(&mut self) {

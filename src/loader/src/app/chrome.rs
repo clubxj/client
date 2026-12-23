@@ -341,7 +341,13 @@ impl LoaderApp {
                 }
                 if now {
                     due = None;
-                    if app.update(cx, |_, cx| cx.notify()).is_err() {
+                    if app
+                        .update(cx, |app, cx| {
+                            app.work();
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                 }
