@@ -341,7 +341,73 @@ impl Form {
             rules,
         };
         form.fit_numbers();
+        for field in spec_form::fields(&form.spec.clone()) {
+            if let Some(id) = spec_form::id(field).filter(|_| spec_form::presets(field).is_some()) {
+                form.apply_preset(id);
+            }
+        }
         form
+    }
+
+    fn field(&self, id: &str) -> Option<&Value> {
+        spec_form::fields(&self.spec)
+            .iter()
+            .find(|field| spec_form::id(field) == Some(id))
+    }
+
+    fn apply_preset(&mut self, choice: &str) {
+        let Some(field) = self.field(choice).cloned() else {
+            return;
+        };
+        let Some(FieldValue::Text(chosen)) = self.values.get(choice) else {
+            return;
+        };
+        let Some(preset) = spec_form::preset(&field, chosen).cloned() else {
+            return;
+        };
+        for (target, value) in preset {
+            let set = self
+                .field(&target)
+                .and_then(|target_field| value_of(target_field, Some(&value)));
+            if let Some(set) = set {
+                self.values.insert(target, set);
+            }
+        }
+    }
+
+    fn follow_presets(&mut self, changed: &str) {
+        for field in spec_form::fields(&self.spec.clone()) {
+            let (Some(choice), Some(presets)) = (spec_form::id(field), spec_form::presets(field))
+            else {
+                continue;
+            };
+            if choice == changed {
+                self.apply_preset(choice);
+                continue;
+            }
+            let Some(FieldValue::Text(chosen)) = self.values.get(choice) else {
+                continue;
+            };
+            let Some(preset) = presets.get(chosen).and_then(Value::as_object) else {
+                continue;
+            };
+            if !preset.contains_key(changed) {
+                continue;
+            }
+            let matches = preset.iter().all(|(target, value)| {
+                self.values.get(target).is_some_and(|kept| {
+                    let kept = collect_one(kept);
+                    match (kept.as_f64(), value.as_f64()) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => &kept == value,
+                    }
+                })
+            });
+            if !matches && let Some(custom) = spec_form::custom_option(field) {
+                self.values
+                    .insert(choice.to_owned(), FieldValue::Text(custom));
+            }
+        }
     }
 
     fn fit_numbers(&mut self) {
@@ -517,6 +583,7 @@ impl FormUi {
                 if let Some(value) = form.values.get_mut(&id) {
                     change(value);
                 }
+                form.follow_presets(&id);
                 form.fit_numbers();
             })
         })
@@ -1600,6 +1667,32 @@ mod tests {
             .unwrap()
             .extend(field.as_object().unwrap().clone());
         json!({ "fields": [full] })
+    }
+
+    fn set(form: &mut Form, id: &str, value: FieldValue) {
+        form.values.insert(id.to_owned(), value);
+        form.follow_presets(id);
+    }
+
+    #[test]
+    fn presets_set_their_fields_and_an_edit_picks_custom() {
+        let spec = json!({ "fields": [
+            { "id": "preset", "kind": "choice", "options": ["Low", "High", "Custom"],
+              "default": "Low",
+              "presets": { "Low": { "loot": true }, "High": { "loot": false } } },
+            { "id": "loot", "kind": "check", "default": true },
+        ] });
+        let remembered = Map::from_iter([
+            ("preset".to_owned(), json!("High")),
+            ("loot".to_owned(), json!(true)),
+        ]);
+        let mut form = Form::new(spec, Some(&remembered));
+        assert_eq!(form.remembered()["loot"], json!(false));
+        set(&mut form, "preset", FieldValue::Text("Low".into()));
+        assert_eq!(form.remembered()["loot"], json!(true));
+        set(&mut form, "loot", FieldValue::Check(false));
+        assert_eq!(form.remembered()["preset"], json!("Custom"));
+        assert_eq!(form.remembered()["loot"], json!(false));
     }
 
     fn loot(form: &mut Form) -> &mut LootValue {

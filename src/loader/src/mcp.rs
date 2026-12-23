@@ -855,8 +855,12 @@ fn launch(
     let (picked, notes) = loot_picks(fields, &given);
     let mut values = manifest.defaults();
     if let Value::Object(values) = &mut values {
+        let named: Vec<String> = given.keys().cloned().collect();
         values.extend(picked);
         values.extend(given);
+        if let Some(spec) = &manifest.settings {
+            injector::form::apply_presets(spec, values, &|id| named.iter().any(|n| n == id));
+        }
     }
     Ok((crate::script::Launch::with(values), manifest.settings, notes))
 }

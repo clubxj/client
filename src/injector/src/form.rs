@@ -956,13 +956,14 @@ impl LootTable {
 
 pub const MAX_TASKS: usize = 50;
 pub const TASK_FIELD_KINDS: [&str; 4] = ["check", "number", "text", "choice"];
-const TASK_FIELD_REFUSED: [&str; 6] = [
+const TASK_FIELD_REFUSED: [&str; 7] = [
     "visible_when",
     "enabled_by",
     "disabled_by",
     "above",
     "row",
     "stacked",
+    "presets",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1348,6 +1349,107 @@ pub fn number_bounds(
     (low, high)
 }
 
+pub fn presets(field: &Value) -> Option<&Map<String, Value>> {
+    field.get("presets").and_then(Value::as_object)
+}
+
+pub fn preset<'a>(field: &'a Value, option: &str) -> Option<&'a Map<String, Value>> {
+    presets(field)?.get(option)?.as_object()
+}
+
+pub fn custom_option(field: &Value) -> Option<String> {
+    let presets = presets(field)?;
+    options(field)
+        .into_iter()
+        .find(|option| !presets.contains_key(option))
+}
+
+pub fn apply_presets(spec: &Value, values: &mut Map<String, Value>, keep: &dyn Fn(&str) -> bool) {
+    for field in fields(spec) {
+        let Some(chosen) = id(field)
+            .and_then(|id| values.get(id))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        for (target, value) in preset(field, &chosen).into_iter().flatten() {
+            if !keep(target) {
+                values.insert(target.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn preset_fits(target: &Value, value: &Value) -> bool {
+    match kind(target) {
+        "check" => value.is_boolean(),
+        "number" => value.as_f64().is_some_and(|n| {
+            target.get("min").and_then(Value::as_f64).is_none_or(|min| n >= min)
+                && target.get("max").and_then(Value::as_f64).is_none_or(|max| n <= max)
+        }),
+        "choice" => value.as_str().is_some_and(|v| options(target).iter().any(|o| o == v)),
+        "text" => value.is_string(),
+        _ => false,
+    }
+}
+
+fn check_presets(spec: &Value, field: &Value, own: &str) -> Result<(), String> {
+    let Some(given) = field.get("presets") else {
+        return Ok(());
+    };
+    if kind(field) != "choice" {
+        return Err("only a choice takes `presets`".into());
+    }
+    let Some(presets) = given.as_object() else {
+        return Err("`presets` maps options to the values they set".into());
+    };
+    let options = options(field);
+    if custom_option(field).is_none() {
+        return Err("`presets` needs an option without a preset, picked when a value is edited".into());
+    }
+    for (option, values) in presets {
+        if !options.contains(option) {
+            return Err(format!("preset \"{option}\" isn't one of the options"));
+        }
+        let Some(values) = values.as_object() else {
+            return Err(format!("preset \"{option}\" maps field ids to values"));
+        };
+        for (target, value) in values {
+            let Some(target_field) = fields(spec).iter().find(|f| id(f) == Some(target)) else {
+                return Err(format!("preset \"{option}\" sets \"{target}\", which isn't a field"));
+            };
+            if target == own || presets_of(target_field) {
+                return Err(format!("preset \"{option}\" can't set the preset choice \"{target}\""));
+            }
+            if !preset_fits(target_field, value) {
+                return Err(format!(
+                    "preset \"{option}\" sets \"{target}\" to {value}, which it doesn't take"
+                ));
+            }
+        }
+    }
+    let chosen = default_value(field).and_then(|v| v.as_str().map(str::to_owned));
+    for (target, value) in chosen.and_then(|c| preset(field, &c)).into_iter().flatten() {
+        let target_field = fields(spec).iter().find(|f| id(f) == Some(target));
+        let default = target_field.and_then(default_value);
+        let same = match (default.as_ref().and_then(Value::as_f64), value.as_f64()) {
+            (Some(a), Some(b)) => a == b,
+            _ => default.as_ref() == Some(value),
+        };
+        if !same {
+            return Err(format!(
+                "the default preset sets \"{target}\" to {value}, but its default differs"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn presets_of(field: &Value) -> bool {
+    field.get("presets").is_some()
+}
+
 fn check_above(spec: &Value, field: &Value, own: &str) -> Result<(), String> {
     if field.get("above").is_none() {
         return Ok(());
@@ -1483,6 +1585,7 @@ pub fn validate(spec: &Value) -> Result<(), String> {
         check_required(kind, field).map_err(|e| format!("field \"{id}\": {e}"))?;
         check_locked(field).map_err(|e| format!("field \"{id}\": {e}"))?;
         check_above(spec, field, id).map_err(|e| format!("field \"{id}\": {e}"))?;
+        check_presets(spec, field, id).map_err(|e| format!("field \"{id}\": {e}"))?;
     }
     check_number_defaults(spec)
 }
@@ -1610,6 +1713,55 @@ fn parse_answer(line: &str, what: &str, key: &str) -> Result<Option<String>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn preset_spec(presets: Value, default: &str) -> Value {
+        json!({ "fields": [
+            { "id": "preset", "kind": "choice", "options": ["Low", "High", "Custom"],
+              "default": default, "presets": presets },
+            { "id": "floor", "kind": "number", "default": 1, "min": 1, "max": 5, "integer": true },
+            { "id": "loot", "kind": "check", "default": true },
+        ] })
+    }
+
+    #[test]
+    fn presets_are_checked_against_the_fields_they_set() {
+        let good = json!({
+            "Low": { "floor": 1, "loot": true },
+            "High": { "floor": 5, "loot": false },
+        });
+        assert_eq!(validate(&preset_spec(good.clone(), "Low")), Ok(()));
+        assert_eq!(validate(&preset_spec(good.clone(), "Custom")), Ok(()));
+        assert!(validate(&preset_spec(good, "High")).is_err());
+        for bad in [
+            json!({ "Medium": { "floor": 2 } }),
+            json!({ "Low": { "missing": 1 } }),
+            json!({ "Low": { "floor": 9 } }),
+            json!({ "Low": { "loot": 1 } }),
+            json!({ "Low": { "preset": "High" } }),
+            json!({ "Low": {}, "High": {}, "Custom": {} }),
+            json!(["Low"]),
+        ] {
+            assert!(validate(&preset_spec(bad.clone(), "Custom")).is_err(), "{bad}");
+        }
+        let on_a_check = json!({ "fields": [
+            { "id": "loot", "kind": "check", "presets": {} },
+        ] });
+        assert!(validate(&on_a_check).is_err());
+    }
+
+    #[test]
+    fn presets_fill_the_fields_they_set_unless_kept() {
+        let spec = preset_spec(json!({ "High": { "floor": 5, "loot": false } }), "Custom");
+        let mut values = Map::from_iter([
+            ("preset".to_owned(), json!("High")),
+            ("floor".to_owned(), json!(1)),
+            ("loot".to_owned(), json!(true)),
+        ]);
+        apply_presets(&spec, &mut values, &|id| id == "loot");
+        assert_eq!(values.get("floor"), Some(&json!(5)));
+        assert_eq!(values.get("loot"), Some(&json!(true)));
+        assert_eq!(custom_option(&spec["fields"][0]).as_deref(), Some("Low"));
+    }
 
     #[test]
     fn drop_ids_are_optional_and_bounded() {
